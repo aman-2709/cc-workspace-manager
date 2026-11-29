@@ -232,24 +232,24 @@ test("session summaries: title, untitled, hidden title and no session", () => {
   const now = Math.floor(new Date(2027, 0, 15, 12, 0, 0).getTime() / 1000); // local noon: same calendar day
   assert.strictEqual(sessionSummary({ count: 0, latest: null }, now), "No Claude Code session recorded");
   assert.strictEqual(sessionSummary(null, now), "No Claude Code session recorded");
-  assert.strictEqual(sessionSummary({ count: 2, latest: { title: "Fix it", title_source: "ai_title", last_activity_at: now - 30 } }, now), "Session title: “Fix it” · just now · 2 sessions");
-  assert.strictEqual(sessionSummary({ count: 1, latest: { title_source: null, last_activity_at: null } }, now), "Untitled session · time unknown · 1 session");
-  assert.strictEqual(sessionSummary({ count: 1, latest: { title_source: "ai_title", last_activity_at: now - 7200 } }, now), "Latest session 2 h ago · 1 session", "privacy mode: no title");
+  assert.strictEqual(sessionSummary({ count: 2, latest: { title: "Fix it", title_source: "ai_title", last_activity_at: now - 30 } }, now), "Session title: “Fix it” · just now · 2 recorded sessions");
+  assert.strictEqual(sessionSummary({ count: 1, latest: { title_source: null, last_activity_at: null } }, now), "Untitled session · time unknown · 1 recorded session");
+  assert.strictEqual(sessionSummary({ count: 1, latest: { title_source: "ai_title", last_activity_at: now - 7200 } }, now), "Latest session 2 h ago · 1 recorded session", "privacy mode: no title");
 });
 
 test("a session title is kept apart from ccwm's own words, so it can be shown as a quotation", () => {
   const now = Math.floor(new Date(2027, 0, 15, 12, 0, 0).getTime() / 1000);
   // The case seen in real use: an AI title worded like a status of the project.
   const statusLike = { count: 3, latest: { title: "Resuming the previous session", title_source: "ai_title", last_activity_at: now - 30 } };
-  assert.deepStrictEqual(sessionParts(statusLike, now), { title: "Resuming the previous session", rest: "just now · 3 sessions" });
-  assert.strictEqual(sessionSummary(statusLike, now), "Session title: “Resuming the previous session” · just now · 3 sessions");
+  assert.deepStrictEqual(sessionParts(statusLike, now), { title: "Resuming the previous session", rest: "just now · 3 recorded sessions" });
+  assert.strictEqual(sessionSummary(statusLike, now), "Session title: “Resuming the previous session” · just now · 3 recorded sessions");
   // ccwm's own words are never in the title part: nothing is quoted without a recorded title.
   for (const [sessions, rest] of [
     [null, "No Claude Code session recorded"],
     [{ count: 0, latest: null }, "No Claude Code session recorded"],
-    [{ count: 1, latest: { title_source: null, last_activity_at: null } }, "Untitled session · time unknown · 1 session"],
-    [{ count: 1, latest: { title: "", title_source: "ai_title", last_activity_at: now - 7200 } }, "Latest session 2 h ago · 1 session"],
-    [{ count: 1, latest: { title_source: "ai_title", last_activity_at: now - 7200 } }, "Latest session 2 h ago · 1 session"],
+    [{ count: 1, latest: { title_source: null, last_activity_at: null } }, "Untitled session · time unknown · 1 recorded session"],
+    [{ count: 1, latest: { title: "", title_source: "ai_title", last_activity_at: now - 7200 } }, "Latest session 2 h ago · 1 recorded session"],
+    [{ count: 1, latest: { title_source: "ai_title", last_activity_at: now - 7200 } }, "Latest session 2 h ago · 1 recorded session"],
   ]) {
     assert.deepStrictEqual(sessionParts(sessions, now), { title: null, rest });
     assert.strictEqual(sessionSummary(sessions, now), rest, "the tooltip of a line without a title is the line");
@@ -390,7 +390,7 @@ test("several sessions: the counts per state in the tooltip and the accessible n
   const live = { state: "needs_approval", sessions: 3, needs_approval: 1, working: 1, waiting: 1, unknown: 0, since: null, needs_approval_since: 500 };
   assert.strictEqual(liveCounts(live), "3 open sessions: 1 needs approval, 1 working, 1 waiting for input");
   const d = liveDescriptor(live, 500 + 120);
-  assert.strictEqual(d.label, "Needs approval · 2 min");
+  assert.strictEqual(d.label, "Needs approval · 2 min · 3 open");
   assert.match(d.title, /^3 open sessions: 1 needs approval, 1 working, 1 waiting for input\. Claude Code does not report/);
   assert.strictEqual(liveCounts({ sessions: 2, waiting: 1, unknown: 1 }), "2 open sessions: 1 waiting for input, 1 state unknown");
   assert.doesNotMatch(liveDescriptor({ ...live, state: "working", needs_approval: 0, working: 2 }, 0).title, /does not report/);
@@ -500,4 +500,247 @@ test("the stylesheet pulses only `working`, stops it under reduced motion, and t
   assert.match(css, /\.col-live \{ width: [0-9.]+rem;/, "the Claude column has a width in rem");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /h\("span", \{ class: "live-dot", "aria-hidden": "true" \}\)/);
+});
+
+// ---- v0.2.1: the card sections, the "⋯" menu and the detail panel's wording ------------------------
+const {
+  changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, menuActions, stateTags, foundFrom, watchingText,
+} = require("../../web/app.js");
+
+test("an inferred last change is said in plain words, with a tooltip saying it was estimated", () => {
+  const now = Math.floor(new Date(2027, 0, 15, 12, 0, 0).getTime() / 1000); // local noon
+  const at = (s) => now - s;
+  // Observed: the relative time as it is.
+  const seen = changeTime({ at: at(120), kind: "observed", days_ago: 0 }, now);
+  assert.deepStrictEqual([seen.text, seen.estimated], ["2 min ago", false]);
+  assert.match(seen.title, /\(observed\)$/);
+  // Inferred: "about …" before every "… ago", "(estimated)" after the rest.
+  const cases = [
+    [{ at: at(120), days_ago: 0 }, "about 2 min ago"],
+    [{ at: at(3 * 3600), days_ago: 0 }, "about 3 h ago"],
+    [{ at: at(2 * 86400), days_ago: 2 }, "about 2 days ago"],
+    [{ at: at(21 * 86400), days_ago: 21 }, "about 3 weeks ago"],
+    [{ at: at(86400), days_ago: 1 }, "yesterday (estimated)"],
+    [{ at: at(10), days_ago: 0 }, "just now (estimated)"],
+  ];
+  for (const [a, text] of cases) {
+    const t = changeTime({ ...a, kind: "inferred" }, now);
+    assert.strictEqual(t.text, text);
+    assert.strictEqual(t.estimated, true);
+    assert.ok(t.title.endsWith(`\n${ESTIMATED_NOTE}`), t.title);
+  }
+  const old = changeTime({ at: at(400 * 86400), days_ago: 400, kind: "inferred" }, now);
+  assert.match(old.text, / \(estimated\)$/, "a date takes no \"about\"");
+  assert.strictEqual(ESTIMATED_NOTE, "Estimated from file times — not seen live");
+  assert.doesNotMatch(cases.map(([a]) => changeTime({ ...a, kind: "inferred" }, now).text).join(" "), /≈/, "no bare marker");
+  // Unknown stays unknown.
+  assert.strictEqual(changeTime({ at: null, kind: null }, now), null);
+  assert.strictEqual(changeTime(null, now), null);
+});
+
+test("Git in two parts: branch · status on cards, branch: status elsewhere (unchanged)", () => {
+  const clean = { state: "ok", branch: "main", staged: 0, modified: 0, untracked: 0 };
+  assert.deepStrictEqual(gitParts(clean), { branch: "main", status: "clean" });
+  assert.strictEqual(gitLine(clean), "main · clean");
+  assert.strictEqual(gitSummary(clean), "main: clean");
+  assert.strictEqual(gitLine({ ...clean, untracked: 1, behind: 2 }), "main · 1 untracked, 2 behind");
+  assert.strictEqual(gitLine({ state: "ok", detached: true }), "detached HEAD · clean");
+  assert.strictEqual(gitLine({ state: "not_git" }), "Not a Git repository");
+  assert.strictEqual(gitLine(null), "Git not checked yet");
+  assert.strictEqual(gitLine({ state: "partial_clone" }), "Git status unavailable (partial clone)");
+  assert.strictEqual(gitLine({ state: "partial_clone", branch: "dev" }), "dev · Git status unavailable (partial clone)");
+  assert.strictEqual(gitLine({ state: "status_disabled_old_git" }), "? · status disabled, Git too old to harden");
+  for (const state of ["git_missing", "unsafe_repository", "timeout", "error"]) {
+    assert.strictEqual(gitLine({ state, branch: "main" }), gitSummary({ state, branch: "main" }), `${state} names no branch`);
+  }
+});
+
+test("the card's Claude section: the latest session and when, then the count; none says so", () => {
+  const now = Math.floor(new Date(2027, 0, 15, 12, 0, 0).getTime() / 1000);
+  assert.deepStrictEqual(cardSessionLines({ count: 0, latest: null }, now), { title: null, first: "No Claude Code sessions yet", count: null });
+  assert.deepStrictEqual(cardSessionLines(null, now), { title: null, first: "No Claude Code sessions yet", count: null });
+  assert.deepStrictEqual(
+    cardSessionLines({ count: 3, latest: { title: "Fix it", title_source: "ai_title", last_activity_at: now - 120 } }, now),
+    { title: "Fix it", first: "2 min ago", count: "3 recorded sessions" });
+  assert.deepStrictEqual(
+    cardSessionLines({ count: 1, latest: { title_source: null, last_activity_at: null } }, now),
+    { title: null, first: "Untitled session · time unknown", count: "1 recorded session" });
+  assert.deepStrictEqual(
+    cardSessionLines({ count: 2, latest: { title_source: "ai_title", last_activity_at: now - 7200 } }, now),
+    { title: null, first: "Latest session · 2 h ago", count: "2 recorded sessions" }, "privacy mode: the title is hidden");
+  // The table's one line is unchanged.
+  assert.strictEqual(sessionSummary({ count: 1, latest: { title_source: "ai_title", last_activity_at: now - 7200 } }, now), "Latest session 2 h ago · 1 recorded session");
+});
+
+test("the ⋯ menu: Hide or Unhide for a present project, Forget for a missing one; the state in words", () => {
+  assert.deepStrictEqual(menuActions({ missing_since: null, ignored: false }), ["hide"]);
+  assert.deepStrictEqual(menuActions({ missing_since: null, ignored: true }), ["unhide"]);
+  assert.deepStrictEqual(menuActions({ missing_since: 5, ignored: false }), ["forget"]);
+  assert.deepStrictEqual(menuActions({ missing_since: 5, ignored: true }), ["forget"]);
+  assert.deepStrictEqual(stateTags({ missing_since: null, ignored: false }), []);
+  assert.deepStrictEqual(stateTags({ missing_since: 5, ignored: true }), ["Missing", "Hidden"]);
+});
+
+test("the detail panel says where a project was found and how it is watched, in plain words", () => {
+  assert.strictEqual(foundFrom(["marker", "session"]), "CLAUDE.md and Claude Code sessions");
+  assert.strictEqual(foundFrom(["session", "marker"]), "CLAUDE.md and Claude Code sessions", "a fixed order");
+  assert.strictEqual(foundFrom(["session"]), "Claude Code sessions");
+  assert.strictEqual(foundFrom(["marker", "future"]), "CLAUDE.md and future", "an unknown source is named as sent");
+  assert.strictEqual(foundFrom([]), "unknown");
+  assert.strictEqual(watchingText("partial", null), "partly — some folders are checked at each scan");
+  assert.strictEqual(watchingText("partial", "budget"), "partly — some folders are checked at each scan (the watch budget is used up)");
+  assert.strictEqual(watchingText("polled", "watcher_unavailable"), "no — the project is checked at each scan (no inotify instance)");
+  assert.strictEqual(watchingText("watched", null), "yes — changes are seen live");
+  assert.strictEqual(watchingText("polled", "something_new"), "no — the project is checked at each scan", "an unknown reason is left out");
+  assert.strictEqual(watchingText(null, null), null);
+});
+
+test("card text keeps 4.5:1 contrast on the page, the card and the new section background, in every theme", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+  for (const [name, t] of Object.entries(themes(css))) {
+    assert.ok(t.section, `${name}: --section is defined`);
+    for (const fg of ["fg", "muted", "dirty", "accent"]) {
+      for (const bg of ["bg", "card", "section"]) {
+        const ratio = contrast(t[fg], t[bg]);
+        assert.ok(ratio >= 4.5, `${name}: --${fg} ${t[fg]} on --${bg} ${t[bg]} is ${ratio.toFixed(2)}:1`);
+      }
+    }
+    // The state tags ("Missing", "Hidden") and the pressed toolbar buttons.
+    for (const [fg, bg] of [["warn-fg", "warn-bg"], ["badge-fg", "badge-bg"]]) {
+      const ratio = contrast(t[fg], t[bg]);
+      assert.ok(ratio >= 4.5, `${name}: --${fg} on --${bg} is ${ratio.toFixed(2)}:1`);
+    }
+    // A section must be visible as a box, however subtly: not the card's own colour.
+    assert.notStrictEqual(t.section, t.card, `${name}: the sections differ from the card`);
+  }
+  assert.strictEqual(themes(css).dark.section, themes(css).chosen.section, "both ways to the dark theme use the same section colour");
+});
+
+test("the card markup: labeled sections, no source or monitoring tags, the ⋯ menu as an accessible popover", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  for (const label of ["Files", "Git", "Claude"]) assert.match(js, new RegExp(`section\\("${label}"`), label);
+  assert.doesNotMatch(js, /text: "partly watched"|text: "polled"|"badge", text: s\b/, "no monitoring or source tags on cards");
+  assert.doesNotMatch(js, /text: "≈"/, "no bare ≈ marker");
+  assert.match(js, /"aria-haspopup": "menu", "aria-expanded": "false"/);
+  assert.match(js, /role: "menu", popover: "auto"/);
+  assert.match(js, /role: "menuitem", tabindex: "-1"/);
+  for (const key of ["ArrowDown", "ArrowUp", "Home", "End", "Escape", "Tab"]) assert.match(js, new RegExp(`case "${key}"`), key);
+  assert.match(js, /check\("ignored", "Show hidden", "ignored"\)/, "the toolbar says Show hidden (the query keeps include_ignored)");
+  assert.doesNotMatch(js, /Show ignored|Un-ignore|"Ignore"/, "no Ignore wording left in the page");
+  const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+  assert.match(css, /\.card \.sec \{[^}]*grid-template-rows: auto repeat\(2, 1\.5em\)/, "room for two lines in every section");
+  assert.match(css, /\.cards \{[^}]*grid-auto-rows: 1fr/, "uniform card heights");
+  assert.doesNotMatch(css.replace(/@keyframes[^}]*\}[^}]*\}/g, "").replace(/\.live--working \.live-dot \{[^}]*\}/, ""), /opacity:\s*0?\.\d/,
+    "no dimmed text: an opacity below 1 would take it under 4.5:1 (only the working dot's pulse animates opacity)");
+});
+
+// ---- v0.2.1: "recorded" session counts and "· N open" ---------------------------------------------
+const { liveLabel, recordedCount, RECORDED_TIP, RECORDED_STAT_TIP } = require("../../web/app.js");
+
+test("the live label: the most urgent state, its minutes, and \"· N open\" only with several open sessions", () => {
+  const at = 10000;
+  assert.strictEqual(liveLabel({ state: "working", sessions: 1 }, at), "Working", "one session: no count");
+  assert.strictEqual(liveLabel({ state: "working" }, at), "Working", "no count known: none shown");
+  assert.strictEqual(liveLabel({ state: "working", sessions: 2 }, at), "Working · 2 open");
+  assert.strictEqual(liveLabel({ state: "waiting", sessions: 3 }, at), "Waiting for input · 3 open");
+  assert.strictEqual(liveLabel({ state: "unknown", sessions: 2 }, at), "2 sessions open", "unknown: the count is the label");
+  assert.strictEqual(liveLabel({ state: "unknown", sessions: 1 }, at), "Session open");
+  assert.strictEqual(liveLabel({ state: "needs_approval", sessions: 1, needs_approval_since: at - 30 }, at), "Needs approval");
+  assert.strictEqual(liveLabel({ state: "needs_approval", sessions: 2, needs_approval_since: at - 30 }, at), "Needs approval · 2 open");
+  assert.strictEqual(liveLabel({ state: "needs_approval", sessions: 2, needs_approval_since: at - 12 * 60 }, at), "Needs approval · 12 min · 2 open",
+    "the minutes, then the count");
+  // The descriptor shows exactly this label; a one-session aggregate (the detail panel) has no count.
+  const two = { state: "working", sessions: 2, working: 1, waiting: 1, since: null, needs_approval_since: null };
+  assert.strictEqual(liveDescriptor(two, at).label, liveLabel(two, at));
+  assert.strictEqual(liveDescriptor(sessionLive({ state: "working", since: 1 }), at).label, "Working");
+});
+
+test("the minute counter rebuilds the label with liveLabel, so the count survives it", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  const refresh = js.match(/function refreshApprovalLabels\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(refresh, /liveLabel\(/, "the counter uses the shared function");
+  assert.doesNotMatch(refresh, /approvalLabel\(/, "not the minutes alone (that would drop \"· N open\")");
+  assert.match(refresh, /sessions: Number\(el\.dataset\.open\)/, "with the open count kept on the element");
+  assert.match(js, /el\.dataset\.open = String\(live\.sessions \|\| 1\)/);
+  // Simulate what the counter computes three minutes later for a project with two open sessions.
+  assert.strictEqual(liveLabel({ state: "needs_approval", needs_approval_since: 1000, sessions: Number("2") }, 1000 + 180), "Needs approval · 3 min · 2 open");
+});
+
+test("session counts say \"recorded\", never \"open\", with the tooltip explaining Claude Code's cleanup", () => {
+  assert.strictEqual(recordedCount(1), "1 recorded session");
+  assert.strictEqual(recordedCount(24), "24 recorded sessions");
+  assert.match(RECORDED_TIP, /^Claude Code conversations recorded for this project \(their transcripts on disk\)\. /);
+  assert.match(RECORDED_TIP, /after 30 days without activity by default \(cleanupPeriodDays\)\.$/);
+  assert.match(RECORDED_STAT_TIP, /sessions outside every project are not counted/);
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /item\(stats\.total_sessions, "recorded sessions in projects", RECORDED_STAT_TIP\)/, "the header stat");
+  assert.match(js, /field\("Sessions recorded", /, "the detail panel");
+  assert.match(js, /title: RECORDED_TIP, text: s\.count/, "the card's second line has the tooltip");
+  assert.doesNotMatch(js, /"sessions in projects"|field\("Sessions", /, "the old wording is gone");
+  const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+  assert.match(css, /\.col-live \{ width: 15rem;/, "the Claude column holds \"Needs approval · 59 min · 2 open\"");
+});
+
+// ---- v0.2.1: last activity (REQUIREMENTS.md §5.3/§5.4) ------------------------------------------
+const { activityTip, SORT_OPTIONS, ACTIVITY_FILTERS } = require("../../web/app.js");
+
+test("the activity tooltip: the last activity, then the file change and the latest session", () => {
+  const now = Math.floor(new Date(2027, 0, 15, 12, 0, 0).getTime() / 1000);
+  const H = 3600, D = 86400;
+  const sess = (at) => ({ count: 2, latest: { title: "t", title_source: "ai_title", last_activity_at: at } });
+  // The session is newer: the last activity is the session's time.
+  assert.deepStrictEqual(
+    activityTip({ at: now - 2 * D, days_ago: 2, kind: "inferred", last_at: now - 3 * H, last_days_ago: 0 }, sess(now - 3 * H), now),
+    ["Last activity: 3 h ago", "Files: about 2 days ago · Claude: 3 h ago"]);
+  // The file change is newer: said as the Files section says it ("about" when estimated).
+  assert.deepStrictEqual(
+    activityTip({ at: now - 2 * D, days_ago: 2, kind: "inferred", last_at: now - 2 * D, last_days_ago: 2 }, sess(now - 9 * D), now),
+    ["Last activity: about 2 days ago", "Files: about 2 days ago · Claude: 9 days ago"]);
+  assert.deepStrictEqual(
+    activityTip({ at: now - 120, days_ago: 0, kind: "observed", last_at: now - 120, last_days_ago: 0 }, sess(now - 9 * D), now),
+    ["Last activity: 2 min ago", "Files: 2 min ago · Claude: 9 days ago"]);
+  // No session: the file time is the last activity (the fallback).
+  assert.deepStrictEqual(
+    activityTip({ at: now - 2 * D, days_ago: 2, kind: "inferred", last_at: now - 2 * D, last_days_ago: 2 }, { count: 0, latest: null }, now),
+    ["Last activity: about 2 days ago", "Files: about 2 days ago · Claude: no sessions"]);
+  // No file time: the session alone; a session without a time; nothing at all.
+  assert.deepStrictEqual(
+    activityTip({ at: null, days_ago: null, kind: null, last_at: now - 3 * H, last_days_ago: 0 }, sess(now - 3 * H), now),
+    ["Last activity: 3 h ago", "Files: unknown · Claude: 3 h ago"]);
+  assert.deepStrictEqual(
+    activityTip({ at: now - 120, days_ago: 0, kind: "observed", last_at: now - 120, last_days_ago: 0 }, { count: 1, latest: { last_activity_at: null } }, now),
+    ["Last activity: 2 min ago", "Files: 2 min ago · Claude: time unknown"]);
+  assert.deepStrictEqual(activityTip({ at: null, last_at: null }, null, now), ["Last activity: unknown", "Files: unknown · Claude: no sessions"]);
+  // The server's calendar days win over the browser's for the time the badge is computed from.
+  assert.match(activityTip({ at: null, last_at: now - 3 * H, last_days_ago: 1 }, sess(now - 3 * H), now)[0], /yesterday$/);
+});
+
+test("sorts: last activity is the default, the file change its own option; the filter says \"Active today\"", () => {
+  assert.deepStrictEqual(SORT_OPTIONS[0], ["activity:desc", "Last activity, newest first"]);
+  assert.strictEqual(`${DEFAULT_QUERY.sort}:${DEFAULT_QUERY.order}`, SORT_OPTIONS[0][0], "the default query is the first option");
+  assert.ok(SORT_OPTIONS.some(([v, t]) => v === "file:desc" && t === "Last file change, newest first"));
+  assert.strictEqual(new Set(SORT_OPTIONS.map(([v]) => v)).size, SORT_OPTIONS.length);
+  assert.strictEqual(new URLSearchParams(buildQuery({ ...DEFAULT_QUERY, sort: "file" }, 10)).get("sort"), "file");
+  assert.deepStrictEqual(ACTIVITY_FILTERS.find(([v]) => v === "today"), ["today", "Active today"]);
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /sortHeader\("Last change", "file", "col-mod"\)/, "the table's Last change column sorts by the file change it shows");
+  assert.match(js, /item\(stats\.modified_today, "active today"\)/);
+  assert.doesNotMatch(js, /"changed today"|"Changed today"|Last change, newest/);
+});
+
+test("the activity badge: an underlined button, its tooltip on hover, keyboard focus and click, and described for screen readers", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  const badge = js.match(/function activityBadge\(p, cls\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(badge, /h\("button", \{ type: "button", class: `\$\{cls\} has-tip`, "aria-describedby": id/, "a button: focusable and announced");
+  for (const ev of ["click", "mouseenter", "mouseleave", "focus", "blur"]) assert.match(badge, new RegExp(`addEventListener\\("${ev}"`), ev);
+  assert.match(badge, /h\("span", \{ id, hidden: true, text: lines\.join\("\. "\) \}\)/, "the description screen readers get");
+  assert.doesNotMatch(badge, /title:/, "no native title (keyboard focus never shows it)");
+  assert.match(js, /class: "tip", popover: "manual", "aria-hidden": "true"/, "the visible tooltip is not read twice");
+  assert.match(js, /ev\.key === "Escape" && tipFor/, "Escape hides it");
+  assert.match(js, /\.\.\.activityBadge\(p, "small muted activity"\)/, "on cards");
+  assert.match(js, /\.\.\.activityBadge\(p, "activity"\)/, "in the table");
+  const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+  assert.match(css, /\.has-tip \{ border-bottom: 1px dotted var\(--muted\);/, "dotted underline");
+  assert.match(css, /button\.has-tip \{ background: none; border-width: 0 0 1px;/, "the button keeps the text's look");
+  assert.match(css, /\.tip \{[^}]*white-space: pre-line/, "two lines");
 });

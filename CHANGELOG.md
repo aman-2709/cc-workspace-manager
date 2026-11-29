@@ -3,7 +3,59 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.2.0] — unreleased
+## [0.2.1] — unreleased
+
+A clearer card, plain wording for hiding projects, and a release archive whose documentation links work.
+Tested on the same environment as 0.2.0 (Linux x86_64, Ubuntu 24.04, kernel 7.0, systemd 255, Git 2.43.0).
+
+### Changed
+- **Cards are grouped into three labeled sections** on a subtle background: **Files** (when the project last
+  changed, and the file), **Git** (branch · status, then the latest commit's subject; "Not a Git repository"
+  otherwise), **Claude** (the latest session's title and when, then the number of sessions; "No Claude Code
+  sessions yet" otherwise). Every section has room for two lines, so neighbouring cards line up, and all cards
+  keep the same height. The live session state keeps its own line under the name, only while a session is
+  open.
+- **An estimated time says so in words**: "about 2 days ago" (or "yesterday (estimated)"), with the tooltip
+  "Estimated from file times — not seen live", instead of a bare "≈". Cards, table and detail panel alike.
+- **Fewer tags on cards**: the "marker", "session", "polled" and "partly watched" tags are gone from cards.
+  The detail panel says the same in plain words: "Found from: CLAUDE.md and Claude Code sessions",
+  "Watching: partly — some folders are checked at each scan" (with the reason when there is one), and whether
+  the project is hidden. A card keeps a "Missing" or "Hidden" tag.
+- **Card footer**: **Copy resume** (when there is a session to resume and privacy mode is off), **Details**,
+  and a **⋯** menu with **Hide** / **Unhide**, or **Forget** for a missing project. The table's actions use the
+  same menu. The menu works from the keyboard (Enter, Space or ↓ opens it; ↑/↓, Home, End move; Escape or Tab
+  closes it and returns to its button) and is not clipped by a card or the table. A live update waits while a
+  menu is open, so it does not close under the pointer.
+- **Activity means last activity**: the badge (Today, Recent, Inactive, Dormant), the default sort, the activity
+  filter and the counts at the top use the newer of the latest meaningful file change and the latest Claude
+  Code session (from its session file; not hook events); a project without sessions uses its file time. The
+  sort is now "Last activity, newest first", with "Last file change, newest first" as its own option (API:
+  `sort=activity` is the last activity, the new `sort=file` the file change alone; the table's "Last change"
+  column sorts by the file change it shows). "changed today" is now "active today". The badge is underlined and
+  has a two-line tooltip ("Last activity: 3 h ago", "Files: about 2 days ago · Claude: 3 h ago") on hover and on
+  keyboard focus, read by screen readers as the badge's description. The card's Files section keeps the file
+  time.
+- **Session counts say "recorded"**: "24 recorded sessions" on cards and table rows (tooltip: the Claude Code
+  conversations whose transcripts are on disk, which Claude Code deletes after 30 days without activity by
+  default, `cleanupPeriodDays`), "Sessions recorded" in the detail panel, "45 recorded sessions in projects" in the
+  header. The count read like "open sessions"; it includes open ones, so it does not say "past" either. The live
+  line stays the only sign of an open session.
+- **Several open sessions show their number**: "Working · 2 open", "Needs approval · 3 min · 2 open", "2 sessions
+  open" while their state is unknown (one session: no count), on cards and in the table, whose Claude column is wider (15rem) to hold it. The minute counter keeps
+  the count.
+- **"Ignore" is now "Hide"**, "Un-ignore" is "Unhide", and "Show ignored" is **Show hidden**, in the page,
+  Settings ("Hidden projects") and the documentation. Same behaviour. The API (`/projects/{id}/ignore`,
+  `include_ignored`, `ignored`) and `config.toml` keep their names.
+- The README's screenshots and demo show the new cards (synthetic data).
+
+### Fixed
+- **The release archive ships the documentation**: every file of `docs/` that Git tracks (images included),
+  plus `CONTRIBUTING.md`, `REQUIREMENTS.md` and `ARCHITECTURE.md`, so every link of the README (and of the
+  other documents) resolves inside the extracted archive (a test follows them). An untracked file in `docs/`
+  never ships; a tracked symbolic link or an unusual file name there stops the packaging.
+- **Forget** in the detail panel now closes the panel (it compared the project with its id and never matched).
+
+## [0.2.0] — 2026-11-28
 
 The session activity indicator. Tested on the same environment as 0.1.1 (Linux x86_64, Ubuntu 24.04, kernel
 7.0, systemd 255, Git 2.43.0) with Claude Code 2.1.332; the interactive behaviour of Claude Code it relies on was

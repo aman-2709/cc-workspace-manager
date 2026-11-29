@@ -4,7 +4,7 @@ A local dashboard that finds your Claude Code projects, shows where you left off
 
 CC Workspace Manager is an **independent, unofficial** open-source project. Claude and Claude Code are trademarks of Anthropic, PBC. This project is not affiliated with or endorsed by Anthropic.
 
-![A session starts in "monorepo": its card moves to the top and goes from Waiting for input to Working, Needs approval and back to Waiting for input; then the table view](docs/images/demo.gif)
+![A session starts in "inner": its card moves to the top and goes from Waiting for input to Working (a file changes), Needs approval and back to Waiting for input; then the table view](docs/images/demo.gif)
 
 *Synthetic test data (`ccwm-synth`), not real projects.*
 
@@ -15,7 +15,7 @@ If you use Claude Code across many projects, it gets hard to remember where each
 ## Features
 
 - **Finds projects automatically** from Claude Code sessions and `CLAUDE.md` files. Nothing to register.
-- **Sorts by real activity**: the latest meaningful file change, watched live with inotify. Gitignored files and `.git/` don't count.
+- **Sorts by real activity**: the latest meaningful file change, watched live with inotify, or the latest Claude Code session, whichever is newer. Gitignored files and `.git/` don't count.
 - **Git status at a glance**: branch, ahead/behind, uncommitted changes, latest commit. Read with hardened Git commands that never contact a remote.
 - **Live session states** (opt-in, through Claude Code hooks): **Needs approval**, **Working**, **Waiting for input**. Projects with an open session come first.
 - **Resume where you left off**: the latest session's title and last prompt, plus a `claude --resume` command to copy. ccwm never runs it.
@@ -24,24 +24,24 @@ If you use Claude Code across many projects, it gets hard to remember where each
 
 | Cards | Table | Details |
 |---|---|---|
-| ![Card view with Needs approval, Working and Waiting for input sessions](docs/images/cards-dark.png) | ![Table view with the Claude column](docs/images/table-dark.png) | ![Detail panel with the resume command](docs/images/detail-dark.png) |
+| ![Card view: each card has Files, Git and Claude sections; open sessions Needs approval (two open in one project), Working and Waiting for input](docs/images/cards-dark.png) | ![Table view with the Claude column](docs/images/table-dark.png) | ![Detail panel with the resume command](docs/images/detail-dark.png) |
 
 ## Quick start
 
 Linux x86_64 only for now (one static binary). Download the release and its checksum file, verify, install, open:
 
 ```bash
-curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.0/ccwm-0.2.0-x86_64-unknown-linux-musl.tar.gz
-curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.0/SHA256SUMS
+curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.1/ccwm-0.2.1-x86_64-unknown-linux-musl.tar.gz
+curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.1/SHA256SUMS
 sha256sum -c SHA256SUMS
-tar -xzf ccwm-0.2.0-x86_64-unknown-linux-musl.tar.gz
-cd ccwm-0.2.0-x86_64-unknown-linux-musl && scripts/install.sh
+tar -xzf ccwm-0.2.1-x86_64-unknown-linux-musl.tar.gz
+cd ccwm-0.2.1-x86_64-unknown-linux-musl && scripts/install.sh
 ccwm open
 ```
 
 `install.sh` puts `ccwm` in `~/.local/bin` and starts it as a systemd user service. It needs no root. To turn on the live session states, see the [user guide](docs/user-guide.md#6-turn-on-the-live-session-indicator).
 
-> **Status: v0.2.0.** Tested on Ubuntu 24.04 (kernel 7.0, systemd 255, Git 2.43) with Claude Code 2.1.332. See the [CHANGELOG](CHANGELOG.md) for what has not been run yet.
+> **Status: v0.2.1.** Tested on Ubuntu 24.04 (kernel 7.0, systemd 255, Git 2.43) with Claude Code 2.1.332. See the [CHANGELOG](CHANGELOG.md) for what has not been run yet.
 
 ## Privacy and security
 

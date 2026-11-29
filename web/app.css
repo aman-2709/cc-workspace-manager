@@ -5,6 +5,8 @@
   --muted: #59636e;
   --border: #d1d9e0;
   --card: #f6f8fa;
+  /* The sections of a card ("Files", "Git", "Claude"): a neutral step away from the card. */
+  --section: #ffffff;
   --accent: #0969da;
   --badge-bg: #ddf4ff;
   --badge-fg: #0550ae;
@@ -28,7 +30,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d; --card: #151b23;
+    --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d; --card: #151b23; --section: #1e252f;
     --accent: #4493f8; --badge-bg: #10243e; --badge-fg: #79c0ff; --warn-bg: #3b2e00; --warn-fg: #f2cc60;
     --today: #3fb950; --recent: #4493f8; --inactive: #d29922; --dormant: #6e7681; --unknown: #3d444d; --dirty: #f0883e;
     --live-approval: #f778ba; --live-working: #a371f7; --live-waiting: #2bb3c0; --live-idle: #9198a1;
@@ -36,7 +38,7 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d; --card: #151b23;
+  --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d; --card: #151b23; --section: #1e252f;
   --accent: #4493f8; --badge-bg: #10243e; --badge-fg: #79c0ff; --warn-bg: #3b2e00; --warn-fg: #f2cc60;
   --today: #3fb950; --recent: #4493f8; --inactive: #d29922; --dormant: #6e7681; --unknown: #3d444d; --dirty: #f0883e;
   --live-approval: #f778ba; --live-working: #a371f7; --live-waiting: #2bb3c0; --live-idle: #9198a1;
@@ -99,12 +101,18 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .card[data-status="recent"]::before { background: var(--recent); }
 .card[data-status="inactive"]::before { background: var(--inactive); }
 .card[data-status="dormant"]::before { background: var(--dormant); }
-.card.missing { opacity: 0.7; border-style: dashed; }
+/* Missing: a dashed border and the "Missing" tag. Not dimmed: an opacity would take its text below 4.5:1. */
+.card.missing { border-style: dashed; }
 .card h3 { margin: 0; font-size: 1rem; }
 .card .head { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
 .card .head h3 { flex: 1; min-width: 0; }
-.card .foot { margin-top: auto; padding-top: 0.35rem; display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
-.card .foot .badges { flex: 1; min-width: 0; overflow: hidden; }
+.card .foot { margin-top: auto; padding-top: 0.5rem; display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.card .foot .tags { flex: 1; min-width: 0; overflow: hidden; }
+/* Files, Git, Claude: each a labeled box of two lines (room for two always, so the sections of
+   neighbouring cards line up). */
+.card .secs { display: grid; gap: 0.35rem; margin-top: 0.4rem; font-size: 0.85rem; }
+.card .sec { display: grid; grid-template-rows: auto repeat(2, 1.5em); min-width: 0; background: var(--section); border-radius: 6px; padding: 0.25rem 0.55rem 0.3rem; }
+.card .sec-label { margin: 0; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); line-height: 1.4; }
 .badges { list-style: none; display: flex; gap: 0.3rem; margin: 0; padding: 0; flex-wrap: nowrap; }
 .badge { background: var(--badge-bg); color: var(--badge-fg); border-radius: 999px; padding: 0 0.55rem; font-size: 0.72rem; white-space: nowrap; }
 .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
@@ -125,24 +133,24 @@ tbody tr:last-child td { border-bottom: none; }
 td .line { max-width: 100%; }
 /* The data columns share what the fixed-width columns leave (their percentages sum to less than
    100 %, so a fixed table spreads the rest over them). */
-.col-name { width: 10%; } .col-path { width: 14%; } .col-mod { width: 8.5%; }
+.col-name { width: 10%; } .col-path { width: 14%; }
+/* Last change: a fixed width that holds "yesterday (estimated)" (an estimated time is said in words). */
+.col-mod { width: 11rem; }
 .col-git { width: 10%; } .col-commit { width: 9%; } .col-session { width: 8.5%; }
 /* Activity: a fixed width that holds the dot and the longest label ("Inactive") at any table
    width; as a percentage it shrank to "Ina…" in a narrow window. */
 .col-status { width: 6.5rem; white-space: nowrap; }
-/* Actions: a fixed width that holds "Details", "Copy resume" and "Un-ignore"/"Confirm forget" on
-   one line, whatever the table width. */
+/* Actions: a fixed width that holds a state tag ("Missing", "Hidden"), "Details", "Copy resume"
+   and the "⋯" button on one line, whatever the table width. */
 .col-act { width: 17rem; white-space: nowrap; }
 td .actions { display: inline-flex; gap: 0.6rem; white-space: nowrap; }
 td .actions button { flex: none; }
-.inferred { white-space: nowrap; }
-.inferred .mark { margin-left: 0.2rem; color: var(--muted); cursor: help; }
 .dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--unknown); margin-right: 0.35rem; }
 .dot[data-status="today"] { background: var(--today); } .dot[data-status="recent"] { background: var(--recent); }
 .dot[data-status="inactive"] { background: var(--inactive); } .dot[data-status="dormant"] { background: var(--dormant); }
 .pager { display: flex; gap: 0.75rem; align-items: center; justify-content: flex-end; margin-top: 0.75rem; }
-/* The Claude column holds "Needs approval · 59 min" at any table width. */
-.col-live { width: 11.5rem; white-space: nowrap; }
+/* The Claude column holds "Needs approval · 59 min · 2 open" at any table width. */
+.col-live { width: 15rem; white-space: nowrap; }
 
 /* The session activity indicator (REQUIREMENTS.md §21.8): the dot is decorative (aria-hidden),
    the label carries the meaning; colour and motion only repeat it. */
@@ -157,6 +165,20 @@ td .actions button { flex: none; }
 @media (prefers-reduced-motion: reduce) {
   .live--working .live-dot { animation: none; }
 }
+
+/* The "⋯" menu of a card or row: a popover in the top layer (app.js places it under its button). */
+button.more { background: none; border: 1px solid transparent; padding: 0 0.45rem; line-height: 1.4; font-weight: 700; color: var(--accent); }
+button.more:hover, button.more[aria-expanded="true"] { border-color: var(--border); background: var(--card); }
+.menu { position: fixed; inset: auto; margin: 0; padding: 0.25rem; min-width: 9rem; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.25); }
+.menu .menu-item { display: block; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; padding: 0.3rem 0.6rem; font-size: 0.88rem; color: var(--fg); }
+.menu .menu-item:hover, .menu .menu-item:focus-visible { background: var(--card); border-color: var(--border); }
+
+/* The activity badge ("Today"): focusable, underlined like the other times with details; its
+   tooltip is one shared popover in the top layer (app.js places it), so no card or table clips it. */
+.has-tip { border-bottom: 1px dotted var(--muted); cursor: help; }
+/* As a button it keeps the text's look: no box, the colour and size of its classes (.muted, .small). */
+button.has-tip { background: none; border-width: 0 0 1px; border-radius: 0; padding: 0; line-height: inherit; }
+.tip { position: fixed; inset: auto; margin: 0; max-width: 24rem; padding: 0.35rem 0.6rem; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.25); font-size: 0.82rem; white-space: pre-line; overflow: visible; }
 
 /* Header toggles */
 #privacy[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn-fg); }

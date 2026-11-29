@@ -852,6 +852,169 @@ async fn stats_use_day_boundaries_and_exclude_missing_and_ignored() {
     );
 }
 
+/// A recorded Claude Code session of `project` last active at `at` (sets `session_at`).
+async fn store_session_at(w: &Writer, n: u8, project: &str, at: i64) {
+    use cc_workspace_manager::claude::parse::{Aggregate, Checkpoint};
+    use cc_workspace_manager::db::writer::SessionStore;
+    let id = format!("{:08x}-1111-4111-8111-111111111111", u32::from(n));
+    w.store_sessions(vec![SessionStore {
+        file_path: format!("/h/.claude/projects/x/{id}.jsonl"),
+        id,
+        project_id: Some(project.to_string()),
+        unassigned: None,
+        aggregate: Aggregate {
+            last_activity_at: Some(at),
+            ..Aggregate::default()
+        },
+        checkpoint: Checkpoint::default(),
+    }])
+    .await
+    .unwrap();
+}
+
+/// v0.2.1 (REQUIREMENTS.md §5.3/§5.4): the default sort (`Activity`), the activity filters and the
+/// summary counts use the last activity — the newer of the file change and the latest session —
+/// and a project without a session falls back to its file time; `File` keeps the file time alone.
+/// Both orders, both directions, across keyset pages; and the SQL agrees with
+/// `activity::last_activity`, which the status uses.
+#[tokio::test]
+async fn last_activity_drives_the_default_sort_filters_and_stats_with_the_file_time_as_fallback() {
+    use cc_workspace_manager::activity::{last_activity, Boundaries, Range};
+    let t = tempfile::tempdir().unwrap();
+    let (w, r) = open(t.path()).await;
+    let names = ["a", "b", "c", "d", "e", "f", "g"];
+    let paths: Vec<String> = names.iter().map(|n| format!("/h/{n}")).collect();
+    let v = ids(&w, &paths.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    // (file change, latest session) → last activity:
+    // a (100, 300) → 300 session newer · b (200, -) → 200 fallback · c (-, 250) → 250 session only
+    // d (400, 50) → 400 file newer · e (-, -) → unknown · f (150, 120) → 150 · g (50, -) → 50
+    let times: [(Option<i64>, Option<i64>); 7] = [
+        (Some(100), Some(300)),
+        (Some(200), None),
+        (None, Some(250)),
+        (Some(400), Some(50)),
+        (None, None),
+        (Some(150), Some(120)),
+        (Some(50), None),
+    ];
+    for (i, (file, session)) in times.iter().enumerate() {
+        if let Some(at) = file {
+            w.record_activity(&v[i], act(*at, ActivityKind::Inferred, "x"), vec![], 1)
+                .await
+                .unwrap();
+        }
+        if let Some(at) = session {
+            store_session_at(&w, u8::try_from(i).unwrap(), &v[i], *at).await;
+        }
+    }
+    for (i, (file, session)) in times.iter().enumerate() {
+        let p = row(&r, &v[i]).await;
+        assert_eq!(
+            (p.activity_at, p.sessions.latest_at),
+            (*file, *session),
+            "{}",
+            names[i]
+        );
+    }
+
+    let pages = |sort: SortBy, order: Order| {
+        let r = r.clone();
+        async move {
+            let mut seen = Vec::new();
+            let mut after = None;
+            loop {
+                let p = ListParams {
+                    sort,
+                    order,
+                    limit: 2,
+                    after: after.clone(),
+                    filters: Filters::default(),
+                    live_ranks: None,
+                };
+                let (rows, _) = r
+                    .with(move |c| queries::list_projects(c, &p))
+                    .await
+                    .unwrap();
+                let Some(last) = rows.last() else { break };
+                after = Some(queries::After::of(last));
+                seen.extend(rows.iter().map(|r| r.name.clone()));
+            }
+            seen
+        }
+    };
+    // Last activity (the default sort): unknown last in both directions.
+    assert_eq!(
+        pages(SortBy::Activity, Order::Desc).await,
+        ["d", "a", "c", "b", "f", "g", "e"]
+    );
+    assert_eq!(
+        pages(SortBy::Activity, Order::Asc).await,
+        ["g", "f", "b", "c", "a", "d", "e"]
+    );
+    // The file change alone: c (a session, no file time) is unknown here.
+    assert_eq!(
+        pages(SortBy::File, Order::Desc).await,
+        ["d", "b", "f", "a", "g", "c", "e"]
+    );
+    assert_eq!(
+        pages(SortBy::File, Order::Asc).await,
+        ["g", "a", "f", "b", "d", "c", "e"]
+    );
+    // The SQL expression and `last_activity` agree on every row.
+    let mut by_rust: Vec<(i64, &str)> = times
+        .iter()
+        .zip(names)
+        .map(|((f, s), n)| (last_activity(*f, *s).map_or(i64::MAX, |t| -t), n))
+        .collect();
+    by_rust.sort();
+    assert_eq!(
+        pages(SortBy::Activity, Order::Desc).await,
+        by_rust.iter().map(|(_, n)| *n).collect::<Vec<_>>()
+    );
+
+    // The activity filters select by last activity.
+    let range = |from, until, unknown| ListParams {
+        filters: Filters {
+            activity: Some(Range {
+                from,
+                until,
+                unknown,
+            }),
+            ..Filters::default()
+        },
+        ..params(10)
+    };
+    assert_eq!(
+        list(&r, range(Some(260), None, false)).await.0,
+        ["a", "d"],
+        "a by its session"
+    );
+    assert_eq!(
+        list(&r, range(Some(200), Some(260), false)).await.0,
+        ["b", "c"],
+        "c by its session alone"
+    );
+    assert_eq!(list(&r, range(None, Some(100), false)).await.0, ["g"]);
+    assert_eq!(
+        list(&r, range(None, None, true)).await.0,
+        ["e"],
+        "unknown: neither time"
+    );
+
+    // The summary counts too: today ≥ 300, recent ≥ 200, inactive ≥ 100.
+    let b = Boundaries {
+        today: 300,
+        recent: 200,
+        inactive: 100,
+    };
+    let c = r.with(move |c| queries::stat_counts(c, &b)).await.unwrap();
+    assert_eq!(
+        (c.total, c.today, c.week, c.inactive, c.dormant, c.unknown),
+        (7, 2, 4, 1, 1, 1),
+        "today a, d; week a, b, c, d; inactive f; dormant g; unknown e"
+    );
+}
+
 #[tokio::test]
 async fn move_sources_match_on_git_head_and_remote_or_marker_hash() {
     let t = tempfile::tempdir().unwrap();

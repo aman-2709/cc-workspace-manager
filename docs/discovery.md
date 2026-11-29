@@ -62,7 +62,8 @@ not be read"). Discovery never stops because part of the tree fails.
 - **Moves:** paired rename events keep the project's id. Without them, a new project with the same Git HEAD
   and remote (or the same `CLAUDE.md` content, for non-Git projects) as exactly one missing project takes
   over that project's id.
-- **Ignore** hides a project permanently (stored by path; un-ignore it in Settings).
+- **Hide** (the "⋯" menu of a card or row; `ignore` in the API and the database) hides a project permanently
+  (stored by path; unhide it with **Show hidden** or in Settings).
 
 ## Activity
 
@@ -70,10 +71,14 @@ The *latest meaningful change* is the newest change to a file that is not exclud
 project, not under `.git/` and (for Git projects) not gitignored. It is computed in-process with the
 `ignore` crate's matcher, which approximates Git (the user's global `core.excludesFile` is not applied in
 v0.1). Hidden files count; creating or removing a folder counts as activity. The first value comes from a
-walk at discovery and is marked *inferred* (`≈`). Values seen live are *observed*.
+walk at discovery and is *inferred*: the page says so in words ("about 2 days ago", with the tooltip
+"Estimated from file times — not seen live"). Values seen live are *observed*.
 
-Buckets use local calendar days: **Today** (0), **Recent** (1–6), **Inactive** (7–29), **Dormant** (30+),
-**Unknown**. "Modified this week" is Today + Recent. The thresholds are configurable.
+The activity badge, the default sort, the activity filter and the summary counts use the **last activity**:
+the latest meaningful change or the latest Claude Code session activity (from its session file), whichever is
+newer; a project without a session uses its file time. Buckets use local calendar days: **Today** (0),
+**Recent** (1–6), **Inactive** (7–29), **Dormant** (30+), **Unknown**. "This week" is Today + Recent. The
+thresholds are configurable.
 
 ## Watching (inotify)
 

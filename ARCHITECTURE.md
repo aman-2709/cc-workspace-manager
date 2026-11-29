@@ -1315,6 +1315,87 @@ the background session (left to the maintainer: it changes Claude Code's state).
 - Demo cleaned up: the daemon stopped by its `instance.json` pid, the four fake processes killed (their `bash`
   had exec'd the final `sleep`), the directory removed.
 
+## 13o. v0.2.1 — cards and release packaging, what was actually run (2026-11-28)
+
+- **UI, as built** (`web/app.js`, `web/app.css`; REQUIREMENTS.md §9, Appendix A): pure helpers `changeTime`
+  (inferred ⇒ "about …" before "… ago", "(estimated)" after the rest; tooltip "Estimated from file times — not
+  seen live"), `gitParts` (`gitSummary` = "branch: status", unchanged; `gitLine` = "branch · status"),
+  `sessionFacts` (shared by the table's `sessionParts`, unchanged, and the card's `cardSessionLines`),
+  `menuActions`, `stateTags`, `foundFrom`, `watchingText`. A card: head, live line (only while open), path, then
+  `section("Files"|"Git"|"Claude")`, each a grid `auto repeat(2, 1.5em)` on `--section` (light `#ffffff` on the
+  `#f6f8fa` card, dark `#1e252f` on `#151b23`); footer: "Missing"/"Hidden" tag, Copy resume, Details, `⋯`. The
+  menu is a `popover="auto"` with the `⋯` button as its `popovertarget` (top layer: neither `.card`'s
+  `overflow: hidden` nor `.table-wrap`'s scroll box clips it), placed by CSSOM under or above the button,
+  closed on any scroll (capture) or resize; while it is open `renderContent` defers (`renderPending`), so a
+  WebSocket refetch neither removes it nor disarms "Confirm forget". The missing card lost its `opacity: 0.7`
+  (its muted text comes to 3.01:1 on the light card under it, computed with the test's WCAG formula); `.col-mod` is `11rem` ("yesterday (estimated)").
+  Side fix: `forgetButton` compared `detailFor` (a project) with an id, so Forget in the detail panel never
+  closed it.
+- **Node tests** (`tests/ui/app.test.js`, 46): the helpers above, the table's strings unchanged, contrast ≥ 4.5:1
+  of `--fg`/`--muted`/`--dirty`/`--accent` on `--bg`/`--card`/`--section` and of the tag colours in all three
+  theme blocks, no `opacity` below 1 outside the working pulse (fails on the old `.card.missing` rule, checked),
+  the menu's ARIA and keys present, no "Ignore"/"Show ignored"/"≈" left in the page.
+- **Packaging** (`scripts/package-release.sh`): `docs/` from `git ls-files -- docs` (plain names only; a tracked
+  symlink or another file type is refused; no Git checkout ⇒ refused), plus `CONTRIBUTING.md`, `REQUIREMENTS.md`,
+  `ARCHITECTURE.md` (the README links to them). `tests/service.rs`: the archive listing (top level pinned, docs
+  from Git), every relative Markdown link of the archive's README, docs and top-level files resolving inside the
+  extracted archive (`relative_links`, its own unit test), and a throwaway repository under `/tmp` for the
+  untracked file, the tracked symlink, a name with a space and the missing `.git`. shellcheck clean.
+- **Real browser** (Chrome, claude-in-chrome, synthetic daemon on port 8777, `/tmp/ccwm-docs-demo`, fake
+  `claude` on the daemon's `PATH`, three fake Claude Code processes feeding the 2.1.332 fixtures): cards with the
+  three sections; `⋯` by mouse and by keyboard (↓ on the button opens it on "Hide", Escape closes it and focus
+  returns to `⋯`, `aria-expanded` follows on the `toggle` event); Hide → gone, Show hidden → "Hidden" tag →
+  Unhide; a missing project (its folder deleted): "Missing" tag, `⋯` → Forget → "Confirm forget" (accessible
+  name "Confirm: Forget …") → removed; in the table, the menu near the window's bottom opens above its button and
+  closes on scroll; a hook event while a menu was open left the card as it was until the menu closed, then it
+  showed the new state. Once (not reproduced) a menu opened by a script had closed before the next tool call.
+  The detail panel: "Found from: CLAUDE.md and Claude Code sessions", "Watching: yes — changes are seen live".
+  Not seen live: a partly watched or polled project's "Watching" line (unit-tested only).
+- **Screenshots and demo GIF** (Playwright 1.60 Chromium 1223, headless; the same synthetic scene with file
+  times set back so the first scan infers them): dark cards 1320 wide, table 1560, detail panel, a 6-frame GIF
+  1100×640 (monorepo: Waiting → Working with a live file change → Needs approval → Waiting → table), plus light,
+  privacy-mode and open-menu captures for the report. Before every capture the page's text, `title`,
+  `aria-label`, `value` and `data-path` attributes were checked for the real user and home and the fixtures'
+  `CANARY` strings (the synthetic `/tmp/ccwm-docs-demo/home/` excepted): none. Privacy mode hid paths, titles and
+  Copy resume.
+- **Follow-up, same day (maintainer decision 2026-11-28): "recorded" counts and "· N open".** `recordedCount`
+  ("24 recorded sessions"), `RECORDED_TIP`/`RECORDED_STAT_TIP` (transcripts on disk; Claude Code's
+  `cleanupPeriodDays`, 30 days without activity by default — ccwm cannot read the real value), "Sessions recorded"
+  in Details, "N recorded sessions in projects" in the header; `liveLabel` builds every live label (state,
+  "· N min" for needs approval, "· N open" with more than one session) and `refreshApprovalLabels` rebuilds it
+  from `data-approval-since` + `data-open`; `.col-live` 15rem. Node tests: 49 (the label cases, a source check
+  that the counter calls `liveLabel` and not `approvalLabel`, the recorded wording). In Chrome: a project with
+  two open sessions read "Needs approval · 2 open", then — the same element, not re-rendered — "· 1 min · 2 open"
+  and "· 2 min · 2 open" from the 30 s counter; the table showed the whole label at 1513 px; Details "Sessions
+  recorded: 2"; the header stat's tooltip. Full checks again: fmt, clippy, 554 tests (Landlock ABI 8 and inotify
+  required), cargo-deny. Screenshots and GIF regenerated with the live sessions moved to projects that have
+  recorded sessions (alpha with two, gamma, session-only; the demo in "inner"): fake hook processes write no
+  transcript, and "2 open" beside "No Claude Code sessions yet" would show a state a real session cannot be in.
+  The wider Claude column leaves less to "Latest session" (more often cut, full text in the tooltip).
+- **Follow-up (maintainer decision 2026-11-28): last activity.** One definition, twice: `activity::last_activity`
+  (`file.max(session)` over `Option`, `None` below every `Some`) for the status in `view::project_view`, and the
+  SQL macro `last_activity_sql!` (`max(coalesce(p.activity_at, p.session_at), coalesce(p.session_at,
+  p.activity_at))`) spliced by `concat!` into `FILTER_SQL` (`?5`–`?7`), `k1_expr` (`SortBy::Activity`) and
+  `stat_counts`. `SortBy::File` (`sort=file`) keeps the old file-only order; `sort=activity` (still the default
+  name) is now the last activity. `ActivityView` gained `last_at` and `last_days_ago`; `status` follows
+  `last_at`; `at`/`days_ago` stay the file time (the Files section, the table's "Last change", which now sorts
+  by `file`). `tracked_projects` (the watch budget's order) is unchanged: file activity only (the feedback loop
+  of §13j would come back if sessions moved watches). Tests: `tests/db.rs::last_activity_drives_…` (7 projects
+  covering newer session, newer file, session only, file only, neither; both sorts in both directions across
+  keyset pages of 2; the SQL order equal to the order by `last_activity`; filters; stats), unit tests in
+  `activity`, `view` (status vs. `days_ago`, fallback, session alone) and `service` (`file` parses, default
+  `activity`). UI: `activityTip` (two lines; a time said like the Files section when it is the file time, with
+  the server's `last_days_ago` for the time the badge uses), `SORT_OPTIONS`/`ACTIVITY_FILTERS` as data, "active
+  today", the badge a text-styled `<button>` (`aria-describedby` to a hidden copy; one shared `popover="manual"`
+  tooltip, `aria-hidden`, placed by `placeUnder`, shared with the ⋯ menu; shown on hover, focus and click,
+  hidden on blur, Escape, scroll, resize and re-render). "2 sessions open" for several sessions of unknown
+  state. Node tests 52. In Chrome: keyboard focus showed the tooltip ("Last activity: 6 days ago / Files: about 3
+  weeks ago · Claude: 6 days ago" for a project whose session is newer than its files, now "Recent" instead of
+  "Inactive"), Escape and Tab hid it, hover showed and leaving hid it, a click showed it; the badge kept the
+  text's colour and size as a button; the table's "Last change" header switched the sort to "Last file change".
+  The accessibility tree the browser tool reads shows names, not descriptions: the description was checked in
+  the DOM (`aria-describedby` → the hidden text), not with a screen reader. Screenshots and GIF regenerated.
+
 ---
 
 ## 14. Decisions log and remaining open items
@@ -1514,6 +1595,29 @@ holder); the lazy group lookup for every CLI command, not only `ccwm hook`. **No
 resolutions (L8's other proposal), letting a tool event of the current prompt move `waiting` → `working` (L3's
 proposal; L3 is documented instead), sending subagent tool events (L4's proposal; documented instead), a test of
 the terminal hint (I5, cosmetic).
+
+**v0.2.1 — cards and packaging (the maintainer's request, 2026-11-28; §13o).** **Choices made, for review:** a
+hidden project's menu offers **Unhide** (the request named only Hide), and a missing one only **Forget** (as
+Ignore was not offered for one before); the "Missing"/"Hidden" state tags stay on cards and appear in the table's
+actions (only the source and monitoring tags were to go; without them a hidden card looks like any other); the
+Files section's first line reads "Changed about 2 days ago" and an inferred time without "ago" gets
+"(estimated)" ("yesterday (estimated)", "just now (estimated)"); the plain wording also replaces "≈" in the table
+and the detail panel (one time element); the table keeps "branch: status" and "No Claude Code session recorded"
+(cards: "branch · status", "No Claude Code sessions yet"); the "Watching" line is left out when the project is not
+monitored (hidden, missing, not set up yet), with the poll reason in parentheses when the server gives one; the
+menu is a native popover (top layer; Chrome 114+, Firefox 125+, Safari 17+), and a live update waits while it
+is open; the release archive also ships `REQUIREMENTS.md`, `ARCHITECTURE.md` and `CONTRIBUTING.md` (about 100 KB
+compressed) so the README's links resolve, rather than pointing those links at GitHub; `docs/` is taken from
+Git, not from the folder; the README's download links already name v0.2.1 (they 404 until that release exists). Follow-up: "recorded",
+not "past" (open sessions are counted too) and "in projects" kept in the header (unassigned sessions are not
+counted), both the maintainer's choice on 2026-11-28; the tooltip says "by default" (the real
+`cleanupPeriodDays` is in `~/.claude`, which ccwm never reads); "· N open" after the minutes. Last activity:
+`sort=activity` keeps its name and changes its meaning (it is the default sort, whose meaning the decision
+changes), with `sort=file` for the old order, rather than a new `last_activity` name; the activity *filter*
+follows the badge too (otherwise "Active today (3)" and the filter could disagree); "changed today" became
+"active today" (a session is not a change); the badge is a button (a focusable plain element is not announced,
+and touch has no hover); only "Last file change, newest first" was added to the menu (the table header gives
+the oldest-first order); the watch budget keeps ordering by file activity.
 
 Open:
 - **O2:** a `claude` binary outside the sandbox read set cannot be executed: reported as `failed` (the usual

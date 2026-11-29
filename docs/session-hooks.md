@@ -12,7 +12,8 @@ ccwm can show, per project, whether a Claude Code session is open there and what
 The label is text; the dot only repeats it (its colour and pulse carry no extra meaning, and the pulse stops
 when your system asks for reduced motion). Every colour has at least 4.5:1 contrast in both themes, and
 "Needs approval" is kept well apart from the orange of uncommitted changes. On cards the state has a line of
-its own under the project name. With several sessions in one project the most urgent state is shown, and the
+its own under the project name. With several sessions in one project the most urgent state is shown with the number of open sessions
+("Working · 2 open"; "2 sessions open" while their state is unknown), and the
 tooltip counts them ("2 open sessions: 1 needs approval, 1 working"). The toolbar has three filters, each with
 its count: **Waiting for me** (a session waits or needs approval), **Working**, **Open** (any state). The
 table has a "Claude" column; the detail panel lists the open sessions.

@@ -5,7 +5,7 @@ ends with `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D 
 ROADMAP.md + CLAUDE.md updated; one local commit; a report; then **wait for go-ahead** (M1 was pre-approved to
 start immediately; later milestones are not).
 
-Current position: **v0.1.0 is released (tag `v0.1.0` at `975bf10`); v0.1.1 is tagged (`v0.1.1`, annotated, at `972f083`).** The session activity indicator is the v0.2 headline: phase 1 (design), phase 2 (stops 1 and 2) and the review are committed and on `origin/main` (`51ad19d`, the remote-tracking ref as of 2026-11-26); **the v0.2 fix pass is one local commit on top, not pushed; 0.2.0 is not tagged** (below).
+Current position: **v0.2.0 is released** (tag `v0.2.0`, annotated, at `9f997b8`; the GitHub release "ccwm v0.2.0" published 2026-11-28; the repository is public; `origin/main` at `405d105`, all seen 2026-11-28 with `gh` and `git ls-remote`). **v0.2.1** (cards and release packaging, below) is built and **uncommitted**, for the maintainer's review.
 
 ---
 
@@ -355,17 +355,33 @@ After v0.1.1:
   keyset key), teal "waiting", magenta "needs approval", the card's indicator on its own line, contrast ≥ 4.5:1
   (node test)
 - [x] CHANGELOG 0.2.0, docs; fmt / clippy / test green; musl indicator suites; real browser on a synthetic daemon
-- [ ] **Maintainer:** review (choices in ARCHITECTURE.md §14 "The v0.2 review" and REQUIREMENTS.md §21.12); then
-  pushing, CI, tagging and the release stay with the maintainer
+- [x] **Maintainer:** review; pushing, CI, tagging and the release (v0.2.0 published 2026-11-28)
 
-## Next release
+## v0.2.1 — cards and release packaging (maintainer request 2026-11-28; built, uncommitted)
 
-- [ ] **Ship `docs/` in the release archive** (`scripts/package-release.sh`, `DOCS`; today only `LICENSE`,
-  `README.md`, `SECURITY.md`, `CHANGELOG.md`): the README links to `docs/user-guide.md`, `docs/configuration.md`,
-  `docs/session-hooks.md`, `docs/troubleshooting.md` and more, which do not resolve inside an unpacked archive.
-  Decide whether `docs/images/` (≈ 530 KB) and `docs/reviews/` belong in it. The exact archive listing is
-  pinned by `tests/service.rs::the_release_archive_verifies_is_reproducible_and_installs_from_its_own_layout`:
-  update it with the script.
+- [x] Cards: three labeled sections (Files, Git, Claude) on a neutral background, two lines each; "about 2 days
+  ago" + "Estimated from file times — not seen live" instead of "≈"; the live state on its own line only while
+  open; no source/monitoring tags (moved to Details: "Found from", "Watching"); footer Copy resume / Details / ⋯
+  (Hide, Unhide, Forget); uniform heights
+- [x] "Show hidden", "Hide"/"Unhide", Settings "Hidden projects"; API and config names unchanged
+- [x] Table: Hide/Unhide/Forget in the same ⋯ menu
+- [x] Light/dark, privacy mode, keyboard access for ⋯, contrast ≥ 4.5:1 (node test incl. the new `--section`);
+  the missing card no longer dimmed (it was 3.01:1)
+- [x] **Ship `docs/` in the release archive**: every file Git tracks under `docs/` (images and reviews included)
+  plus `CONTRIBUTING.md`, `REQUIREMENTS.md`, `ARCHITECTURE.md`; a test follows every relative Markdown link inside
+  the extracted archive
+- [x] Session counts say "recorded" ("24 recorded sessions", "Sessions recorded", "N recorded sessions in
+  projects", tooltip on `cleanupPeriodDays`); "· N open" on the live label with several open sessions (one
+  `liveLabel` for render and minute counter); the table's Claude column 15rem
+- [x] Last activity (newer of file change and latest session; file time without sessions) for the badge, the
+  default sort ("Last activity, newest first"), the activity filter and the header counts ("active today"); a
+  "Last file change" sort (`sort=file`); the badge underlined with a two-line tooltip on hover, keyboard focus
+  and click, described for screen readers; "2 sessions open" for several sessions of unknown state
+- [x] README screenshots and demo GIF regenerated (synthetic, privacy-checked); user guide, discovery, data
+  retention, troubleshooting wording; REQUIREMENTS.md §4.5, §9, Appendix A; CHANGELOG 0.2.1; version 0.2.1
+- [x] fmt / clippy / test (Landlock ABI 8, inotify required) / node / cargo-deny green; real browser on a synthetic
+  daemon (ARCHITECTURE.md §13o)
+- [ ] **Maintainer:** review (choices: ARCHITECTURE.md §14 "v0.2.1"); commit, push, CI, tag 0.2.1, release
 
 ---
 

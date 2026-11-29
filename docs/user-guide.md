@@ -46,8 +46,8 @@ The release is one static binary (no runtime libraries) plus two scripts.
 
    ```bash
    mkdir ccwm-download && cd ccwm-download
-   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.0/ccwm-0.2.0-x86_64-unknown-linux-musl.tar.gz
-   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.0/SHA256SUMS
+   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.1/ccwm-0.2.1-x86_64-unknown-linux-musl.tar.gz
+   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.1/SHA256SUMS
    ```
 
 2. Check the download:
@@ -59,7 +59,7 @@ The release is one static binary (no runtime libraries) plus two scripts.
    Expected:
 
    ```
-   ccwm-0.2.0-x86_64-unknown-linux-musl.tar.gz: OK
+   ccwm-0.2.1-x86_64-unknown-linux-musl.tar.gz: OK
    ```
 
    Anything other than `OK` means the file is damaged or not the one released: delete it and download again.
@@ -69,17 +69,17 @@ The release is one static binary (no runtime libraries) plus two scripts.
 3. Unpack and install:
 
    ```bash
-   tar -xzf ccwm-0.2.0-x86_64-unknown-linux-musl.tar.gz
-   cd ccwm-0.2.0-x86_64-unknown-linux-musl
+   tar -xzf ccwm-0.2.1-x86_64-unknown-linux-musl.tar.gz
+   cd ccwm-0.2.1-x86_64-unknown-linux-musl
    scripts/install.sh
    ```
 
    Expected (with your own home directory):
 
    ```
-   Installed /home/you/.local/bin/ccwm (ccwm 0.2.0)
+   Installed /home/you/.local/bin/ccwm (ccwm 0.2.1)
    Installed /home/you/.config/systemd/user/ccwm.service
-   ccwm 0.2.0 (running). Open the dashboard with `ccwm open`.
+   ccwm 0.2.1 (running). Open the dashboard with `ccwm open`.
    It starts when you log in. To start it at boot, before you log in, enable lingering: `loginctl enable-linger you` (may need administrator authorization).
    Next: ccwm open
    ```
@@ -159,7 +159,7 @@ Expected, roughly:
 
 ```
 systemd: ccwm.service active (enabled)
-ccwm daemon 0.2.0 (commit …) running, port 8765, up 2m
+ccwm daemon 0.2.1 (commit …) running, port 8765, up 2m
   discovery: idle, last scan 2026-11-27 09:00:11, next scan 2026-11-27 09:10:11
   monitoring: inotify, 46 watches (budget 16384), projects: 25 watched, 0 partly watched, 0 polled
   git: /usr/bin/git 2.43.0 (hardened status: true)
@@ -351,16 +351,39 @@ Or restore the backup from step 2, which also undoes any other change made to th
 
 ## 7. Everyday use
 
-**Find a project.** Type in the search box (name, path or branch). Sort by last change, latest commit,
-latest session or name. "All activity" narrows the list to projects changed today or this week, inactive,
-dormant or missing ones. The checkboxes show only projects with uncommitted changes or with sessions, and
-bring back missing or ignored ones.
+**Find a project.** Type in the search box (name, path or branch). Sort by last activity (the default),
+last file change, latest commit, latest session or name. "All activity" narrows the list to projects active
+today or this week, inactive, dormant or missing ones.
+
+**Last activity.** A project's badge (Today, Recent, Inactive, Dormant), the default sort, the activity filter
+and the counts at the top use its *last activity*: its latest file change or its latest Claude Code session,
+whichever is newer (a project without sessions uses its file time). Point at the badge, or tab to it, to see
+both: "Last activity: 3 h ago", then "Files: about 2 days ago · Claude: 3 h ago". The Files section of a card
+still shows the file change. The checkboxes show only projects with uncommitted changes or with sessions, and
+bring back missing or hidden ones (**Show missing**, **Show hidden**).
+
+**Recorded or open?** "24 recorded sessions" counts the Claude Code conversations whose transcripts are on disk
+(Claude Code deletes them after 30 days without activity by default), while only the live line under a
+project's name ("Working", or "Working · 2 open" with several) says that a session is open right now.
 
 **See what needs you.** With the indicator on, projects with an open session come first: needs approval,
 then working, then waiting. The toolbar filters **Waiting for me**, **Working** and **Open** show only
 those. Settings → "Show live sessions first" turns the ordering off.
 
-**Cards or table.** Switch with **Cards** / **Table**. The table is denser and has a "Claude" column.
+**Cards or table.** Switch with **Cards** / **Table**. A card shows the project's name, its activity
+("Today", "Recent"…), the state of an open Claude Code session on its own line (only while one is open), the
+path, and three labeled sections:
+
+- **Files**: when the project last changed, and the file. "about 2 days ago" means the time was estimated
+  from file times at a scan, not seen live (hover over it for the exact time).
+- **Git**: branch · status (for example `main · 2 modified`), then the latest commit's subject; "Not a Git
+  repository" otherwise.
+- **Claude**: the latest session's title and when it was last active, then the number of recorded sessions
+  ("24 recorded sessions"); "No Claude Code sessions yet" otherwise.
+
+At the bottom: **Copy resume** (when there is a session to resume), **Details**, and **⋯** with more actions.
+How a project was found and whether it is fully watched are in **Details** ("Found from", "Watching"). The
+table is denser and has a "Claude" column.
 
 **Resume a session.** Open **Details** on a project: it shows the latest session's title, its last prompt
 (read from the session file when you open the panel, redacted, not stored), and the resume command:
@@ -369,18 +392,18 @@ those. Settings → "Show live sessions first" turns the ordering off.
 cd -- '/home/you/dev/my-project' && claude --resume <session-id>
 ```
 
-**Copy** it (or **Copy resume** in the table) and paste it into a terminal. ccwm never runs it.
+**Copy** it (or **Copy resume** on the card or table row) and paste it into a terminal. ccwm never runs it.
 
 **Privacy mode.** **Privacy: off/on** in the header hides paths, user names, remote URLs, session titles,
 prompts and resume commands. The server removes them before they reach the browser, so they are not just
 hidden on screen. Use it when you share your screen. The default for new browsers is in Settings.
 
-**Ignore a project.** **Ignore** (on its card or table row) hides it and stops tracking it. Nothing on disk
-changes. "Show ignored" brings ignored projects back into the list with **Un-ignore**; Settings lists them
-too.
+**Hide a project.** **⋯ → Hide** (on its card or table row) hides it and stops tracking it. Nothing on disk
+changes. **Show hidden** brings hidden projects back into the list, marked *Hidden*, with **⋯ → Unhide**;
+Settings lists them too. (Older versions called this "Ignore"; the API and `config.toml` still do.)
 
 **Forget a missing project.** A project whose folder is gone is marked *missing* and forgotten after 30 days.
-**Forget** (in place of Ignore on its card or row, and in its details; click it twice to confirm) removes it
+**⋯ → Forget** (on its card or row, in place of Hide; also in its details; click it twice to confirm) removes it
 from ccwm's index now. Nothing on disk changes.
 
 **Settings.** Roots, exclusions, scan interval, theme, privacy default, the indicator's options, and more.

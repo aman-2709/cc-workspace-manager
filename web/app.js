@@ -128,6 +128,21 @@ function withServerDefaults(prefs, ui, stored) {
   return out;
 }
 
+// The sort menu (REQUIREMENTS.md §5.4): `activity` is the last activity (file change or session,
+// whichever is newer; the default), `file` the file change alone (v0.2.1).
+const SORT_OPTIONS = [
+  ["activity:desc", "Last activity, newest first"],
+  ["activity:asc", "Last activity, oldest first"],
+  ["file:desc", "Last file change, newest first"],
+  ["commit:desc", "Latest commit, newest first"],
+  ["session:desc", "Latest session, newest first"],
+  ["name:asc", "Name, A to Z"],
+  ["name:desc", "Name, Z to A"],
+];
+// The activity filter: the same buckets as the badge, by last activity.
+const ACTIVITY_FILTERS = [["all", "All activity"], ["today", "Active today"], ["week", "This week"], ["inactive", "Inactive"],
+  ["dormant", "Dormant"], ["unknown", "Unknown"], ["missing", "Missing only"]];
+
 const DEFAULT_QUERY = { q: "", sort: "activity", order: "desc", activity: "all", dirty: false, missing: false, ignored: false, sessions: false, live: "" };
 
 // The query string for the current search, sort and filters. Both views use exactly this.
@@ -170,6 +185,18 @@ function approvalLabel(since, now) {
   return m >= 1 ? `${LIVE_LABEL.needs_approval} · ${m} min` : LIVE_LABEL.needs_approval;
 }
 
+// The visible label of a project's (or one session's) indicator: the most urgent state; for
+// "needs approval", from the first full minute, "· N min"; with more than one open session,
+// "· N open" ("Working · 2 open", "Needs approval · 3 min · 2 open"). The only place a label is
+// built: the first render and the minute counter both call it.
+// With the state unknown and several sessions open, the count is the label: "2 sessions open"
+// (not "Session open · 2 open").
+function liveLabel(live, now) {
+  if (live.state === "unknown" && live.sessions > 1) return `${live.sessions} sessions open`;
+  const base = live.state === "needs_approval" ? approvalLabel(live.needs_approval_since, now) : LIVE_LABEL[live.state];
+  return live.sessions > 1 ? `${base} · ${live.sessions} open` : base;
+}
+
 // "2 open sessions: 1 needs approval, 1 working".
 function liveCounts(live) {
   const parts = Object.keys(LIVE_LABEL).filter((k) => live[k] > 0).map((k) => `${live[k]} ${LIVE_WORDS[k]}`);
@@ -181,7 +208,7 @@ function liveCounts(live) {
 function liveDescriptor(live, now) {
   if (!live || !LIVE_LABEL[live.state]) return null;
   const approval = live.state === "needs_approval";
-  const label = approval ? approvalLabel(live.needs_approval_since, now) : LIVE_LABEL[live.state];
+  const label = liveLabel(live, now);
   const since = typeof live.since === "number" ? ` since ${new Date(live.since * 1000).toLocaleTimeString()}` : "";
   const detail = live.sessions > 1 ? liveCounts(live) : `Claude Code session: ${LIVE_WORDS[live.state]}${since}`;
   return { cls: `live live--${LIVE_CLASS[live.state]}`, label, title: approval ? `${detail}. ${APPROVAL_NOTE}` : detail };
@@ -211,13 +238,43 @@ function privacySuffix(privacy, sep = "?") {
 // is text Claude Code wrote, and it can be worded like a status ("Resuming the session…"): the
 // page shows it as a quotation, never as ccwm's own words about the project.
 function sessionParts(sessions, now) {
-  if (!sessions || !sessions.count) return { title: null, rest: "No Claude Code session recorded" };
+  const f = sessionFacts(sessions, now);
+  if (!f) return { title: null, rest: "No Claude Code session recorded" };
+  if (f.title) return { title: f.title, rest: `${f.when} · ${f.count}` };
+  if (f.hidden) return { title: null, rest: `Latest session ${f.when} · ${f.count}` };
+  return { title: null, rest: `Untitled session · ${f.when} · ${f.count}` };
+}
+
+// What both session lines are made of: the latest session's title (null when there is none, or
+// when privacy mode hid it: `hidden`), when it was last active, and the session count. `null`
+// without a session.
+function sessionFacts(sessions, now) {
+  if (!sessions || !sessions.count) return null;
   const latest = sessions.latest || {};
-  const when = typeof latest.last_activity_at === "number" ? relativeTime(latest.last_activity_at, now) : "time unknown";
-  const count = plural(sessions.count, "session");
-  if (latest.title) return { title: latest.title, rest: `${when} · ${count}` };
-  if (latest.title_source) return { title: null, rest: `Latest session ${when} · ${count}` }; // title hidden (privacy mode)
-  return { title: null, rest: `Untitled session · ${when} · ${count}` };
+  return {
+    title: latest.title || null,
+    hidden: !latest.title && Boolean(latest.title_source),
+    when: typeof latest.last_activity_at === "number" ? relativeTime(latest.last_activity_at, now) : "time unknown",
+    count: recordedCount(sessions.count),
+  };
+}
+
+// "24 recorded sessions": the session files (transcripts) ccwm indexed for a project, open ones
+// included. Never "open": the live line is the only sign of an open session.
+function recordedCount(n) {
+  return plural(n, "recorded session");
+}
+const RECORDED_NOTE = "Claude Code deletes a transcript after 30 days without activity by default (cleanupPeriodDays).";
+const RECORDED_TIP = `Claude Code conversations recorded for this project (their transcripts on disk). ${RECORDED_NOTE}`;
+const RECORDED_STAT_TIP = `Claude Code conversations recorded for your projects (their transcripts on disk); sessions outside every project are not counted. ${RECORDED_NOTE}`;
+
+// The "Claude" section of a card, in two lines: the latest session (its title, shown as a
+// quotation, and when) and the session count. `count` is null without a session.
+function cardSessionLines(sessions, now) {
+  const f = sessionFacts(sessions, now);
+  if (!f) return { title: null, first: "No Claude Code sessions yet", count: null };
+  if (f.title) return { title: f.title, first: f.when, count: f.count };
+  return { title: null, first: `${f.hidden ? "Latest session" : "Untitled session"} · ${f.when}`, count: f.count };
 }
 
 const SESSION_TITLE_LABEL = "Session title";
@@ -330,19 +387,51 @@ function relativeTime(at, now, daysAgo) {
   return new Date(at * 1000).toLocaleDateString();
 }
 
+const ESTIMATED_NOTE = "Estimated from file times — not seen live";
+
+// The last change as words, with its tooltip. A time inferred from file times (a scan, not a live
+// event) says so in plain words: "about 2 days ago", or "(estimated)" after a phrase that takes no
+// "about" ("yesterday", a date). `null` when the time is unknown.
+function changeTime(activity, now) {
+  if (!activity || typeof activity.at !== "number") return null;
+  const rel = relativeTime(activity.at, now, activity.days_ago);
+  const exact = new Date(activity.at * 1000).toLocaleString();
+  if (activity.kind !== "inferred") return { text: rel, exact, title: `${exact} (observed)`, estimated: false };
+  return { text: rel.endsWith(" ago") ? `about ${rel}` : `${rel} (estimated)`, exact, title: `${exact}\n${ESTIMATED_NOTE}`, estimated: true };
+}
+
 const STATUS_LABEL = { today: "Today", recent: "Recent", inactive: "Inactive", dormant: "Dormant", unknown: "Unknown" };
 
-function gitSummary(git) {
-  if (!git) return "Git not checked yet";
+// The two lines of the activity badge's tooltip (REQUIREMENTS.md §5.3, v0.2.1): the last activity
+// — the newer of the file change and the latest session, the one the badge is computed from —
+// then both parts. A time is said as elsewhere on the page: the file time as the Files section
+// says it ("about 2 days ago" when estimated), and the server's calendar days where it gave them.
+function activityTip(activity, sessions, now) {
+  const a = activity || {};
+  const file = changeTime(a, now);
+  const latest = sessions && sessions.count ? sessions.latest || {} : null;
+  const at = latest ? latest.last_activity_at : null;
+  let last = "unknown";
+  if (typeof a.last_at === "number") {
+    last = file && a.last_at === a.at ? file.text : relativeTime(a.last_at, now, a.last_days_ago);
+  }
+  let claude = "no sessions";
+  if (latest) claude = typeof at === "number" ? relativeTime(at, now, at === a.last_at ? a.last_days_ago : undefined) : "time unknown";
+  return [`Last activity: ${last}`, `Files: ${file ? file.text : "unknown"} · Claude: ${claude}`];
+}
+
+// A project's Git state in two parts: the branch (null when there is none to name) and its status.
+function gitParts(git) {
+  if (!git) return { branch: null, status: "Git not checked yet" };
   switch (git.state) {
-    case "not_git": return "Not a Git repository";
-    case "git_missing": return "Git is not installed";
-    case "unsafe_repository": return "Git refused this repository (safe.directory)";
-    case "status_disabled_old_git": return `${git.branch || "?"}: status disabled, Git too old to harden`;
-    case "status_disabled_unsafe_config": return `${git.branch || "?"}: status disabled, unsafe filter configuration`;
-    case "partial_clone": return git.branch ? `${git.branch}: Git status unavailable (partial clone)` : "Git status unavailable (partial clone)";
-    case "timeout": return "Git timed out";
-    case "error": return "Git could not read this repository";
+    case "not_git": return { branch: null, status: "Not a Git repository" };
+    case "git_missing": return { branch: null, status: "Git is not installed" };
+    case "unsafe_repository": return { branch: null, status: "Git refused this repository (safe.directory)" };
+    case "status_disabled_old_git": return { branch: git.branch || "?", status: "status disabled, Git too old to harden" };
+    case "status_disabled_unsafe_config": return { branch: git.branch || "?", status: "status disabled, unsafe filter configuration" };
+    case "partial_clone": return { branch: git.branch || null, status: "Git status unavailable (partial clone)" };
+    case "timeout": return { branch: null, status: "Git timed out" };
+    case "error": return { branch: null, status: "Git could not read this repository" };
     default: break;
   }
   const where = git.detached ? "detached HEAD" : (git.branch || "no branch");
@@ -352,7 +441,60 @@ function gitSummary(git) {
   if (git.untracked) parts.push(`${git.untracked} untracked`);
   if (git.ahead) parts.push(`${git.ahead} ahead`);
   if (git.behind) parts.push(`${git.behind} behind`);
-  return parts.length ? `${where}: ${parts.join(", ")}` : `${where}: clean`;
+  return { branch: where, status: parts.length ? parts.join(", ") : "clean" };
+}
+
+// "main: 1 untracked" (table, detail panel).
+function gitSummary(git) {
+  const { branch, status } = gitParts(git);
+  return branch ? `${branch}: ${status}` : status;
+}
+
+// "main · 1 untracked" (the Git section of a card).
+function gitLine(git) {
+  const { branch, status } = gitParts(git);
+  return branch ? `${branch} · ${status}` : status;
+}
+
+// The actions of a project's "⋯" menu: a missing project can only be forgotten; a present one
+// hidden or, when hidden, shown again. (The API and config still call hiding "ignore".)
+function menuActions(p) {
+  if (p.missing_since) return ["forget"];
+  return [p.ignored ? "unhide" : "hide"];
+}
+
+// The state a card or row names in words: "Missing", "Hidden".
+function stateTags(p) {
+  const tags = [];
+  if (p.missing_since) tags.push("Missing");
+  if (p.ignored) tags.push("Hidden");
+  return tags;
+}
+
+// The detail panel's "Found from": "CLAUDE.md and Claude Code sessions".
+const SOURCE_WORDS = { marker: "CLAUDE.md", session: "Claude Code sessions" };
+function foundFrom(sources) {
+  const known = Object.keys(SOURCE_WORDS).filter((s) => (sources || []).includes(s)).map((s) => SOURCE_WORDS[s]);
+  const other = (sources || []).filter((s) => !SOURCE_WORDS[s]);
+  return [...known, ...other].join(" and ") || "unknown";
+}
+
+// The detail panel's "Watching": how changes in the project are found. `null` when the project is
+// not monitored (hidden, missing, not set up yet).
+const POLL_REASONS = {
+  budget: "the watch budget is used up",
+  kernel_limit: "the kernel's watch limit is reached",
+  watcher_unavailable: "no inotify instance",
+  truncated: "the project is larger than one walk examines",
+};
+function watchingText(monitoring, reason) {
+  const why = POLL_REASONS[reason] ? ` (${POLL_REASONS[reason]})` : "";
+  switch (monitoring) {
+    case "watched": return "yes — changes are seen live";
+    case "partial": return `partly — some folders are checked at each scan${why}`;
+    case "polled": return `no — the project is checked at each scan${why}`;
+    default: return null;
+  }
 }
 
 function paginate(items, page, size) {
@@ -426,6 +568,8 @@ if (typeof module !== "undefined") {
     withServerDefaults, privacySuffix, sessionParts, sessionSummary, resumeWarningText, durationText, promptStateText,
     describeScope, settingsPatch, changedSettings, restartNote, commitText,
     approvalLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, LIVE_FILTERS, APPROVAL_NOTE,
+    liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
+    changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
   };
 }
@@ -596,25 +740,24 @@ function startApp() {
   // ---- rendering ----------------------------------------------------------------------------
 
   function timeEl(activity) {
-    const { at, kind } = activity;
-    if (typeof at !== "number") return h("span", { text: "Last change unknown" });
-    const exact = new Date(at * 1000).toLocaleString();
-    const how = kind === "observed" ? "observed" : "inferred from file times";
-    const t = h("time", {
-      datetime: new Date(at * 1000).toISOString(), title: `${exact} (${how})`, tabindex: "0",
-      "aria-label": `Last change ${exact}, ${how}`, text: relativeTime(at, now(), activity.days_ago),
+    const t = changeTime(activity, now());
+    if (!t) return h("span", { text: "Last change unknown" });
+    return h("time", {
+      datetime: new Date(activity.at * 1000).toISOString(), title: t.title, tabindex: "0",
+      "aria-label": `Last change ${t.exact}, ${t.estimated ? ESTIMATED_NOTE.toLowerCase() : "observed"}`, text: t.text,
     });
-    if (kind !== "inferred") return t;
-    // A marker, not words: the tooltip and the accessible name say what it means.
-    return h("span", { class: "inferred" }, t,
-      h("span", { class: "mark", title: "Inferred from file modification times, not observed live", "aria-hidden": "true", text: "≈" }));
   }
 
-  // The visible text is fitted to the element's width by `fitPaths` (cut at a "/").
+  // A path on one line, fitted to the element's width by `fitPaths` (cut at a "/"); `full` in the
+  // tooltip.
+  function pathLine(shown, full, tag = "p", cls = "line path") {
+    return h(tag, { class: cls, title: full, "data-path": shown }, h("bdi", { text: shown }));
+  }
+
   function pathEl(p, tag = "p") {
     const shown = p.display_path || p.path;
     if (!shown) return h(tag, { class: "line path", text: "Path hidden (privacy mode)" });
-    return h(tag, { class: "line path", title: p.path, "data-path": shown }, h("bdi", { text: shown }));
+    return pathLine(shown, p.path, tag);
   }
 
   // Table action: fetch the latest session's resume command and copy it (absent in privacy mode
@@ -659,23 +802,26 @@ function startApp() {
   }
 
   // A missing project can be forgotten (ccwm's database only; its folder is already gone).
-  // Two clicks, like "Clear session index": no blocking confirm dialog.
-  function forgetButton(p) {
-    const btn = h("button", { type: "button", class: "link small", "aria-label": `Forget ${p.name}`, text: "Forget",
-      title: "Remove this missing project from ccwm (nothing on disk is touched)" });
+  // Two clicks, like "Clear session index": no blocking confirm dialog. `attrs` makes it a menu item.
+  function forgetButton(p, attrs = {}) {
+    const label = `Forget ${p.name}`;
+    const btn = h("button", { type: "button", class: "link small", "aria-label": label, text: "Forget",
+      title: "Remove this missing project from ccwm (nothing on disk is touched)", ...attrs });
     let armed = false;
     btn.addEventListener("click", async () => {
       if (!armed) {
         armed = true;
         btn.textContent = "Confirm forget";
-        setTimeout(() => { armed = false; btn.textContent = "Forget"; }, 4000);
+        btn.setAttribute("aria-label", `Confirm: ${label}`);
+        setTimeout(() => { armed = false; btn.textContent = "Forget"; btn.setAttribute("aria-label", label); }, 4000);
         return;
       }
       btn.disabled = true;
       try {
         await api(`/projects/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+        closeMenu();
         items = items.filter((x) => x.id !== p.id);
-        if (detailFor === p.id) detailDlg.close();
+        if (detailFor && detailFor.id === p.id) detailDlg.close();
         renderContent();
       } catch (e) {
         if (e.message !== "unauthenticated") { btn.disabled = false; btn.textContent = "Not forgotten"; }
@@ -684,27 +830,143 @@ function startApp() {
     return btn;
   }
 
-  // Ignore a present project; forget a missing one.
-  function stateButton(p) {
-    return p.missing_since ? forgetButton(p) : ignoreButton(p);
+  // "Missing", "Hidden": the state of a card or row in words (the footer of a card, the actions of
+  // a row). An empty element without one (it still takes the free space in a card's footer).
+  function stateTagsEl(p) {
+    const tags = stateTags(p);
+    if (!tags.length) return h("span", { class: "tags" });
+    return h("ul", { class: "tags badges", "aria-label": "State" }, ...tags.map((t) => h("li", { class: "badge warn", text: t })));
   }
 
-  function ignoreButton(p) {
-    return h("button", {
-      type: "button", class: "link small",
-      "aria-label": `${p.ignored ? "Stop ignoring" : "Ignore"} ${p.name}`,
-      text: p.ignored ? "Un-ignore" : "Ignore",
-      onclick: () => setIgnored(p, !p.ignored),
+  // ---- the "⋯" menu of a card or row: Hide / Unhide, or Forget for a missing project ----------
+  // A popover in the top layer, so neither a card nor the table's scroll box clips it; the button
+  // is its invoker (a click opens and closes it, a click elsewhere closes it). Keyboard: Enter,
+  // Space, Down or Up opens it on its first item; Up, Down, Home and End move; Escape or Tab
+  // closes it and returns to the button. While it is open, a re-render waits (a live update
+  // would otherwise remove it, and the armed "Confirm forget" with it).
+  const MENU_ROOM = 96; // px below the button the menu needs to open downwards
+
+  // A popover (fixed, in the top layer) under `anchor`, right-aligned with it; above it when the
+  // window has less than `room` px below. The ⋯ menu and the activity tooltip use it.
+  function placeUnder(pop, anchor, room) {
+    const r = anchor.getBoundingClientRect();
+    const below = r.bottom + 4 + room <= window.innerHeight;
+    pop.style.right = `${Math.max(4, document.documentElement.clientWidth - r.right)}px`;
+    pop.style.top = below ? `${r.bottom + 4}px` : "auto";
+    pop.style.bottom = below ? "auto" : `${window.innerHeight - r.top + 4}px`;
+  }
+
+  // ---- the activity badge and its tooltip (REQUIREMENTS.md §5.3, v0.2.1) -------------------------
+  // The badge is a text-styled button (focusable, announced as something to act on, and usable
+  // by touch: a click or tap shows the tooltip), underlined; its two lines show in one shared
+  // popover on hover, on keyboard focus and on click (not a native `title`, which keyboard focus
+  // never shows), and reach screen readers as the badge's description (`aria-describedby` to a
+  // hidden copy; the popover itself is `aria-hidden`, so nothing is read twice). Escape hides it;
+  // the pointer may move onto it.
+  const TIP_ROOM = 64;
+  const tipEl = h("div", { class: "tip", popover: "manual", "aria-hidden": "true" });
+  document.body.append(tipEl);
+  let tipFor = null;
+  let tipTimer = 0;
+  let tipSeq = 0;
+
+  function showTip(el) {
+    clearTimeout(tipTimer);
+    tipFor = el;
+    tipEl.textContent = el.dataset.tip;
+    placeUnder(tipEl, el, TIP_ROOM);
+    if (!tipEl.matches(":popover-open")) tipEl.showPopover();
+  }
+
+  function hideTip(delay = 0) {
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => {
+      tipFor = null;
+      if (tipEl.matches(":popover-open")) tipEl.hidePopover();
+    }, delay);
+  }
+  tipEl.addEventListener("mouseenter", () => clearTimeout(tipTimer));
+  tipEl.addEventListener("mouseleave", () => hideTip(150));
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && tipFor) hideTip(0); });
+
+  // The badge ("Today") and its hidden description, as two nodes to spread into a parent.
+  function activityBadge(p, cls) {
+    const status = p.activity.status;
+    const lines = activityTip(p.activity, p.sessions, now());
+    const id = `activity-tip-${++tipSeq}`;
+    const badge = h("button", { type: "button", class: `${cls} has-tip`, "aria-describedby": id, "data-tip": lines.join("\n"),
+      text: STATUS_LABEL[status] || status });
+    badge.addEventListener("click", () => showTip(badge));
+    badge.addEventListener("mouseenter", () => showTip(badge));
+    badge.addEventListener("mouseleave", () => hideTip(150));
+    badge.addEventListener("focus", () => showTip(badge));
+    badge.addEventListener("blur", () => hideTip(0));
+    return [badge, h("span", { id, hidden: true, text: lines.join(". ") })];
+  }
+  let menuSeq = 0;
+  let openMenu = null;
+  let renderPending = false;
+
+  function closeMenu() {
+    if (openMenu && openMenu.matches(":popover-open")) openMenu.hidePopover();
+  }
+
+  function menuItem(p, action) {
+    const attrs = { role: "menuitem", tabindex: "-1", class: "menu-item" };
+    if (action === "forget") return forgetButton(p, attrs);
+    const hide = action === "hide";
+    return h("button", { type: "button", ...attrs, text: hide ? "Hide" : "Unhide",
+      title: hide ? "Hide this project and stop tracking it (nothing on disk changes)" : "Show this project in the list again",
+      onclick: () => { closeMenu(); setIgnored(p, hide); } });
+  }
+
+  function moreMenu(p) {
+    const id = `menu-${++menuSeq}`;
+    const btn = h("button", { type: "button", class: "more", popovertarget: id, "aria-haspopup": "menu", "aria-expanded": "false",
+      "aria-controls": id, "aria-label": `More actions for ${p.name}`, title: "More actions", text: "⋯" });
+    const menu = h("div", { id, class: "menu", role: "menu", popover: "auto", "aria-label": `Actions for ${p.name}` },
+      ...menuActions(p).map((a) => menuItem(p, a)));
+    const entries = () => [...menu.querySelectorAll('[role="menuitem"]:not([disabled])')];
+    menu.addEventListener("beforetoggle", (ev) => {
+      if (ev.newState === "open") placeUnder(menu, btn, MENU_ROOM);
     });
-  }
-
-  function badges(p) {
-    const list = [...p.sources.map((s) => h("li", { class: "badge", text: s }))];
-    if (p.missing_since) list.push(h("li", { class: "badge warn", text: "missing" }));
-    if (p.ignored) list.push(h("li", { class: "badge warn", text: "ignored" }));
-    if (p.monitoring === "polled") list.push(h("li", { class: "badge warn", text: "polled", title: "Changes are found at the next scan, not live" }));
-    if (p.monitoring === "partial") list.push(h("li", { class: "badge warn", text: "partly watched", title: "Some folders have no watch: changes there are found at the next scan" }));
-    return h("ul", { class: "badges", "aria-label": "Details" }, ...list);
+    menu.addEventListener("toggle", (ev) => {
+      const open = ev.newState === "open";
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) {
+        openMenu = menu;
+        const first = entries()[0];
+        if (first) first.focus();
+        return;
+      }
+      if (openMenu === menu) openMenu = null;
+      if (renderPending) { renderPending = false; renderContent(); }
+    });
+    menu.addEventListener("keydown", (ev) => {
+      const e = entries();
+      const go = (i) => { ev.preventDefault(); if (e.length) e[(i + e.length) % e.length].focus(); };
+      const at = e.indexOf(document.activeElement);
+      switch (ev.key) {
+        case "ArrowDown": go(at + 1); break;
+        case "ArrowUp": go(at - 1); break;
+        case "Home": go(0); break;
+        case "End": go(e.length - 1); break;
+        case "Escape":
+        case "Tab":
+          ev.preventDefault();
+          if (menu.matches(":popover-open")) menu.hidePopover();
+          btn.focus();
+          break;
+        default: break;
+      }
+    });
+    btn.addEventListener("keydown", (ev) => {
+      if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && !menu.matches(":popover-open")) {
+        ev.preventDefault();
+        menu.showPopover();
+      }
+    });
+    return [btn, menu];
   }
 
   // The activity indicator of a project or a session: a decorative dot, a text label, and the
@@ -719,24 +981,27 @@ function startApp() {
       h("span", { class: "sr-only", text: `. ${d.title}` }));
     if (live.state === "needs_approval" && typeof live.needs_approval_since === "number") {
       el.dataset.approvalSince = String(live.needs_approval_since);
+      el.dataset.open = String(live.sessions || 1);
     }
     return el;
   }
 
-  // "Needs approval · N min" counts up without a reload.
+  // "Needs approval · N min" counts up without a reload; built by `liveLabel`, like the first
+  // render, so it keeps its "· N open".
   function refreshApprovalLabels() {
     for (const el of document.querySelectorAll(".live[data-approval-since]")) {
       const label = el.querySelector(".live-label");
-      if (label) label.textContent = approvalLabel(Number(el.dataset.approvalSince), now());
+      if (!label) continue;
+      const live = { state: "needs_approval", needs_approval_since: Number(el.dataset.approvalSince), sessions: Number(el.dataset.open) };
+      label.textContent = liveLabel(live, now());
     }
   }
 
-  // The session line of a card or a table row. A recorded title is set apart as a quotation
-  // (quotation marks, italics, named for screen readers and in the tooltip), so it cannot be
-  // read as the state of the project.
-  function sessionLine(p, tag, cls) {
-    const { title, rest } = sessionParts(p.sessions, now());
-    const line = h(tag, { class: cls, title: sessionSummary(p.sessions, now()) });
+  // A line that may start with a recorded session title. The title is set apart as a quotation
+  // (quotation marks, italics, named for screen readers and in the tooltip), so it cannot be read
+  // as the state of the project.
+  function titledLine(tag, cls, tip, title, rest) {
+    const line = h(tag, { class: cls, title: tip });
     if (!title) {
       line.textContent = rest;
       return line;
@@ -748,29 +1013,46 @@ function startApp() {
     return line;
   }
 
+  // The session line of a table row (the tooltip: the whole line, then what "recorded" means).
+  function sessionLine(p, tag, cls) {
+    const { title, rest } = sessionParts(p.sessions, now());
+    const tip = p.sessions && p.sessions.count ? `${sessionSummary(p.sessions, now())}\n${RECORDED_TIP}` : sessionSummary(p.sessions, now());
+    return titledLine(tag, cls, tip, title, rest);
+  }
+
+  // A labeled section of a card ("Files", "Git", "Claude"): two lines at most, and room for two
+  // always, so the sections of neighbouring cards line up.
+  function section(label, ...lines) {
+    return h("section", { class: "sec" }, h("h4", { class: "sec-label", text: label }), ...lines);
+  }
+
   function card(p) {
     const status = p.activity.status;
     const git = p.git;
-    const commit = git && git.commit;
+    const commit = git && git.commit && git.commit.subject;
     const live = liveEl(p.live);
+    const file = p.activity.path;
+    const s = cardSessionLines(p.sessions, now());
     return h("li", { class: `card${p.missing_since ? " missing" : ""}`, "data-status": status },
       h("div", { class: "head" },
         h("h3", { class: "line", title: p.name, text: p.name }),
-        h("span", { class: "small muted", text: STATUS_LABEL[status] || status })),
+        ...activityBadge(p, "small muted activity")),
       // The session's state on a line of its own, away from the activity label ("Today").
       live ? h("p", { class: "line live-line" }, live) : null,
       pathEl(p),
-      h("p", { class: "line small" }, timeEl(p.activity),
-        p.activity.path ? h("span", { class: "muted", text: `, ${p.activity.path}` }) : null),
-      ...(git && git.state === "not_git"
-        ? [h("p", { class: "line small muted", text: gitSummary(git) })] // one line: nothing else to say
-        : [
-          h("p", { class: `line small${git && git.dirty ? " dirty" : ""}`, text: gitSummary(git) }),
-          h("p", { class: "line small muted", title: commit && commit.subject ? commit.subject : "",
-            text: commit && commit.subject ? `Latest commit: ${commit.subject}` : "No commit recorded" }),
-        ]),
-      sessionLine(p, "p", "line small muted"),
-      h("div", { class: "foot" }, badges(p), detailsButton(p), stateButton(p)));
+      h("div", { class: "secs" },
+        section("Files",
+          h("p", { class: "line" }, changeTime(p.activity, now()) ? "Changed " : null, timeEl(p.activity)),
+          file ? pathLine(file, file) : null),
+        git && git.state === "not_git"
+          ? section("Git", h("p", { class: "line muted", text: gitLine(git) }))
+          : section("Git",
+            h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, title: gitSummary(git), text: gitLine(git) }),
+            h("p", { class: "line muted", title: commit ? `Latest commit: ${commit}` : "", text: commit || "No commit recorded" })),
+        section("Claude",
+          titledLine("p", `line${s.count ? "" : " muted"}`, sessionSummary(p.sessions, now()), s.title, s.first),
+          s.count ? h("p", { class: "line muted", title: RECORDED_TIP, text: s.count }) : null)),
+      h("div", { class: "foot" }, stateTagsEl(p), copyResumeButton(p), detailsButton(p), ...moreMenu(p)));
   }
 
   function sortHeader(label, sort, cls) {
@@ -788,7 +1070,7 @@ function startApp() {
           sortHeader("Name", "name", "col-name"),
           h("th", { class: "col-live", scope: "col", text: "Claude" }),
           h("th", { class: "col-path", scope: "col", text: "Path" }),
-          sortHeader("Last change", "activity", "col-mod"),
+          sortHeader("Last change", "file", "col-mod"), // the file change: what the column shows
           h("th", { class: "col-status", scope: "col", text: "Activity" }),
           h("th", { class: "col-git", scope: "col", text: "Git" }),
           sortHeader("Latest commit", "commit", "col-commit"),
@@ -800,25 +1082,25 @@ function startApp() {
           h("td", {}, pathEl(p, "span")),
           h("td", {}, h("span", { class: "line" }, timeEl(p.activity))),
           h("td", {}, h("span", { class: "line" }, h("span", { class: "dot", "data-status": p.activity.status }),
-            STATUS_LABEL[p.activity.status] || p.activity.status)),
+            ...activityBadge(p, "activity"))),
           h("td", {}, h("span", { class: `line${p.git && p.git.dirty ? " dirty" : ""}`, title: gitSummary(p.git), text: gitSummary(p.git) })),
           h("td", {}, h("span", { class: "line", title: (p.git && p.git.commit && p.git.commit.subject) || "No commit recorded",
             text: commitText(p.git) })),
           h("td", {}, sessionLine(p, "span", "line")),
-          h("td", { class: "col-act" }, h("span", { class: "actions" }, detailsButton(p), copyResumeButton(p), stateButton(p))))))));
+          h("td", { class: "col-act" }, h("span", { class: "actions" }, stateTagsEl(p), detailsButton(p), copyResumeButton(p), ...moreMenu(p))))))));
   }
 
   function statsList() {
     if (!stats) return h("ul", { class: "stats" });
-    const item = (n, label) => h("li", {}, h("strong", { text: String(n) }), h("span", { class: "muted small", text: label }));
+    const item = (n, label, title) => h("li", { title }, h("strong", { text: String(n) }), h("span", { class: "muted small", text: label }));
     return h("ul", { class: "stats", "aria-label": "Summary" },
       item(stats.total_projects, "projects"),
-      item(stats.modified_today, "changed today"),
+      item(stats.modified_today, "active today"),
       item(stats.modified_this_week, "this week"),
       item(stats.inactive, "inactive"),
       item(stats.dormant, "dormant"),
       item(stats.uncommitted_changes, "with uncommitted changes"),
-      item(stats.total_sessions, "sessions in projects"),
+      item(stats.total_sessions, "recorded sessions in projects", RECORDED_STAT_TIP),
       stats.missing ? item(stats.missing, "missing") : null);
   }
 
@@ -830,20 +1112,14 @@ function startApp() {
       searchTimer = setTimeout(() => { state = { ...state, q: search.value, page: 0 }; reload(); }, SEARCH_DEBOUNCE_MS);
     });
     const sort = h("select", { id: "sort", "aria-label": "Sort" },
-      h("option", { value: "activity:desc", text: "Last change, newest first" }),
-      h("option", { value: "activity:asc", text: "Last change, oldest first" }),
-      h("option", { value: "commit:desc", text: "Latest commit, newest first" }),
-      h("option", { value: "session:desc", text: "Latest session, newest first" }),
-      h("option", { value: "name:asc", text: "Name, A to Z" }),
-      h("option", { value: "name:desc", text: "Name, Z to A" }));
+      ...SORT_OPTIONS.map(([v, t]) => h("option", { value: v, text: t })));
     sort.addEventListener("change", () => {
       const [s, o] = sort.value.split(":");
       state = { ...state, sort: s, order: o, page: 0 };
       reload();
     });
     const activity = h("select", { id: "activity", "aria-label": "Activity" },
-      ...[["all", "All activity"], ["today", "Changed today"], ["week", "This week"], ["inactive", "Inactive"], ["dormant", "Dormant"], ["unknown", "Unknown"], ["missing", "Missing only"]]
-        .map(([v, t]) => h("option", { value: v, text: t })));
+      ...ACTIVITY_FILTERS.map(([v, t]) => h("option", { value: v, text: t })));
     activity.addEventListener("change", () => { state = { ...state, activity: activity.value, page: 0 }; reload(); });
     const check = (id, label, key) => {
       const box = h("input", { type: "checkbox", id });
@@ -872,7 +1148,7 @@ function startApp() {
       check("dirty", "Uncommitted changes", "dirty"),
       check("sessions", "Has sessions", "sessions"),
       check("missing", "Show missing", "missing"),
-      check("ignored", "Show ignored", "ignored"),
+      check("ignored", "Show hidden", "ignored"),
       h("span", { class: "group", role: "group", "aria-label": "Claude Code sessions" }, ...LIVE_FILTERS.map(([v]) => liveBtn(v))),
       h("span", { class: "group", role: "group", "aria-label": "View" }, viewBtn("cards", "Cards"), viewBtn("table", "Table")),
       refresh);
@@ -954,6 +1230,8 @@ function startApp() {
 
   function renderContent() {
     if (page !== "projects") return;
+    if (openMenu && openMenu.isConnected) { renderPending = true; return; } // after the menu closes
+    hideTip(0); // its badge is about to be replaced
     ensureLayout();
     renderStats();
     if (items.length === 0) {
@@ -1213,7 +1491,9 @@ function startApp() {
         h("p", { class: "small" }, "Forget it to remove it from ccwm (nothing on disk is touched): ", forgetButton(d))) : null,
       h("section", {}, h("h3", { text: "Project" }), h("dl", {},
         field("Path", h("span", { class: "path", text: d.path || "Hidden in privacy mode" })),
-        field("Found from", h("span", { text: d.sources.map((x) => (x === "session" ? "Claude Code sessions" : "CLAUDE.md")).join(" and ") })),
+        field("Found from", h("span", { text: foundFrom(d.sources) })),
+        watchingText(d.monitoring, d.monitoring_reason) ? field("Watching", h("span", { text: watchingText(d.monitoring, d.monitoring_reason) })) : null,
+        d.ignored ? field("Hidden", h("span", { text: "yes — shown in the list only with “Show hidden”" })) : null,
         field("Last change", timeEl(d.activity)),
         d.live ? field("Open sessions", h("span", {}, liveEl(d.live), h("span", { class: "small muted", text: ` ${liveCounts(d.live)}` }))) : null)),
       h("section", {}, h("h3", { text: "Git" }), h("dl", {},
@@ -1235,7 +1515,7 @@ function startApp() {
         field("Title", title),
         field("Started", h("span", { text: when(latest.started_at) })),
         field("Last activity", h("span", { text: `${when(latest.last_activity_at)}${durationText(latest.duration_s) ? ` (${durationText(latest.duration_s)} after the start)` : ""}` })),
-        field("Sessions", h("span", { text: String(s.total) })),
+        field("Sessions recorded", h("span", { title: RECORDED_TIP, text: String(s.total) })),
         latest.live ? field("Now", liveEl(sessionLive(latest.live))) : null,
         latest.version ? field("Claude Code", h("span", { text: latest.version })) : null,
         latest.cwd_changed ? field("Note", h("span", { class: "small", text: "The session changed folder after it started; resume uses the first folder." })) : null,
@@ -1265,6 +1545,9 @@ function startApp() {
     }
   }
   detailDlg.addEventListener("close", () => { detailFor = null; });
+  // An open "⋯" menu stays where it was opened: it closes when anything scrolls or the window resizes.
+  window.addEventListener("scroll", () => { closeMenu(); hideTip(0); }, { capture: true, passive: true });
+  window.addEventListener("resize", () => { closeMenu(); hideTip(0); });
 
   // ---- settings page ------------------------------------------------------------------------
 
@@ -1350,12 +1633,12 @@ function startApp() {
         if (e.message !== "unauthenticated") msg.textContent = `Not saved: ${e.message}`;
       }
     });
-    const ignored = h("section", {}, h("h3", { text: "Ignored projects" }),
+    const ignored = h("section", {}, h("h3", { text: "Hidden projects" }),
       st.ignored.length
         ? h("ul", { class: "ignored" }, ...st.ignored.map((p) => h("li", {},
           h("span", { text: p.name }), p.display_path ? h("span", { class: "path small", text: ` ${p.display_path}` }) : null, " ",
-          h("button", { type: "button", class: "link small", text: "Un-ignore", onclick: () => setIgnored({ id: p.id, name: p.name, ignored: true }, false) }))))
-        : h("p", { class: "muted small", text: "No project is ignored." }));
+          h("button", { type: "button", class: "link small", "aria-label": `Unhide ${p.name}`, text: "Unhide", onclick: () => setIgnored({ id: p.id, name: p.name, ignored: true }, false) }))))
+        : h("p", { class: "muted small", text: "No project is hidden." }));
     const back = h("button", { type: "button", text: "Back to projects", onclick: () => showProjects() });
     return h("section", { class: "settings-page", "aria-labelledby": "settings-title" },
       h("div", { class: "detail-head" }, h("h2", { id: "settings-title", text: "Settings" }), back),

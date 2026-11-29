@@ -9,10 +9,23 @@ pub enum Order {
     Desc,
 }
 
+/// A project's **last activity** (REQUIREMENTS.md §5.3, v0.2.1): the newer of its latest
+/// meaningful file change (`activity_at`) and its latest Claude Code session activity
+/// (`session_at`); either alone when the other is unknown, `NULL` when both are. The one
+/// definition behind the activity status, the default sort, the activity filters and the summary
+/// counts. A macro, so it can be spliced into `concat!` SQL constants.
+macro_rules! last_activity_sql {
+    () => {
+        "max(coalesce(p.activity_at, p.session_at), coalesce(p.session_at, p.activity_at))"
+    };
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortBy {
-    /// Latest meaningful modification (§5.4 default).
+    /// Last activity: file change or session, whichever is newer (§5.4 default, v0.2.1).
     Activity,
+    /// Latest meaningful file change only (the §5.4 default before v0.2.1).
+    File,
     Name,
     /// Latest Git commit.
     Commit,
@@ -219,18 +232,26 @@ fn project_from_row(
 
 /// The `WHERE` clause for [`Filters`], using parameters `?1`..`?10` (`?2`: 0 present only,
 /// 1 present and missing, 2 missing only; `?10`: a JSON array of project ids, or `NULL`).
-const FILTER_SQL: &str =
+/// The activity range (`?5`..`?7`) applies to the last activity, like the status it filters by.
+const FILTER_SQL: &str = concat!(
     "(?1 IS NULL OR p.name LIKE ?1 ESCAPE '\\' OR (NOT ?9 AND p.canonical_path LIKE ?1 ESCAPE '\\')
                            OR g.branch LIKE ?1 ESCAPE '\\')
      AND (CASE ?2 WHEN 0 THEN p.missing_since IS NULL WHEN 2 THEN p.missing_since IS NOT NULL
           ELSE 1 END)
      AND (?3 OR i.canonical_path IS NULL)
      AND (NOT ?4 OR coalesce(g.staged, 0) + coalesce(g.modified, 0) + coalesce(g.untracked, 0) > 0)
-     AND (?5 IS NULL OR p.activity_at >= ?5)
-     AND (?6 IS NULL OR p.activity_at < ?6)
-     AND (NOT ?7 OR p.activity_at IS NULL)
+     AND (?5 IS NULL OR ",
+    last_activity_sql!(),
+    " >= ?5)
+     AND (?6 IS NULL OR ",
+    last_activity_sql!(),
+    " < ?6)
+     AND (NOT ?7 OR ",
+    last_activity_sql!(),
+    " IS NULL)
      AND (NOT ?8 OR p.session_count > 0)
-     AND (?10 IS NULL OR p.id IN (SELECT value FROM json_each(?10)))";
+     AND (?10 IS NULL OR p.id IN (SELECT value FROM json_each(?10)))"
+);
 
 fn filter_values(f: &Filters) -> Vec<Value> {
     let range = f.activity.unwrap_or_default();
@@ -262,8 +283,14 @@ fn filter_values(f: &Filters) -> Vec<Value> {
 /// tie-break by name stays ascending. Name sorts use a constant and flip the whole order instead.
 fn k1_expr(sort: SortBy, order: Order) -> &'static str {
     match (sort, order) {
-        (SortBy::Activity, Order::Desc) => "coalesce(-p.activity_at, 9223372036854775807)",
-        (SortBy::Activity, Order::Asc) => "coalesce(p.activity_at, 9223372036854775807)",
+        (SortBy::Activity, Order::Desc) => {
+            concat!("coalesce(-", last_activity_sql!(), ", 9223372036854775807)")
+        }
+        (SortBy::Activity, Order::Asc) => {
+            concat!("coalesce(", last_activity_sql!(), ", 9223372036854775807)")
+        }
+        (SortBy::File, Order::Desc) => "coalesce(-p.activity_at, 9223372036854775807)",
+        (SortBy::File, Order::Asc) => "coalesce(p.activity_at, 9223372036854775807)",
         (SortBy::Commit, Order::Desc) => "coalesce(-g.head_time, 9223372036854775807)",
         (SortBy::Commit, Order::Asc) => "coalesce(g.head_time, 9223372036854775807)",
         (SortBy::Session, Order::Desc) => "coalesce(-p.session_at, 9223372036854775807)",
@@ -347,21 +374,22 @@ pub struct StatCounts {
     pub sessions: u64,
 }
 
-/// Counts over present, non-ignored projects (missing ones counted separately), bucketed with
-/// the same boundaries as the activity filters.
+/// Counts over present, non-ignored projects (missing ones counted separately), bucketed by last
+/// activity with the same boundaries as the activity filters.
 pub fn stat_counts(
     conn: &Connection,
     b: &crate::activity::Boundaries,
 ) -> rusqlite::Result<StatCounts> {
     let n = |v: Option<i64>| u64::try_from(v.unwrap_or(0)).unwrap_or(0);
+    let last = last_activity_sql!();
     conn.query_row(
         &format!(
             "SELECT count(*) FILTER (WHERE p.missing_since IS NULL),
-                    count(*) FILTER (WHERE p.missing_since IS NULL AND p.activity_at >= ?1),
-                    count(*) FILTER (WHERE p.missing_since IS NULL AND p.activity_at >= ?2),
-                    count(*) FILTER (WHERE p.missing_since IS NULL AND p.activity_at >= ?3 AND p.activity_at < ?2),
-                    count(*) FILTER (WHERE p.missing_since IS NULL AND p.activity_at < ?3),
-                    count(*) FILTER (WHERE p.missing_since IS NULL AND p.activity_at IS NULL),
+                    count(*) FILTER (WHERE p.missing_since IS NULL AND {last} >= ?1),
+                    count(*) FILTER (WHERE p.missing_since IS NULL AND {last} >= ?2),
+                    count(*) FILTER (WHERE p.missing_since IS NULL AND {last} >= ?3 AND {last} < ?2),
+                    count(*) FILTER (WHERE p.missing_since IS NULL AND {last} < ?3),
+                    count(*) FILTER (WHERE p.missing_since IS NULL AND {last} IS NULL),
                     count(*) FILTER (WHERE p.missing_since IS NULL
                         AND coalesce(g.staged, 0) + coalesce(g.modified, 0) + coalesce(g.untracked, 0) > 0),
                     count(*) FILTER (WHERE p.missing_since IS NOT NULL),

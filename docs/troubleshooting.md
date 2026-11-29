@@ -75,7 +75,7 @@ systemd starts it again after 5 s; after 10 starts in 10 minutes it gives up and
 - Look for it: `journalctl --user -u ccwm -n 50`, and, while the daemon is up, `ccwm status`. A line about
   **skipped `.gitignore` files** points at a tree with a very large number of ignore rules (the limits are
   256 KiB per file, 5,000 rules per project, 20,000 for all projects). Exclude that tree (`discovery.exclude`
-  in `config.toml`, or Ignore the project), then `ccwm restart`.
+  in `config.toml`, or hide the project: **⋯ → Hide**), then `ccwm restart`.
 - A very large Git repository can need hundreds of megabytes for one `git status`, and ccwm runs up to four
   at a time. If that is your case, raise the limit with a drop-in
   ([service.md](service.md#the-unit)): `systemctl --user edit ccwm`, `MemoryMax=4G`.

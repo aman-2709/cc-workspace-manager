@@ -59,11 +59,19 @@ pub struct SessionsView {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ActivityView {
+    /// The bucket of the **last activity** (`last_at`; REQUIREMENTS.md §5.3, v0.2.1).
     pub status: Status,
+    /// The latest meaningful file change.
     pub at: Option<i64>,
-    /// Local calendar days since `at` (0 = today; never negative), from the same calculation as
-    /// `status`, so the UI's "N days ago" always agrees with the bucket. `null` when unknown.
+    /// Local calendar days since `at` (0 = today; never negative), from the classifier's calendar
+    /// calculation, so the UI's "N days ago" agrees with the server's days. `null` when unknown.
     pub days_ago: Option<i64>,
+    /// v0.2.1: the last activity — the newer of `at` and the latest session's activity; `at`
+    /// alone without a session. What `status`, the default sort, the filters and the summary
+    /// counts use.
+    pub last_at: Option<i64>,
+    /// Local calendar days since `last_at`, like `days_ago`.
+    pub last_days_ago: Option<i64>,
     /// `inferred` (file times from a walk) or `observed` (live events).
     pub kind: Option<String>,
     /// The latest modified file, relative to the project.
@@ -214,15 +222,21 @@ pub fn project_view(
         display_path: privacy.keep(Some(display_path(&row.path, home))),
         sources: row.sources.clone(),
         first_seen_at: row.first_seen_at,
-        activity: ActivityView {
-            status: classifier.status(row.activity_at, now),
-            at: row.activity_at,
-            days_ago: row
-                .activity_at
-                .and_then(|at| classifier.days_ago(at, now))
-                .map(|d| d.max(0)),
-            kind: row.activity_kind.clone(),
-            path: row.activity_path.clone(),
+        activity: {
+            let last_at = crate::activity::last_activity(row.activity_at, row.sessions.latest_at);
+            let days = |at: Option<i64>| {
+                at.and_then(|at| classifier.days_ago(at, now))
+                    .map(|d| d.max(0))
+            };
+            ActivityView {
+                status: classifier.status(last_at, now),
+                at: row.activity_at,
+                days_ago: days(row.activity_at),
+                last_at,
+                last_days_ago: days(last_at),
+                kind: row.activity_kind.clone(),
+                path: row.activity_path.clone(),
+            }
         },
         git: row.git.as_ref().map(git_view),
         missing_since: row.missing_since,
@@ -453,6 +467,48 @@ mod tests {
         assert_eq!(
             (v.activity.days_ago, v.activity.status),
             (None, Status::Unknown)
+        );
+        assert_eq!((v.activity.last_at, v.activity.last_days_ago), (None, None));
+
+        // v0.2.1: the status follows the last activity — a session newer than the file change
+        // makes the project "Today" while `at`/`days_ago` keep the file time; without a session
+        // the file time is the last activity.
+        let with_session = |file: Option<i64>, session: Option<i64>| {
+            let mut r = row(file);
+            r.sessions = SessionSummary {
+                count: u64::from(session.is_some()),
+                latest_at: session,
+                latest_title: None,
+            };
+            project_view(&r, &c, now, Path::new("/home/u"), None, Privacy::Off).activity
+        };
+        let a = with_session(Some(now - 155 * 3600), Some(now - 600));
+        assert_eq!(
+            (a.at, a.days_ago),
+            (Some(now - 155 * 3600), Some(7)),
+            "the file time stays"
+        );
+        assert_eq!(
+            (a.last_at, a.last_days_ago, a.status),
+            (Some(now - 600), Some(0), Status::Today)
+        );
+        let a = with_session(Some(now - 600), Some(now - 155 * 3600));
+        assert_eq!(
+            (a.last_at, a.status),
+            (Some(now - 600), Status::Today),
+            "the newer one wins"
+        );
+        let a = with_session(Some(now - 155 * 3600), None);
+        assert_eq!(
+            (a.last_at, a.last_days_ago, a.status),
+            (Some(now - 155 * 3600), Some(7), Status::Inactive),
+            "fallback"
+        );
+        let a = with_session(None, Some(now - 155 * 3600));
+        assert_eq!(
+            (a.at, a.last_at, a.status),
+            (None, Some(now - 155 * 3600), Status::Inactive),
+            "a session alone"
         );
     }
 }

@@ -4,7 +4,9 @@
 #   scripts/package-release.sh <stripped ccwm binary> <version> <THIRD_PARTY_LICENSES file> <output dir>
 #
 # Produces <output dir>/ccwm-<version>-x86_64-unknown-linux-musl.tar.gz and <output dir>/SHA256SUMS.
-# The other packaged files are taken from the checkout that contains this script.
+# The other packaged files are taken from the checkout that contains this script: the files below,
+# and every file Git tracks under docs/ (so the README's links resolve inside the extracted archive;
+# an untracked file there never ships). Needs a Git checkout.
 #
 # Deterministic: sorted file list, owner/group 0, fixed modes, every mtime set to SOURCE_DATE_EPOCH
 # (default: the last commit's time), gzip without name or timestamp. Needs GNU tar (--sort=name).
@@ -12,7 +14,8 @@ set -eu
 
 TARGET=x86_64-unknown-linux-musl
 # Files copied from the checkout, relative to its root. Keep in sync with the release notes.
-DOCS="LICENSE README.md SECURITY.md CHANGELOG.md"
+# CONTRIBUTING.md, REQUIREMENTS.md and ARCHITECTURE.md are there because README.md links to them.
+DOCS="LICENSE README.md SECURITY.md CHANGELOG.md CONTRIBUTING.md REQUIREMENTS.md ARCHITECTURE.md"
 SCRIPTS="scripts/install.sh scripts/uninstall.sh"
 
 die() {
@@ -43,6 +46,18 @@ fi
 for f in $DOCS $SCRIPTS; do
     [ -f "$root/$f" ] || missing="$missing $f"
 done
+# docs/: what Git tracks there. Names are plain (letters, digits, ". _ / -"): anything else, or a
+# tracked symbolic link, is refused rather than packaged.
+docs_tree=$(git -C "$root" ls-files -- docs) || die "cannot list docs/ with Git (not a Git checkout?)"
+[ -n "$docs_tree" ] || die "no file under docs/ is tracked by Git"
+for f in $docs_tree; do
+    case $f in
+        *[!A-Za-z0-9._/-]*) die "unexpected file name under docs/: '$f'" ;;
+    esac
+    if [ -L "$root/$f" ] || [ ! -f "$root/$f" ]; then
+        missing="$missing $f(regular file)"
+    fi
+done
 [ -z "$missing" ] || die "missing input file(s):$missing"
 
 # The binary must be the version being packaged.
@@ -62,13 +77,14 @@ mkdir -p "$dir/scripts"
 
 install -m 0755 "$bin" "$dir/ccwm"
 install -m 0644 "$licenses" "$dir/THIRD_PARTY_LICENSES"
-for f in $DOCS; do
+for f in $DOCS $docs_tree; do
+    mkdir -p "$dir/$(dirname "$f")"
     install -m 0644 "$root/$f" "$dir/$f"
 done
 for f in $SCRIPTS; do
     install -m 0755 "$root/$f" "$dir/$f"
 done
-chmod 0755 "$dir" "$dir/scripts"
+find "$dir" -type d -exec chmod 0755 {} +
 
 mkdir -p "$out"
 archive="$out/$name.tar.gz"

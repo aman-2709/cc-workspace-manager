@@ -1,5 +1,6 @@
 //! Activity classification (REQUIREMENTS.md §5.3): calendar days in the system time zone since the
-//! latest meaningful modification. The same day boundaries drive the per-project status, the SQL
+//! last activity (the latest meaningful modification or Claude Code session activity, whichever is
+//! newer; v0.2.1). The same day boundaries drive the per-project status, the SQL
 //! filters and the summary statistics, so they can never disagree.
 
 use crate::config::ActivityConfig;
@@ -16,6 +17,14 @@ pub enum Status {
     Inactive,
     Dormant,
     Unknown,
+}
+
+/// A project's last activity (§5.3, v0.2.1): the newer of its latest meaningful file change and
+/// its latest Claude Code session activity; the one that is known when the other is not; `None`
+/// when neither is. (`Option`'s order puts `None` below every `Some`.) The SQL twin is
+/// `last_activity_sql!` in `db::queries`; tests pin that both agree.
+pub fn last_activity(file: Option<i64>, session: Option<i64>) -> Option<i64> {
+    file.max(session)
 }
 
 /// Activity filter of `GET /projects` (`week` = today + recent, §5.3).
@@ -154,6 +163,28 @@ impl Classifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_activity_is_the_newer_known_time() {
+        assert_eq!(last_activity(Some(100), Some(300)), Some(300));
+        assert_eq!(last_activity(Some(400), Some(50)), Some(400));
+        assert_eq!(
+            last_activity(Some(200), None),
+            Some(200),
+            "no session: the file time"
+        );
+        assert_eq!(
+            last_activity(None, Some(250)),
+            Some(250),
+            "no file time: the session"
+        );
+        assert_eq!(last_activity(None, None), None);
+        assert_eq!(
+            last_activity(Some(-5), None),
+            Some(-5),
+            "a negative time is still a time"
+        );
+    }
 
     /// US Eastern with DST rules, independent of the host's tz database.
     fn eastern() -> Classifier {

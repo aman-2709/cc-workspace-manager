@@ -1350,12 +1350,13 @@ fn validate_projects_query(
     let sort_name = q.sort.as_deref().unwrap_or("activity");
     let sort = match sort_name {
         "activity" => SortBy::Activity,
+        "file" => SortBy::File,
         "name" => SortBy::Name,
         "commit" => SortBy::Commit,
         "session" => SortBy::Session,
         _ => {
             return Err(ApiError::invalid(
-                "sort must be one of: activity, name, commit, session",
+                "sort must be one of: activity, file, name, commit, session",
             ))
         }
     };
@@ -1452,6 +1453,13 @@ mod tests {
         assert_eq!(v.params.filters, Filters::default());
         assert_eq!(q(|x| x.sort = Some("name".into())).unwrap().order, "asc");
         assert_eq!(q(|x| x.sort = Some("commit".into())).unwrap().order, "desc");
+        // v0.2.1: `activity` is the last activity (the default); `file` the file change alone.
+        let file = q(|x| x.sort = Some("file".into())).unwrap();
+        assert_eq!(
+            (file.params.sort, file.order.as_str()),
+            (SortBy::File, "desc")
+        );
+        assert_eq!(q(|_| {}).unwrap().params.sort, SortBy::Activity);
     }
 
     #[test]

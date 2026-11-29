@@ -206,6 +206,62 @@ impl World {
 }
 
 /// The names in `dir`, sorted.
+/// The files Git tracks under docs/ in this checkout (what `package-release.sh` ships).
+fn tracked_docs() -> Vec<String> {
+    let out = Command::new("git")
+        .args(["ls-files", "--", "docs"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect()
+}
+
+/// The relative link targets of a Markdown text (`[text](target)` and `![alt](target)`), without
+/// their `#fragment`; fenced code blocks, URLs with a scheme and in-page anchors are skipped.
+fn relative_links(md: &str) -> Vec<String> {
+    let mut links = Vec::new();
+    let mut fenced = false;
+    for line in md.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(i) = rest.find("](") {
+            rest = &rest[i + 2..];
+            let Some(end) = rest.find(')') else { break };
+            let target = rest[..end].split('#').next().unwrap_or("");
+            let has_scheme = target
+                .split_once(':')
+                .is_some_and(|(s, _)| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphabetic()));
+            if !target.is_empty() && !has_scheme {
+                links.push(target.to_string());
+            }
+            rest = &rest[end..];
+        }
+    }
+    links
+}
+
+#[test]
+fn markdown_links_are_found_outside_code_and_without_fragments() {
+    let md = "See [guide](docs/user-guide.md#6-turn) and ![x](docs/images/a.png).\n\
+              [web](https://example.com) [anchor](#top) [mail](mailto:a@b)\n\
+              ```\n[not](in-code.md)\n```\n[last](../LICENSE)";
+    assert_eq!(
+        relative_links(md),
+        ["docs/user-guide.md", "docs/images/a.png", "../LICENSE"]
+    );
+}
+
 fn names_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
@@ -690,27 +746,76 @@ fn the_release_archive_verifies_is_reproducible_and_installs_from_its_own_layout
             format!("{name}/{path}"),
         )
     };
-    assert_eq!(
-        entries,
-        [
-            expect("drwxr-xr-x", ""),
-            expect("-rw-r--r--", "CHANGELOG.md"),
-            expect("-rw-r--r--", "LICENSE"),
-            expect("-rw-r--r--", "README.md"),
-            expect("-rw-r--r--", "SECURITY.md"),
-            expect("-rw-r--r--", "THIRD_PARTY_LICENSES"),
-            expect("-rwxr-xr-x", "ccwm"),
-            expect("drwxr-xr-x", "scripts/"),
-            expect("-rwxr-xr-x", "scripts/install.sh"),
-            expect("-rwxr-xr-x", "scripts/uninstall.sh"),
-        ],
-        "{listing}"
-    );
+    // docs/ is every file Git tracks there (the script's rule); the rest is pinned here.
+    let docs = tracked_docs();
+    for must in [
+        "docs/user-guide.md",
+        "docs/images/demo.gif",
+        "docs/images/cards-dark.png",
+    ] {
+        assert!(
+            docs.contains(&must.to_string()),
+            "{must} is tracked: {docs:?}"
+        );
+    }
+    let mut want = vec![
+        expect("drwxr-xr-x", ""),
+        expect("-rw-r--r--", "ARCHITECTURE.md"),
+        expect("-rw-r--r--", "CHANGELOG.md"),
+        expect("-rw-r--r--", "CONTRIBUTING.md"),
+        expect("-rw-r--r--", "LICENSE"),
+        expect("-rw-r--r--", "README.md"),
+        expect("-rw-r--r--", "REQUIREMENTS.md"),
+        expect("-rw-r--r--", "SECURITY.md"),
+        expect("-rw-r--r--", "THIRD_PARTY_LICENSES"),
+        expect("-rwxr-xr-x", "ccwm"),
+        expect("drwxr-xr-x", "scripts/"),
+        expect("-rwxr-xr-x", "scripts/install.sh"),
+        expect("-rwxr-xr-x", "scripts/uninstall.sh"),
+    ];
+    let mut dirs: Vec<String> = Vec::new();
+    for f in &docs {
+        let mut parent = Path::new(f).parent();
+        while let Some(d) = parent.filter(|d| !d.as_os_str().is_empty()) {
+            dirs.push(format!("{}/", d.display()));
+            parent = d.parent();
+        }
+        want.push(expect("-rw-r--r--", f));
+    }
+    dirs.sort();
+    dirs.dedup();
+    want.extend(dirs.iter().map(|d| expect("drwxr-xr-x", d)));
+    // tar --sort=name orders by the full path, byte by byte.
+    want.sort_by(|a, b| a.2.cmp(&b.2));
+    assert_eq!(entries, want, "{listing}");
 
     // Install from the extracted archive, as the README says: no argument, from its folder.
     let (ok, out) = tool("tar", &["-xzf", &archive], &dist);
     assert!(ok, "{out}");
     let extracted = dist.join(&name);
+
+    // Every relative link of every Markdown file in the archive (the README's first) resolves
+    // to a file inside the extracted archive.
+    let mut checked = 0;
+    for md in std::iter::once("README.md".to_string())
+        .chain(docs.iter().filter(|f| f.ends_with(".md")).cloned())
+        .chain(["CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md"].map(String::from))
+    {
+        let file = extracted.join(&md);
+        let text = std::fs::read_to_string(&file).unwrap();
+        for link in relative_links(&text) {
+            let target = file.parent().unwrap().join(&link);
+            let resolved = target.canonicalize().unwrap_or_else(|e| {
+                panic!("{md}: the link {link} does not resolve in the archive ({e})")
+            });
+            assert!(
+                resolved.starts_with(extracted.canonicalize().unwrap()),
+                "{md}: the link {link} leaves the archive"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 20, "only {checked} links checked");
     let run_script = |script: &str, args: &[&str], input: &str| {
         let mut c = w.command(extracted.join("scripts").join(script));
         c.args(args).current_dir(&extracted);
@@ -735,4 +840,128 @@ fn the_release_archive_verifies_is_reproducible_and_installs_from_its_own_layout
     for dir in w.env.ccwm_dirs() {
         assert!(!dir.exists(), "{} purged: {out}", dir.display());
     }
+}
+
+/// `package-release.sh` ships what Git tracks under docs/, nothing else there, and refuses what it
+/// cannot package plainly: a tracked symbolic link, a name with a space, a checkout without Git.
+/// Run on a throwaway copy of the scripts and top-level files in its own repository under /tmp
+/// (no test writes into the working tree).
+#[test]
+fn the_release_archive_ships_only_what_git_tracks_under_docs() {
+    let t = common::tempdir();
+    let home = t.path().join("home");
+    let root = t.path().join("checkout");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::create_dir_all(root.join("docs/images")).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for f in [
+        "LICENSE",
+        "README.md",
+        "SECURITY.md",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "REQUIREMENTS.md",
+        "ARCHITECTURE.md",
+        "scripts/install.sh",
+        "scripts/uninstall.sh",
+        "scripts/package-release.sh",
+    ] {
+        std::fs::copy(repo.join(f), root.join(f)).unwrap();
+    }
+    std::fs::write(root.join("docs/guide.md"), "SYNTHETIC guide\n").unwrap();
+    std::fs::write(root.join("docs/images/a.png"), b"SYNTHETIC png").unwrap();
+    let run = |program: &str, args: &[&dyn AsRef<std::ffi::OsStr>]| -> (bool, String) {
+        let out = Command::new(program)
+            .args(args)
+            .current_dir(&root)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .env("LC_ALL", "C")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("SOURCE_DATE_EPOCH", "1800000000")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), text)
+    };
+    let git = |args: &[&str]| {
+        let mut all: Vec<&dyn AsRef<std::ffi::OsStr>> = vec![
+            &"-c",
+            &"user.name=SYNTHETIC",
+            &"-c",
+            &"user.email=synthetic@example.invalid",
+            &"-c",
+            &"commit.gpgsign=false",
+        ];
+        all.extend(args.iter().map(|a| a as &dyn AsRef<std::ffi::OsStr>));
+        let (ok, out) = run("git", &all);
+        assert!(ok, "git {args:?}: {out}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "SYNTHETIC"]);
+    std::fs::write(root.join("docs/stray.md"), "SYNTHETIC untracked\n").unwrap();
+
+    let stand_in = t.path().join("ccwm");
+    common::write_executable(&stand_in, "#!/bin/sh\necho 'ccwm 1.2.3'\n");
+    let licenses = t.path().join("THIRD_PARTY_LICENSES");
+    std::fs::write(&licenses, "SYNTHETIC licenses\n").unwrap();
+    let package = |out: &str| {
+        run(
+            "/bin/sh",
+            &[
+                &root.join("scripts/package-release.sh"),
+                &stand_in,
+                &"1.2.3",
+                &licenses,
+                &t.path().join(out),
+            ],
+        )
+    };
+
+    let (ok, out) = package("dist");
+    assert!(ok, "{out}");
+    let archive = t
+        .path()
+        .join("dist/ccwm-1.2.3-x86_64-unknown-linux-musl.tar.gz");
+    let (ok, listing) = run("tar", &[&"-tzf", &archive]);
+    assert!(ok, "{listing}");
+    let docs: Vec<&str> = listing
+        .lines()
+        .filter_map(|l| l.split_once("/docs/").map(|(_, rest)| rest))
+        .collect();
+    assert_eq!(
+        docs,
+        ["", "guide.md", "images/", "images/a.png"],
+        "{listing}"
+    );
+
+    // A tracked symbolic link is refused, and so is a name with a space.
+    std::os::unix::fs::symlink("guide.md", root.join("docs/link.md")).unwrap();
+    git(&["add", "docs/link.md"]);
+    let (ok, out) = package("dist-link");
+    assert!(!ok && out.contains("docs/link.md(regular file)"), "{out}");
+    git(&["rm", "-q", "--cached", "docs/link.md"]);
+    std::fs::remove_file(root.join("docs/link.md")).unwrap();
+    std::fs::write(root.join("docs/a b.md"), "SYNTHETIC\n").unwrap();
+    git(&["add", "docs/a b.md"]);
+    let (ok, out) = package("dist-space");
+    assert!(!ok && out.contains("package-release:"), "{out}");
+    git(&["rm", "-q", "--cached", "docs/a b.md"]);
+    let (ok, out) = package("dist-again");
+    assert!(ok, "the control passes again: {out}");
+
+    // Not a Git checkout: refused, not packaged without docs.
+    std::fs::rename(root.join(".git"), t.path().join("git-away")).unwrap();
+    let (ok, out) = package("dist-nogit");
+    assert!(
+        !ok && out.contains("cannot list docs/ with Git") && !t.path().join("dist-nogit").exists(),
+        "{out}"
+    );
 }
