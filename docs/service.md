@@ -26,8 +26,9 @@ Running it again is safe. To upgrade, run the new archive's `install.sh`.
 
 `scripts/uninstall.sh` runs `ccwm service uninstall` (`disable --now`, remove the unit, `daemon-reload`), then
 removes `~/.local/bin/ccwm`. **Your data is kept.** `scripts/uninstall.sh --purge` also deletes ccwm's
-configuration, database and state, after you type `yes`. It deletes `~/.config/ccwm`, `~/.local/share/ccwm`,
-`~/.local/state/ccwm` and `$XDG_RUNTIME_DIR/ccwm`, or their `$XDG_*` equivalents. Your projects and Claude
+data (configuration, database, runtime files): it lists the folders it found and deletes them after you type
+`yes` — `~/.config/ccwm`, `~/.local/share/ccwm`, `$XDG_RUNTIME_DIR/ccwm`, and `~/.local/state/ccwm` when present
+— or their `$XDG_*` equivalents. `scripts/uninstall.sh --help` lists the options. Your projects and Claude
 Code sessions are never touched.
 
 The same steps without the scripts:

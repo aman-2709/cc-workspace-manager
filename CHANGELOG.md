@@ -3,7 +3,77 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.2.1] — unreleased
+## [0.2.2] — unreleased
+
+Fixes found testing 0.2.1 on a second machine with an older Git (Ubuntu 22.04, Git 2.34.1), where every
+project said "status disabled, Git too old to harden". Tested on the same environment as 0.2.1 (Linux
+x86_64, Ubuntu 24.04, kernel 7.0, systemd 255, Git 2.43.0); the Git tests also ran against upstream Git
+2.26.0, 2.34.1 and 2.40.1 built from source. Ubuntu 22.04's own Git package was not run.
+
+### Added
+- **Git status with Git 2.26 to 2.40 ("safe mode").** Without Git 2.41's `--attr-source`, ccwm now runs Git
+  status where neutralizing filter drivers is enough: in every repository whose own configuration (local or
+  worktree scope, or a file either includes) defines no `filter.*` key, with every filter driver of your
+  global configuration neutralized and all other hardening as before. It is not run where a repository
+  defines filters of its own (e.g. `git lfs install --local`), or where an attributes file Git would read
+  (`.git/info/attributes`, the top-level `.gitattributes`, any tracked `.gitattributes`) is 100 MiB or
+  larger or not a regular file, the known trigger of CVE-2022-23521 in unpatched Git. Proven with the whole
+  Git test suite, security acceptance test 4 included, against Git 2.26.0, 2.34.1 and 2.40.1 (CI runs it
+  against 2.34.1). The residual risks are in [SECURITY.md](SECURITY.md); keep your distribution's Git
+  updated. Git older than 2.26: status stays disabled (`git.allow_unhardened_status` still opts in).
+- `scripts/build-old-git.sh <version> <prefix>` builds one of the pinned older Git versions (checksum
+  verified) for `CCWM_TEST_GIT=<path> cargo test --test git`.
+- `/stats` reports `uncommitted_unknown`: present projects whose uncommitted changes are not known.
+- `scripts/install.sh` and `scripts/uninstall.sh` answer `-h`/`--help` with what they do, their options, where
+  the binary is looked for and where your data is kept. An unknown option prints the usage on stderr and exits
+  with status 2 (`install.sh` never takes it for the path of a binary). `install.sh` without a binary says to run
+  it from the unpacked release folder or pass the path.
+
+### Changed
+- **The old-Git limitation is said once**: a notice at the top of the dashboard names the Git version and the
+  mode (details behind a toggle), and `ccwm doctor` says "safe mode"; `ccwm status` shows the mode
+  (`status: hardened`, `safe mode`, `disabled`, `UNHARDENED`). Cards say only "status unavailable" where status
+  did not run; the detail panel says why for that project.
+- **"with uncommitted changes" never shows a misleading 0**: while the status of any project is unknown (not
+  run, Git missing, not checked yet) it shows "—", with a tooltip saying for how many projects (and "at least
+  N" when some are known).
+- **Downloads, Desktop and the other XDG user folders are never projects themselves**: a `CLAUDE.md` saved into
+  `~/Downloads` is a download, not a project. Only the folder itself: repositories and project folders inside
+  it are found as before. The names come from `~/.config/user-dirs.dirs` (renamed or localized folders), read
+  at start, with the English names as the fallback. Sessions started in such a folder are counted as
+  `user_folder`.
+- **A project that can no longer be a project is dropped**: at the first scan after a start, a registered
+  project whose folder is a user folder itself, or lies in or below an exclusion added since it was found, is
+  removed from ccwm's index like **Forget** (nothing on disk changes; the log names it once, by folder name). So
+  the `~/Downloads` project of an older version disappears after the update, and a new exclusion removes the
+  projects below it after the restart it needs.
+- **Partial clones on a Git that ignores `GIT_NO_LAZY_FETCH`** (upstream before 2.45.0, except the May 2024
+  maintenance releases 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 and 2.44.1) show "status unavailable": ccwm runs
+  neither `git status` nor `git log` there, because either would make Git start a `git fetch` (which the
+  transport blocks stopped, but which is a program outside the allowlist). Whether Git honors the variable is
+  probed once at start, offline and inside the sandbox (distribution builds such as Ubuntu 24.04's 2.43.0 carry
+  the fix under their old version number); `ccwm doctor` says "partial clones: status unavailable on this Git",
+  and `/service/status` reports `git.honors_no_lazy_fetch`. Security acceptance test 5 now passes with no
+  exception against the system Git 2.43.0 and upstream 2.26.0, 2.34.1 and 2.40.1.
+- **Dark mode is the default**: a browser that has not chosen a theme gets dark (`ui.theme` now defaults to
+  `dark`), and the page is dark from its first paint. **Theme** in the header (Dark, Light, System) switches
+  it and is remembered. A browser that already saved its preferences (any view or theme choice) keeps them,
+  "System" included; a `ui.theme` set in `config.toml` still applies.
+- `-c core.fsmonitor=` (empty) instead of `-c core.fsmonitor=false`: Git before 2.36 took `false` as a hook
+  path and ran a program named `false` (harmless, but a program outside the allowlist; seen with `strace` on
+  2.34.1).
+
+- **`~/.local/state/ccwm` is no longer created**: nothing was ever written there. It is still created when
+  `$XDG_RUNTIME_DIR` is unset (the runtime files then go to `~/.local/state/ccwm/run`), and `--purge` still
+  removes one left by an older version. The daemon's sandbox no longer grants write access to it.
+- **`--purge` lists exactly the folders it found** before asking (and says so when there is nothing to delete);
+  the plain uninstall names only the folders it keeps.
+
+### Fixed
+- The `include.path`/`includeIf` acceptance test never exercised the `includeIf` driver (an `info/attributes`
+  rule outranked it, and no file used it); it now has a control of its own.
+
+## [0.2.1] — 2026-11-28
 
 A clearer card, plain wording for hiding projects, and a release archive whose documentation links work.
 Tested on the same environment as 0.2.0 (Linux x86_64, Ubuntu 24.04, kernel 7.0, systemd 255, Git 2.43.0).

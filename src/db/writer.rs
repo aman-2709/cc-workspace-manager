@@ -205,6 +205,12 @@ enum Cmd {
         before: i64,
         reply: Reply<Vec<String>>,
     },
+    /// Delete projects whatever their state (v0.2.2: a folder that can no longer be a project
+    /// root); replies with the ids that existed.
+    DropProjects {
+        ids: Vec<String>,
+        reply: Reply<Vec<String>>,
+    },
     /// Give project `id` a new canonical path (a move), keeping its id. A different project
     /// already registered at that path is deleted first (it was the same project, seen before the
     /// move was recognised); replies with its id.
@@ -466,6 +472,12 @@ impl Writer {
 
     pub async fn purge_missing(&self, before: i64) -> Result<Vec<String>> {
         self.call(|reply| Cmd::PurgeMissing { before, reply }).await
+    }
+
+    /// Remove projects from ccwm's database, present or missing (like Forget, nothing on disk is
+    /// touched; their sessions lose the project and are resolved again at the next ingest).
+    pub async fn drop_projects(&self, ids: Vec<String>) -> Result<Vec<String>> {
+        self.call(|reply| Cmd::DropProjects { ids, reply }).await
     }
 
     pub async fn move_project(
@@ -731,9 +743,9 @@ fn fail(cmd: Cmd, err: &Error) {
         Cmd::RecordActivity { reply, .. } | Cmd::SetIgnored { reply, .. } => {
             drop(reply.send(Err(e())))
         }
-        Cmd::MarkMissing { reply, .. } | Cmd::PurgeMissing { reply, .. } => {
-            drop(reply.send(Err(e())))
-        }
+        Cmd::MarkMissing { reply, .. }
+        | Cmd::PurgeMissing { reply, .. }
+        | Cmd::DropProjects { reply, .. } => drop(reply.send(Err(e()))),
         Cmd::MoveProject { reply, .. } => drop(reply.send(Err(e()))),
         Cmd::StoreSessions { reply, .. }
         | Cmd::AssignSessions { reply, .. }
@@ -846,6 +858,7 @@ fn execute(tx: &rusqlite::Transaction<'_>, cmd: Cmd, store_prompts: &AtomicBool)
         } => run!(reply, |c| store_git(c, &id, &info, now)),
         Cmd::MarkMissing { ids, now, reply } => run!(reply, |c| mark_missing(c, &ids, now)),
         Cmd::PurgeMissing { before, reply } => run!(reply, |c| purge_missing(c, before)),
+        Cmd::DropProjects { ids, reply } => run!(reply, |c| drop_projects(c, &ids)),
         Cmd::MoveProject {
             id,
             path,
@@ -1377,6 +1390,19 @@ fn purge_missing(c: &Connection, before: i64) -> Result<Vec<String>> {
     )
     .map_err(|e| db_err("purge missing", &e))?;
     Ok(ids)
+}
+
+fn drop_projects(c: &Connection, ids: &[String]) -> Result<Vec<String>> {
+    let mut dropped = Vec::new();
+    for id in ids {
+        let n = c
+            .execute("DELETE FROM projects WHERE id = ?1", params![id])
+            .map_err(|e| db_err("drop project", &e))?;
+        if n > 0 {
+            dropped.push(id.clone());
+        }
+    }
+    Ok(dropped)
 }
 
 fn move_project(

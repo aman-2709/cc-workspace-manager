@@ -39,6 +39,8 @@ pub enum Unassigned {
     Nonexistent,
     /// The home directory itself (or one of its ancestors).
     Home,
+    /// v0.2.2: an XDG user directory itself (`~/Downloads`, `~/Desktop`, …; §4.2).
+    UserFolder,
     /// A temporary directory outside the home directory (`/tmp`, `/var/tmp`, `/dev/shm`, `$TMPDIR`).
     Temporary,
     /// Not below any discovery root.
@@ -57,6 +59,7 @@ impl Unassigned {
             Self::NoCwd => "no_cwd",
             Self::Nonexistent => "nonexistent",
             Self::Home => "home",
+            Self::UserFolder => "user_folder",
             Self::Temporary => "temporary",
             Self::OutsideRoots => "outside_roots",
             Self::Excluded => "excluded",
@@ -76,6 +79,7 @@ impl Unassigned {
             Self::NoCwd,
             Self::Nonexistent,
             Self::Home,
+            Self::UserFolder,
             Self::Temporary,
             Self::OutsideRoots,
             Self::Excluded,
@@ -113,6 +117,8 @@ pub struct Context {
     pub roots: Vec<(PathBuf, Exclusions)>,
     /// Canonical home directory.
     pub home: PathBuf,
+    /// v0.2.2: the XDG user directories (literal and canonical spellings): never project roots.
+    pub user_dirs: Vec<PathBuf>,
     pub temp_dirs: Vec<PathBuf>,
     /// Canonical paths of the present registered projects.
     pub known: HashSet<PathBuf>,
@@ -138,6 +144,47 @@ pub fn is_anchored(dir: &Path) -> bool {
     has_entry(dir, ".git") || is_marker(dir)
 }
 
+/// `root + rel` lies in or below a directory that discovery prunes: the root is under a hard
+/// boundary, or one of the directories from the root down to it is excluded (hidden, a default
+/// name, a user pattern, a FUSE mount, a boundary).
+fn below_an_exclusion(root: &Path, ex: &Exclusions, rel: &Path) -> bool {
+    if ex.is_under_boundary(root) {
+        return true;
+    }
+    let mut p = root.to_path_buf();
+    rel.components().any(|c| {
+        p.push(c);
+        ex.exclude_dir(&p, c.as_os_str()).is_some()
+    })
+}
+
+/// v0.2.2 (§4.5): why a registered project's folder can no longer be a project root — home or
+/// a user directory itself ([`Unassigned::Home`], [`Unassigned::UserFolder`]), or in or below a
+/// directory the exclusions now prune ([`Unassigned::Excluded`]: hidden folders, the default
+/// names, the user's patterns, the hard boundaries) — or `None`: it stays. Only what can be
+/// decided from the path and the rules: a project outside every root (roots changed), deeper than
+/// `max_depth` or on another file system stays. `path` and `home` are canonical; `roots` as in
+/// [`Context::roots`].
+pub fn no_longer_a_root(
+    path: &Path,
+    home: &Path,
+    user_dirs: &[PathBuf],
+    roots: &[(PathBuf, Exclusions)],
+) -> Option<Unassigned> {
+    if path == home {
+        return Some(Unassigned::Home);
+    }
+    if user_dirs.iter().any(|d| d == path) {
+        return Some(Unassigned::UserFolder);
+    }
+    let (root, ex) = roots
+        .iter()
+        .filter(|(r, _)| path.starts_with(r))
+        .max_by_key(|(r, _)| r.as_os_str().len())?;
+    let rel = path.strip_prefix(root).ok()?;
+    below_an_exclusion(root, ex, rel).then_some(Unassigned::Excluded)
+}
+
 /// A cwd that passed the checks that need no project knowledge.
 struct Located<'a> {
     canonical: PathBuf,
@@ -150,7 +197,13 @@ impl Context {
     /// The project root for a session whose first recorded cwd is `cwd`.
     pub fn resolve(&self, cwd: Option<&str>) -> Result<PathBuf, Unassigned> {
         let at = self.locate(cwd)?;
-        let within = |a: &&Path| a.starts_with(at.root) && *a != self.home.as_path();
+        // Ancestors that may be the project: within the root, below home, and below any user
+        // directory (§4.2: `~/Downloads` is never a project root, what is inside it can be).
+        let within = |a: &&Path| {
+            a.starts_with(at.root)
+                && *a != self.home.as_path()
+                && !self.user_dirs.iter().any(|d| d == a)
+        };
         // Nearest Git work-tree root or marker directory at or above the cwd, within the root and
         // below the home directory (a dotfiles repository at home is not the project's).
         let Some(mut candidate) = at
@@ -203,6 +256,9 @@ impl Context {
         if self.home.starts_with(&canonical) {
             return Err(Unassigned::Home);
         }
+        if self.user_dirs.contains(&canonical) {
+            return Err(Unassigned::UserFolder);
+        }
         let in_home = canonical.starts_with(&self.home);
         if !in_home && self.temp_dirs.iter().any(|t| canonical.starts_with(t)) {
             return Err(Unassigned::Temporary);
@@ -216,22 +272,19 @@ impl Context {
         // Every directory below the root, down to the cwd, must be one discovery would enter:
         // not excluded, not deeper than `max_depth`, on the root's file system (M3 review, L2).
         let rel = canonical.strip_prefix(root).unwrap_or(Path::new(""));
-        if ex.is_under_boundary(root) || rel.components().count() > self.max_depth {
+        if below_an_exclusion(root, ex, rel) || rel.components().count() > self.max_depth {
             return Err(Unassigned::Excluded);
         }
         let root_dev = std::fs::metadata(root)
             .map_err(|_| Unassigned::Nonexistent)?
             .dev();
-        let mut p = root.clone();
-        for c in rel.components() {
-            p.push(c);
-            if ex.exclude_dir(&p, c.as_os_str()).is_some() {
-                return Err(Unassigned::Excluded);
-            }
-            if self.same_file_system
-                && std::fs::symlink_metadata(&p).is_ok_and(|m| m.dev() != root_dev)
-            {
-                return Err(Unassigned::Excluded);
+        if self.same_file_system {
+            let mut p = root.clone();
+            for c in rel.components() {
+                p.push(c);
+                if std::fs::symlink_metadata(&p).is_ok_and(|m| m.dev() != root_dev) {
+                    return Err(Unassigned::Excluded);
+                }
             }
         }
         Ok(Located {
@@ -349,6 +402,7 @@ mod tests {
         let ctx = Context {
             roots: vec![(home.clone(), ex)],
             home: home.clone(),
+            user_dirs: vec![home.join("Downloads"), home.join("Schreibtisch")],
             temp_dirs: vec![base.join("tmp")],
             known: known.iter().map(|k| home.join(k)).collect(),
             max_depth: 10,
@@ -419,6 +473,89 @@ mod tests {
         assert_eq!(r("dev/app/plain/x"), Ok(h.join("dev/app/plain/x")));
     }
 
+    /// v0.2.2 (§4.2): a user directory (default or renamed) is never a project root itself —
+    /// not from a session started in it, not from a marker in it, not as the outer project of the
+    /// nested rule — while folders and repositories inside it are projects as anywhere else.
+    #[test]
+    fn user_directories_are_never_project_roots_but_what_is_inside_them_is() {
+        let t = setup(&[]);
+        let h = &t.home;
+        let r = |rel: &str| t.ctx.resolve(Some(h.join(rel).to_str().unwrap()));
+        mk(h, "Downloads/repo/src");
+        fs::create_dir(h.join("Downloads/repo/.git")).unwrap();
+        mk(h, "Downloads/notes/deep");
+        fs::write(h.join("Downloads/CLAUDE.md"), "x").unwrap();
+        mk(h, "Schreibtisch/plain");
+        fs::write(h.join("Schreibtisch/CLAUDE.md"), "x").unwrap();
+        mk(h, "Desktop/work"); // not a user directory here: an English name that was renamed
+        fs::write(h.join("Desktop/CLAUDE.md"), "x").unwrap();
+        assert_eq!(r("Downloads"), Err(Unassigned::UserFolder));
+        assert!(t.ctx.never_a_project(h.join("Downloads").to_str().unwrap()));
+        assert_eq!(r("Schreibtisch"), Err(Unassigned::UserFolder));
+        assert_eq!(r("Downloads/repo/src"), Ok(h.join("Downloads/repo")));
+        assert_eq!(
+            r("Downloads/notes/deep"),
+            Ok(h.join("Downloads/notes/deep")),
+            "the marker in Downloads names no project: a session-only one below it"
+        );
+        assert_eq!(r("Schreibtisch/plain"), Ok(h.join("Schreibtisch/plain")));
+        assert_eq!(
+            r("Desktop/work"),
+            Ok(h.join("Desktop")),
+            "a folder like any other"
+        );
+        assert_eq!(
+            Unassigned::parse("user_folder"),
+            Some(Unassigned::UserFolder)
+        );
+        assert!(Unassigned::UserFolder.is_static());
+    }
+
+    /// v0.2.2: which registered folders are dropped — exactly the user directories themselves and
+    /// whatever an exclusion now prunes; folders inside a user directory, outside the roots or
+    /// merely deep stay.
+    #[test]
+    fn registered_projects_that_can_no_longer_be_roots() {
+        let home = Path::new("/home/u");
+        let roots = vec![(
+            home.to_path_buf(),
+            Exclusions::new(
+                home,
+                home,
+                &["vendor/".into(), "/scratch".into()],
+                &[home.join(".claude")],
+                &[],
+            )
+            .unwrap(),
+        )];
+        let dirs = [home.join("Downloads"), home.join("Bureau")];
+        let why = |p: &str| no_longer_a_root(Path::new(p), home, &dirs, &roots);
+        assert_eq!(why("/home/u"), Some(Unassigned::Home));
+        assert_eq!(why("/home/u/Downloads"), Some(Unassigned::UserFolder));
+        assert_eq!(why("/home/u/Bureau"), Some(Unassigned::UserFolder));
+        for excluded in [
+            "/home/u/dev/vendor/lib",
+            "/home/u/dev/vendor",
+            "/home/u/scratch/x",
+            "/home/u/.config/tool",
+            "/home/u/dev/app/node_modules/pkg",
+            "/home/u/.claude/projects",
+            "/home/u/snap/thing",
+        ] {
+            assert_eq!(why(excluded), Some(Unassigned::Excluded), "{excluded}");
+        }
+        for stays in [
+            "/home/u/Downloads/repo",
+            "/home/u/Desktop",
+            "/home/u/dev/app",
+            "/home/u/dev/scratch",
+            "/srv/elsewhere",
+            "/home/u/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/deep",
+        ] {
+            assert_eq!(why(stays), None, "{stays}");
+        }
+    }
+
     #[test]
     fn home_temporary_missing_outside_and_excluded_cwds_are_unassigned() {
         let t = setup(&[]);
@@ -484,6 +621,7 @@ mod tests {
                 Exclusions::new(&home, &home, &[], &[], &[]).unwrap(),
             )],
             home: home.clone(),
+            user_dirs: vec![],
             temp_dirs: vec![base.clone()],
             known: HashSet::new(),
             max_depth: 10,
@@ -668,6 +806,7 @@ mod tests {
                 Exclusions::new(Path::new("/"), &h, &[], &[], &[]).unwrap(),
             )],
             home: h.clone(),
+            user_dirs: vec![],
             temp_dirs: vec![],
             known: HashSet::new(),
             max_depth: 10,

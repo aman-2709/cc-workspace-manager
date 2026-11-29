@@ -10,6 +10,8 @@ pub struct Version(pub u32, pub u32, pub u32);
 
 /// `--attr-source` exists from Git 2.41.0 (§6).
 pub const MIN_HARDENED: Version = Version(2, 41, 0);
+/// Safe mode for older Git (§6, v0.2.2) needs `git config --show-scope` (Git 2.26.0).
+pub const MIN_SAFE_MODE: Version = Version(2, 26, 0);
 
 /// `git version 2.43.0` (also `2.39.3 (Apple Git-145)`, `2.43.0.windows.1`, `2.44.0-rc1`).
 pub fn parse_version(out: &str) -> Option<Version> {
@@ -128,13 +130,73 @@ pub fn parse_status(raw: &[u8]) -> Option<Status> {
 pub fn filter_driver_names(raw: &[u8]) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for entry in raw.split(|b| *b == 0).filter(|e| !e.is_empty()) {
-        let key = entry.split(|b| *b == b'\n').next().unwrap_or(entry);
-        let name = std::str::from_utf8(key).ok().and_then(driver_name)?;
-        if !out.iter().any(|n| n == name) {
-            out.push(name.to_string());
-        }
+        push_driver(&mut out, entry_key(entry))?;
     }
     Some(out)
+}
+
+/// What safe mode learns from `git config -z --show-scope --get-regexp ^filter\.` (§6, v0.2.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopedFilters {
+    /// A `filter.*` key in a scope other than `global` or `system`: the repository's own
+    /// configuration (`local`, `worktree`, a file included from either) or a scope this parser
+    /// does not know. Safe mode does not run `status` then.
+    pub repository_scoped: bool,
+    /// The driver names to neutralize, as [`filter_driver_names`] returns them; `None` when one
+    /// cannot be carried back exactly.
+    pub drivers: Option<Vec<String>>,
+}
+
+/// `git config -z --show-scope --get-regexp ^filter\.`: each entry is `scope\0key\nvalue\0` (or
+/// `scope\0key\0` without a value); an included file reports the scope of the file that includes
+/// it. Every `filter.*` key counts for the scope; only `filter.<name>.(clean|smudge|process)` keys
+/// name drivers (`filter.<name>.required` and keys without a subsection run nothing). `None` for
+/// output that is not scope/entry pairs of `filter.*` keys.
+pub fn scoped_filter_config(raw: &[u8]) -> Option<ScopedFilters> {
+    let mut tokens = raw.split(|b| *b == 0);
+    let mut repository_scoped = false;
+    let mut drivers = Some(Vec::new());
+    while let Some(scope) = tokens.next() {
+        if scope.is_empty() {
+            // The terminator after the last entry, and nothing else.
+            if !tokens.all(<[u8]>::is_empty) {
+                return None;
+            }
+            break;
+        }
+        let key = entry_key(tokens.next()?);
+        if !key.starts_with(b"filter.") {
+            return None;
+        }
+        repository_scoped |= !matches!(scope, b"global" | b"system");
+        let rest = &key[b"filter.".len()..];
+        let is_driver = rest.contains(&b'.')
+            && [&b".clean"[..], b".smudge", b".process"]
+                .iter()
+                .any(|var| rest.ends_with(var));
+        if is_driver {
+            drivers = drivers.and_then(|mut d| push_driver(&mut d, key).map(|()| d));
+        }
+    }
+    Some(ScopedFilters {
+        repository_scoped,
+        drivers,
+    })
+}
+
+/// The key of a `git config -z` entry (`key\nvalue` or `key`).
+fn entry_key(entry: &[u8]) -> &[u8] {
+    entry.split(|b| *b == b'\n').next().unwrap_or(entry)
+}
+
+/// Add the driver that `key` names to `out` (once), or `None` when `key` is not a
+/// `filter.<name>.<var>` key whose name `-c` carries back exactly.
+fn push_driver(out: &mut Vec<String>, key: &[u8]) -> Option<()> {
+    let name = std::str::from_utf8(key).ok().and_then(driver_name)?;
+    if !out.iter().any(|n| n == name) {
+        out.push(name.to_string());
+    }
+    Some(())
 }
 
 /// The `<name>` of `filter.<name>.(clean|smudge|process)`, if `-c` cannot misparse it: Git splits
@@ -148,9 +210,11 @@ fn driver_name(key: &str) -> Option<&str> {
     (!name.is_empty() && !name.contains('=') && !name.chars().any(char::is_control)).then_some(name)
 }
 
-/// `git config -z --get-regexp ^(extensions\.partialclone|remote\..*\.promisor)$`: whether the
-/// repository has a promisor remote (`extensions.partialClone = <remote>`, or
-/// `remote.<name>.promisor` true; a key without a value is true, as in Git).
+/// `git config -z --get-regexp ^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$`:
+/// whether the repository is (or claims to be) a partial clone: `extensions.partialClone =
+/// <remote>`, `remote.<name>.promisor` true (a key without a value is true, as in Git), or any
+/// `remote.<name>.partialCloneFilter` (v0.2.2; counted whatever its value: erring towards
+/// "partial clone" only ever withholds `status` and `log`).
 pub fn any_promisor(raw: &[u8]) -> bool {
     raw.split(|b| *b == 0).any(|entry| {
         let text = String::from_utf8_lossy(entry);
@@ -160,6 +224,9 @@ pub fn any_promisor(raw: &[u8]) -> bool {
         };
         if key == "extensions.partialclone" {
             return value.is_some_and(|v| !v.is_empty());
+        }
+        if key.starts_with("remote.") && key.ends_with(".partialclonefilter") {
+            return true;
         }
         key.starts_with("remote.")
             && key.ends_with(".promisor")
@@ -348,6 +415,69 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         }
     }
 
+    /// Safe mode (v0.2.2): any `filter.*` key outside the user's own scopes marks the repository;
+    /// drivers of every scope are collected with the same exact-or-refuse rule.
+    #[test]
+    fn scoped_filter_config_finds_repository_keys_and_every_driver() {
+        let parsed = |raw: &[u8]| scoped_filter_config(raw).unwrap();
+        assert_eq!(
+            parsed(b""),
+            ScopedFilters {
+                repository_scoped: false,
+                drivers: Some(vec![])
+            }
+        );
+        let global = b"global\0filter.lfs.clean\ngit-lfs clean -- %f\0global\0filter.lfs.required\ntrue\0system\0filter.sys.process\nx\0";
+        assert_eq!(
+            parsed(global),
+            ScopedFilters {
+                repository_scoped: false,
+                drivers: Some(vec!["lfs".into(), "sys".into()])
+            }
+        );
+        // Any filter key in any other scope, a driver or not, with or without a value.
+        for scope in [
+            "local", "worktree", "command", "unknown", "Global", "future",
+        ] {
+            for key in [
+                "filter.x.clean\ny",
+                "filter.x.required\ntrue",
+                "filter.x.smudge",
+            ] {
+                let mut raw = global.to_vec();
+                raw.extend_from_slice(format!("{scope}\0{key}\0").as_bytes());
+                assert!(parsed(&raw).repository_scoped, "{scope} {key}");
+            }
+        }
+        // Keys that name no driver are skipped, not refused; a driver name that `-c` cannot carry
+        // exactly refuses the driver list (whatever its scope).
+        assert_eq!(
+            parsed(b"global\0filter.clean\nx\0global\0filter.a=b.required\nx\0").drivers,
+            Some(vec![])
+        );
+        for bad in [
+            &b"global\0filter.ev\xffil.clean\nx\0"[..],
+            b"global\0filter.x=y.smudge\nx\0",
+            b"global\0filter..process\nx\0",
+        ] {
+            let p = parsed(bad);
+            assert_eq!(p.drivers, None, "{bad:?}");
+            assert!(!p.repository_scoped);
+        }
+        let mut raw = b"local\0filter.ev\xffil.clean\nx\0".to_vec();
+        raw.extend_from_slice(b"global\0filter.lfs.clean\nx\0");
+        assert!(parsed(&raw).repository_scoped && parsed(&raw).drivers.is_none());
+        // Output that is not scope/entry pairs of filter keys.
+        for bad in [
+            &b"global\0"[..],
+            b"global\0core.fsmonitor\nx\0",
+            b"global\0filter.a.clean\nx\0\0local\0filter.b.clean\0",
+            b"filter.a.clean\nx\0",
+        ] {
+            assert_eq!(scoped_filter_config(bad), None, "{bad:?}");
+        }
+    }
+
     #[test]
     fn log_line() {
         let h = "a".repeat(40);
@@ -401,6 +531,42 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
             ("git@host:o/r@v2.git", "host:o/r@v2.git"),
             // In doubt (a ':' before an '@' in the path), the text before the '@' goes.
             ("https://host:8443/@scope/pkg", "https://scope/pkg"),
+            // The forms GitHub and GitLab hand out (the sanitizer goes by shape, not by host).
+            ("https://github.com/o/r.git", "https://github.com/o/r.git"),
+            (
+                "https://x-access-token:ghs_SYNTHETIC@github.com/o/r.git",
+                "https://github.com/o/r.git",
+            ),
+            (
+                "https://user:ghp_SYNTHETIC@github.com/o/r",
+                "https://github.com/o/r",
+            ),
+            ("git@github.com:o/r.git", "github.com:o/r.git"),
+            ("ssh://git@github.com/o/r.git", "ssh://github.com/o/r.git"),
+            (
+                "ssh://git@ssh.github.com:443/o/r.git",
+                "ssh://ssh.github.com:443/o/r.git",
+            ),
+            (
+                "https://gitlab.com/group/sub/r.git",
+                "https://gitlab.com/group/sub/r.git",
+            ),
+            (
+                "https://oauth2:glpat-SYNTHETIC@gitlab.com/group/sub/r.git",
+                "https://gitlab.com/group/sub/r.git",
+            ),
+            (
+                "https://gitlab-ci-token:SYNTHETIC@gitlab.example.com/g/r.git",
+                "https://gitlab.example.com/g/r.git",
+            ),
+            (
+                "git@gitlab.com:group/sub/r.git",
+                "gitlab.com:group/sub/r.git",
+            ),
+            (
+                "ssh://git@gitlab.example.com:2222/group/r.git",
+                "ssh://gitlab.example.com:2222/group/r.git",
+            ),
         ];
         for (raw, want) in cases {
             assert_eq!(sanitize_remote_url(raw), want, "{raw}");
@@ -432,5 +598,13 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
         assert!(!any_promisor(b"extensions.partialclone\n\0"));
         assert!(!any_promisor(b""));
         assert!(!any_promisor(b"remote.origin.url\nx\0"));
+        // v0.2.2: a partial clone filter alone counts, whatever its value.
+        assert!(any_promisor(
+            b"remote.origin.partialclonefilter\nblob:none\0"
+        ));
+        assert!(any_promisor(b"remote.origin.partialclonefilter\0"));
+        assert!(any_promisor(
+            b"remote.origin.url\nx\0remote.up.partialclonefilter\n\0"
+        ));
     }
 }

@@ -22,7 +22,7 @@ be widened afterwards.
 |---|---|---|---|---|
 | `server.port` | `8765` | 1024–65535 (`--port 0` = ephemeral, tests only) | yes | restart |
 | `discovery.roots` | `[]` = your home directory | absolute paths | yes | restart |
-| `discovery.exclude` | `[]` | gitignore patterns, 1–256 characters each, relative to each root | yes | restart |
+| `discovery.exclude` | `[]` | gitignore patterns, 1–256 characters each, relative to each root; projects already found below a new pattern are removed from ccwm at the first scan after the restart (v0.2.2) | yes | restart |
 | `discovery.max_depth` | `10` | 1–64 | yes | restart |
 | `discovery.same_file_system` | `true` | bool | yes | restart |
 | `discovery.scan_interval_secs` | `600` | 60–86400 | yes | live |
@@ -33,11 +33,11 @@ be widened afterwards.
 | `activity.inactive_after_days` | `7` | 1 ≤ inactive < dormant ≤ 3650 | yes | live |
 | `activity.dormant_after_days` | `30` | see above | yes | live |
 | `activity.events_per_project` | `200` | 1–10000 | no (file only) | restart |
-| `git.allow_unhardened_status` | `false` | bool; see [SECURITY.md](../SECURITY.md) | no (file only) | restart |
+| `git.allow_unhardened_status` | `false` | bool: with Git older than 2.41, run Git status in every repository (safe mode's refusals off; below 2.26, at all); see [SECURITY.md](../SECURITY.md) | no (file only) | restart |
 | `sessions.dir` | unset = `$CLAUDE_CONFIG_DIR`, else `~/.claude` | absolute; not `/`, not an ancestor of home | yes | restart |
 | `sessions.store_prompt_text` | `false` | bool; off deletes the cached prompts | yes | live |
 | `ui.default_view` | `cards` | `cards`, `table` | yes | live |
-| `ui.theme` | `system` | `system`, `light`, `dark` | yes | live |
+| `ui.theme` | `dark` (v0.2.2; was `system`) | `system`, `light`, `dark`: the theme of a browser that has not chosen one in the header | yes | live |
 | `ui.privacy` | `false` | bool (privacy-mode default for new browsers) | yes | live |
 | `indicator.show_noninteractive` | `false` | bool: show `claude -p` and SDK sessions in the [session activity indicator](session-hooks.md) | yes | live |
 | `indicator.live_first` | `true` | bool: projects with an open Claude Code session come first in the listing (needs approval, working, waiting, open), then the chosen sort | yes | live |
@@ -65,7 +65,7 @@ Only these, all private (directories 0700, files 0600):
 |---|---|
 | `~/.config/ccwm/config.toml` | Settings (only when you save them) |
 | `~/.local/share/ccwm/ccwm.db` (+ `-wal`, `-shm`) | The index: projects, Git summaries, session aggregates, hashed browser-session tokens |
-| `~/.local/state/ccwm/` | State directory (the runtime fallback lives here) |
+| `~/.local/state/ccwm/` | Created only when `$XDG_RUNTIME_DIR` is unset: the runtime files then live in `~/.local/state/ccwm/run/` (versions before 0.2.2 created it empty in every case) |
 | `$XDG_RUNTIME_DIR/ccwm/` | `ccwm.lock`, `instance.json`, `ccwm.sock` |
 
 The installer also writes two files: `~/.local/bin/ccwm` and `~/.config/systemd/user/ccwm.service` (see

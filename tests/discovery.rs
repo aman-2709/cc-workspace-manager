@@ -46,6 +46,7 @@ impl Fixture {
             max_depth: 10,
             same_file_system: true,
             home: self.home.clone(),
+            user_dirs: vec![],
             boundaries: vec![],
             fuse_mounts: vec![],
         }
@@ -113,6 +114,78 @@ fn home_itself_is_never_a_project_but_its_children_are() {
     f.marker("proj");
     let (found, _) = f.run(&f.opts());
     assert_eq!(found, ["proj"]);
+}
+
+/// v0.2.2 (§4.2): the XDG user directories are, like home, never a project root themselves —
+/// a `CLAUDE.md` saved into `~/Downloads` is a download — while the folders and repositories
+/// inside them are found as anywhere else (the folder itself only, not its subtree).
+#[test]
+fn user_directories_are_never_projects_but_what_is_inside_them_is() {
+    use cc_workspace_manager::discovery::user_dirs;
+    let f = fixture();
+    for d in [
+        "Downloads",
+        "Desktop",
+        "Documents",
+        "Music",
+        "Pictures",
+        "Public",
+        "Templates",
+        "Videos",
+    ] {
+        f.marker(d);
+    }
+    f.marker("Downloads/foo");
+    f.git("Downloads/foo");
+    f.marker("Downloads/notes"); // a plain marker folder: not nested in Downloads
+    f.marker("Desktop/a/deep");
+    f.marker("dev/app");
+    let opts = ScanOptions {
+        user_dirs: user_dirs::load(&f.home.join(".config"), &f.home),
+        ..f.opts()
+    };
+    let (mut found, _) = f.run(&opts);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "Desktop/a/deep",
+            "Downloads/foo",
+            "Downloads/notes",
+            "dev/app"
+        ]
+    );
+}
+
+/// A folder renamed in `user-dirs.dirs` (here a localized Downloads folder) is the user directory;
+/// the English name is then a folder like any other.
+#[test]
+fn a_renamed_user_directory_from_user_dirs_dirs_is_honoured() {
+    use cc_workspace_manager::discovery::user_dirs;
+    let f = fixture();
+    let config = f.mkdir(".config");
+    fs::write(
+        config.join(user_dirs::FILE_NAME),
+        "# written by xdg-user-dirs-update\nXDG_DOWNLOAD_DIR=\"$HOME/T\u{e9}l\u{e9}chargements\"\nXDG_DESKTOP_DIR=\"$HOME/Bureau\"\n",
+    )
+    .unwrap();
+    f.marker("T\u{e9}l\u{e9}chargements");
+    f.marker("T\u{e9}l\u{e9}chargements/repo");
+    f.git("T\u{e9}l\u{e9}chargements/repo");
+    f.marker("Bureau");
+    f.marker("Downloads");
+    f.marker("Desktop");
+    f.marker("Videos"); // not renamed: the English default still applies
+    let opts = ScanOptions {
+        user_dirs: user_dirs::load(&config, &f.home),
+        ..f.opts()
+    };
+    let (mut found, _) = f.run(&opts);
+    found.sort();
+    assert_eq!(
+        found,
+        ["Desktop", "Downloads", "T\u{e9}l\u{e9}chargements/repo"]
+    );
 }
 
 #[test]
@@ -437,6 +510,7 @@ fn the_synthetic_environment_yields_exactly_the_expected_projects() {
         max_depth: 10,
         same_file_system: true,
         home: env.home.clone(),
+        user_dirs: vec![],
         boundaries: vec![],
         fuse_mounts: vec![],
     };
@@ -573,6 +647,7 @@ fn the_inside_home_synthetic_layout_yields_exactly_the_expected_projects() {
         max_depth: 10,
         same_file_system: true,
         home: env.home.clone(),
+        user_dirs: vec![],
         boundaries: dirs.hard_boundaries(&session_dir(&vars, &env.home)),
         fuse_mounts: vec![],
     };
@@ -707,6 +782,7 @@ fn a_directory_on_another_file_system_is_not_entered() {
             max_depth: 10,
             same_file_system,
             home: PathBuf::from("/nonexistent-home"),
+            user_dirs: vec![],
             boundaries: vec![],
             fuse_mounts: vec![],
         };
@@ -776,6 +852,7 @@ fn known_projects_make_markers_below_them_nested() {
         max_depth: 10,
         same_file_system: true,
         home: home.join("not-home"),
+        user_dirs: vec![],
         boundaries: vec![],
         fuse_mounts: vec![],
     };

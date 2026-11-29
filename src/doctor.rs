@@ -233,6 +233,7 @@ pub fn inotify(i: &Inotify, monitoring: Option<&Value>) -> Check {
 }
 
 pub fn git(local: &crate::git::GitSummary, daemon: Option<&Value>) -> Check {
+    use crate::git::StatusMode;
     let Some(version) = &local.version else {
         return check(
             "git",
@@ -241,30 +242,58 @@ pub fn git(local: &crate::git::GitSummary, daemon: Option<&Value>) -> Check {
         )
         .fix("install git (2.41.0 or later)");
     };
-    let mut c = if local.hardened_status {
-        check(
+    let program = local.program.as_deref().unwrap_or("git");
+    let mut c = match local.status_mode {
+        StatusMode::Hardened => check(
             "git",
             Level::Ok,
             format!(
-                "{} {version}: hardened worktree status available (tested on 2.43.0)",
-                local.program.as_deref().unwrap_or("git")
+                "{program} {version}: hardened worktree status available (tested on {})",
+                crate::git::TESTED_HARDENED
+            ),
+        ),
+        StatusMode::Safe => check(
+            "git",
+            Level::Warn,
+            format!(
+                "{program} {version}: safe mode (Git older than 2.41.0 cannot be fully hardened): \
+                 worktree status runs only in repositories that define no filter drivers of their \
+                 own and whose attributes files are regular files under 100 MiB, and shows as \
+                 unavailable elsewhere; ccwm cannot defend against bugs in an unpatched Git, so keep \
+                 your distribution's Git updated (safe mode tested on {})",
+                crate::git::TESTED_SAFE
             ),
         )
-    } else if local.unhardened_status_allowed {
-        check(
+        .fix("upgrade git to 2.41.0 or later for hardened status in every repository"),
+        StatusMode::Unhardened => check(
             "git",
             Level::Warn,
             format!("git {version} is older than 2.41.0: worktree status runs UNHARDENED (git.allow_unhardened_status = true)"),
         )
-        .fix("upgrade git to 2.41.0 or later and remove git.allow_unhardened_status")
-    } else {
-        check(
+        .fix("upgrade git to 2.41.0 or later and remove git.allow_unhardened_status"),
+        StatusMode::Disabled => check(
             "git",
             Level::Warn,
-            format!("git {version} is older than 2.41.0: worktree status is disabled (it cannot be hardened)"),
+            format!("git {version} is older than 2.26.0: worktree status is disabled (it cannot be hardened)"),
         )
-        .fix("upgrade git to 2.41.0 or later")
+        .fix("upgrade git to 2.41.0 or later"),
     };
+    // The daemon's own probe decides when it runs (its Git is the one that matters).
+    let honors = daemon
+        .and_then(|d| d.get("honors_no_lazy_fetch"))
+        .and_then(Value::as_bool)
+        .unwrap_or(local.honors_no_lazy_fetch);
+    if !honors {
+        c.detail.push_str(
+            "; partial clones: status unavailable on this Git (it ignores GIT_NO_LAZY_FETCH)",
+        );
+        if c.level == Level::Ok {
+            c.level = Level::Warn;
+            c.fix = Some(
+                "upgrade git to 2.45.0 or later, or to a build with the CVE-2024-32465 fix".into(),
+            );
+        }
+    }
     if let Some(d) = daemon {
         if d.get("version").and_then(Value::as_str) != Some(version.as_str()) {
             c.detail.push_str(&format!(
@@ -617,6 +646,8 @@ pub fn checks() -> Result<Vec<Check>> {
         &home,
         allow_unhardened,
     )
+    // Offline, in a private directory it creates below the temporary directory and removes.
+    .with_lazy_fetch_probe(&std::env::temp_dir())
     .summary();
     out.push(git(&local_git, status.as_ref().and_then(|s| s.get("git"))));
     out.push(claude(
@@ -757,24 +788,64 @@ mod tests {
 
     #[test]
     fn git_versions_and_the_hardening_gate() {
-        use crate::git::GitSummary;
-        let g = |version: Option<&str>, hardened, allowed| GitSummary {
+        use crate::git::{GitSummary, StatusMode};
+        let g = |version: Option<&str>, status_mode| GitSummary {
             program: Some("/usr/bin/git".into()),
             version: version.map(str::to_string),
-            hardened_status: hardened,
-            unhardened_status_allowed: allowed,
+            hardened_status: status_mode == StatusMode::Hardened,
+            unhardened_status_allowed: status_mode == StatusMode::Unhardened,
+            status_mode,
+            honors_no_lazy_fetch: true,
         };
-        assert_eq!(git(&g(Some("2.43.0"), true, false), None).level, Level::Ok);
-        let old = git(&g(Some("2.39.0"), false, false), None);
+        let ok = git(&g(Some("2.43.0"), StatusMode::Hardened), None);
+        assert!(ok.level == Level::Ok && ok.detail.contains("hardened"));
+        let safe = git(&g(Some("2.34.1"), StatusMode::Safe), None);
+        assert_eq!(safe.level, Level::Warn);
+        for want in [
+            "2.34.1",
+            "safe mode",
+            "keep your distribution's Git updated",
+        ] {
+            assert!(safe.detail.contains(want), "{want}: {}", safe.detail);
+        }
+        let old = git(&g(Some("2.25.1"), StatusMode::Disabled), None);
         assert!(old.level == Level::Warn && old.detail.contains("disabled"));
-        let risky = git(&g(Some("2.39.0"), false, true), None);
+        let risky = git(&g(Some("2.39.0"), StatusMode::Unhardened), None);
         assert!(risky.detail.contains("UNHARDENED"));
-        assert_eq!(git(&g(None, false, false), None).level, Level::Warn);
+        assert_eq!(git(&g(None, StatusMode::Disabled), None).level, Level::Warn);
         let differs = git(
-            &g(Some("2.43.0"), true, false),
+            &g(Some("2.43.0"), StatusMode::Hardened),
             Some(&json!({"program": "/opt/git", "version": "2.45.0"})),
         );
         assert!(differs.detail.contains("/opt/git 2.45.0"));
+        assert!(!ok.detail.contains("partial clones"));
+
+        // v0.2.2: a Git that ignores GIT_NO_LAZY_FETCH says so, in every mode; hardened Git is
+        // then a warning too. The daemon's probe wins over the local one.
+        let ignoring = |version, mode| GitSummary {
+            honors_no_lazy_fetch: false,
+            ..g(Some(version), mode)
+        };
+        let line = "partial clones: status unavailable on this Git";
+        let hardened = git(&ignoring("2.44.0", StatusMode::Hardened), None);
+        assert!(
+            hardened.level == Level::Warn && hardened.detail.contains(line),
+            "{}",
+            hardened.detail
+        );
+        assert!(hardened.fix.unwrap().contains("CVE-2024-32465"));
+        let safe = git(&ignoring("2.34.1", StatusMode::Safe), None);
+        assert!(safe.detail.contains("safe mode") && safe.detail.contains(line));
+        let daemon_honors = git(
+            &ignoring("2.43.0", StatusMode::Hardened),
+            Some(&json!({"version": "2.43.0", "honors_no_lazy_fetch": true})),
+        );
+        assert!(daemon_honors.level == Level::Ok && !daemon_honors.detail.contains(line));
+        let daemon_ignores = git(
+            &g(Some("2.43.0"), StatusMode::Hardened),
+            Some(&json!({"version": "2.43.0", "honors_no_lazy_fetch": false})),
+        );
+        assert!(daemon_ignores.detail.contains(line));
     }
 
     #[test]

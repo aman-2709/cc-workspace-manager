@@ -145,6 +145,39 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # v0.2.2: the Git tests (security acceptance test 4 included) against the oldest Git a supported
+  # distribution ships, Ubuntu 22.04's 2.34.1, built from the upstream source (checksum pinned in the
+  # script): ccwm runs it in safe mode (REQUIREMENTS.md §6).
+  git-safe-mode:
+    runs-on: ubuntu-24.04
+    env:
+      OLD_GIT_VERSION: 2.34.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Install the build dependencies and strace
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zlib1g-dev strace
+      - name: Cache the old Git
+        id: cache-git
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/old-git
+          key: old-git-${{ env.OLD_GIT_VERSION }}-${{ hashFiles('scripts/build-old-git.sh') }}-${{ runner.os }}
+      - name: Build Git ${{ env.OLD_GIT_VERSION }}
+        if: steps.cache-git.outputs.cache-hit != 'true'
+        run: scripts/build-old-git.sh "$OLD_GIT_VERSION" ~/old-git
+      - name: cargo test --test git against the old Git
+        run: CCWM_TEST_GIT="$HOME/old-git/bin/git" cargo test --locked --test git -- --show-output
+      # Security acceptance test 5 (no connect, no exec outside the allowlist) with the daemon running
+      # the old Git: it ignores GIT_NO_LAZY_FETCH, so partial clones must not be inspected at all.
+      - name: Test 5 against the old Git
+        run: CCWM_TEST_GIT="$HOME/old-git/bin/git" cargo test --locked --test process acceptance_5 -- --show-output
+
   deny:
     runs-on: ubuntu-24.04
     steps:

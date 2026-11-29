@@ -26,6 +26,9 @@ The sign-off name and address must match the commit author.
   cargo test
   cargo deny check
   ```
+- Changes to `src/git/` must also pass the Git tests against an older Git (ccwm's safe mode, CI job
+  `git-safe-mode`): `scripts/build-old-git.sh 2.34.1 /tmp/ccwm-git-2.34.1/install`, then
+  `CCWM_TEST_GIT=/tmp/ccwm-git-2.34.1/install/bin/git cargo test --test git`.
 - New dependencies need a justification in `ARCHITECTURE.md` §4. HTTP and DNS client crates are not accepted.
 - Never commit real Claude Code sessions, real project content or credentials, not even redacted. Tests use synthetic data only (`ccwm-synth`, `tests/fixtures/`).
 - Fake secrets in tests (redaction cases, log canaries) must contain the word `SYNTHETIC`, so the gitleaks scan in CI (`.gitleaks.toml`) recognises them as test data.

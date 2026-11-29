@@ -852,6 +852,65 @@ async fn stats_use_day_boundaries_and_exclude_missing_and_ignored() {
     );
 }
 
+/// v0.2.2: a project whose uncommitted changes cannot be known (status not run, Git missing, not
+/// checked yet) is counted as unknown, never as clean; a project that is not a Git repository is
+/// known to have none. Missing and hidden projects count in neither.
+#[tokio::test]
+async fn uncommitted_changes_are_unknown_wherever_status_did_not_run() {
+    use cc_workspace_manager::git::{Info, State};
+    let t = tempfile::tempdir().unwrap();
+    let (w, r) = open(t.path()).await;
+    let paths = [
+        "/h/clean",
+        "/h/dirty",
+        "/h/plain",
+        "/h/unchecked",
+        "/h/old",
+        "/h/local",
+        "/h/attrs",
+        "/h/nogit",
+        "/h/partial",
+        "/h/gone",
+        "/h/hidden",
+    ];
+    let v = ids(&w, &paths).await;
+    let only = |state| Info {
+        branch: Some("main".into()),
+        ..Info::only(state)
+    };
+    for (i, info) in [
+        (0, git_info(None, None, false)),
+        (1, git_info(None, None, true)),
+        (2, Info::only(State::NotGit)),
+        (4, only(State::StatusDisabledOldGit)),
+        (5, only(State::StatusDisabledLocalFilters)),
+        (6, only(State::StatusDisabledAttributesFile)),
+        (7, Info::only(State::GitMissing)),
+        (8, only(State::PartialClone)),
+        (9, only(State::StatusDisabledOldGit)),
+        (10, only(State::StatusDisabledOldGit)),
+    ] {
+        w.store_git(&v[i], info, 1).await.unwrap();
+    }
+    w.mark_missing(vec![v[9].clone()], 1).await.unwrap();
+    w.set_ignored("/h/hidden", true, 1).await.unwrap();
+    let b = cc_workspace_manager::activity::Boundaries {
+        today: 1000,
+        recent: 800,
+        inactive: 500,
+    };
+    let c = r.with(move |c| queries::stat_counts(c, &b)).await.unwrap();
+    assert_eq!((c.total, c.dirty, c.dirty_unknown), (9, 1, 6));
+    // Once every repository's status is known, nothing is unknown.
+    for i in [3, 4, 5, 6, 7, 8] {
+        w.store_git(&v[i], git_info(None, None, false), 2)
+            .await
+            .unwrap();
+    }
+    let c = r.with(move |c| queries::stat_counts(c, &b)).await.unwrap();
+    assert_eq!((c.dirty, c.dirty_unknown), (1, 0));
+}
+
 /// A recorded Claude Code session of `project` last active at `at` (sets `session_at`).
 async fn store_session_at(w: &Writer, n: u8, project: &str, at: i64) {
     use cc_workspace_manager::claude::parse::{Aggregate, Checkpoint};

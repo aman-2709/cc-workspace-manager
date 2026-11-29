@@ -284,6 +284,8 @@ impl Tracker {
     async fn reconcile(self: &Arc<Self>, first: bool) -> Result<()> {
         let rescan_all = self.rescan_all.swap(false, Ordering::Relaxed);
         self.check_claude().await;
+        // Before anything resolves against the registered projects (sessions, nested markers).
+        self.drop_disallowed().await?;
         // Sessions first (the primary source): they also decide the development roots.
         let mut rows = self.ingest_sessions(None).await?;
         let full = self.live().full_scan || !self.full_scan_done().await?;
@@ -378,6 +380,53 @@ impl Tracker {
             full,
             "reconciliation finished"
         );
+        Ok(())
+    }
+
+    /// v0.2.2 (§4.5): a registered project whose folder can no longer be a project root — a user
+    /// directory itself (`~/Downloads`), or in or below a folder the exclusions now prune (a
+    /// pattern added since it was found) — is removed from ccwm's database, present or missing,
+    /// like Forget: nothing on disk is touched, its sessions are resolved again (and stay
+    /// unassigned for that reason). Logged once per project (it is gone afterwards), by name and
+    /// reason, never by path.
+    async fn drop_disallowed(&self) -> Result<()> {
+        let s = &self.settings.scan;
+        let home = std::fs::canonicalize(&s.home).unwrap_or_else(|_| s.home.clone());
+        let roots = self.root_exclusions();
+        let doomed: Vec<(Tracked, crate::discovery::resolve::Unassigned)> = self
+            .tracked()
+            .await?
+            .into_iter()
+            .filter_map(|t| {
+                crate::discovery::resolve::no_longer_a_root(
+                    Path::new(&t.path),
+                    &home,
+                    &s.user_dirs,
+                    &roots,
+                )
+                .map(|why| (t, why))
+            })
+            .collect();
+        if doomed.is_empty() {
+            return Ok(());
+        }
+        let dropped = self
+            .writer
+            .drop_projects(doomed.iter().map(|(t, _)| t.id.clone()).collect())
+            .await?;
+        for (t, why) in doomed.iter().filter(|(t, _)| dropped.contains(&t.id)) {
+            let name = Path::new(&t.path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            tracing::info!(
+                project = %name,
+                reason = why.as_str(),
+                "a project whose folder can no longer be a project root was removed from ccwm"
+            );
+            self.unwatch(&t.id).await;
+            self.notifier.removed(&t.id);
+        }
         Ok(())
     }
 

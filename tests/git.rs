@@ -7,10 +7,16 @@
 //! Promisor partial clones (a lazy fetch during `status`/`log` reaching `ext::`, `uploadpack` or
 //! `core.sshCommand`) are covered with the `HEAD` object removed.
 //! Skipped with a notice if `git` is not installed (a failure in CI).
+//!
+//! **Which Git** (v0.2.2): `CCWM_TEST_GIT=<path to git>` runs the whole file — fixtures, controls
+//! and ccwm — against that binary instead of the `git` on `PATH`, e.g. an older upstream build
+//! from `scripts/build-old-git.sh` (Git < 2.41.0 runs ccwm's **safe mode**, §6). Expectations
+//! follow the status mode of the Git under test: safe mode refuses repository-scoped filters
+//! where the hardened mode neutralizes them.
 
 mod common;
 
-use cc_workspace_manager::git::{find_on_path, parse, Git, Info, State};
+use cc_workspace_manager::git::{find_on_path, parse, Git, Info, State, StatusMode};
 use common::{snapshot, Promisor, PROMISORS};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,9 +27,22 @@ struct Fx {
     root: PathBuf,
     home: PathBuf,
     sentinels: PathBuf,
+    /// The Git under test ([`real_git`]), for fixtures and controls as well as for ccwm.
+    git_bin: PathBuf,
 }
 
+/// The Git under test: `CCWM_TEST_GIT` (which must then be a working `git`), else `git` on `PATH`.
 fn real_git() -> Option<PathBuf> {
+    if let Some(chosen) = std::env::var_os("CCWM_TEST_GIT") {
+        let chosen = PathBuf::from(chosen);
+        let version = Command::new(&chosen).arg("--version").output();
+        assert!(
+            version.as_ref().is_ok_and(|o| o.status.success()),
+            "CCWM_TEST_GIT={} is not a working git: {version:?}",
+            chosen.display()
+        );
+        return Some(chosen);
+    }
     let git = find_on_path(std::env::var_os("PATH").as_deref());
     if git.is_none() {
         assert!(
@@ -36,7 +55,7 @@ fn real_git() -> Option<PathBuf> {
 }
 
 fn fx() -> Option<Fx> {
-    real_git()?;
+    let git_bin = real_git()?;
     let t = common::tempdir();
     let root = fs::canonicalize(t.path()).unwrap();
     let home = root.join("home");
@@ -48,13 +67,14 @@ fn fx() -> Option<Fx> {
         root,
         home,
         sentinels,
+        git_bin,
     })
 }
 
 impl Fx {
     /// Plain Git for setting up fixtures and for control runs (no ccwm hardening).
     fn git_cmd(&self, dir: &Path, args: &[&str]) -> std::process::Output {
-        Command::new("git")
+        Command::new(&self.git_bin)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", &self.home)
@@ -80,19 +100,70 @@ impl Fx {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
+    /// `git init` with `branch` as the unborn branch (`init -b` needs Git 2.28).
+    fn init(&self, dir: &Path, branch: &str) {
+        self.git(dir, &["init", "-q"]);
+        self.git(
+            dir,
+            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+        );
+    }
+
     /// A repository with one commit on `main` containing `file.txt`.
     fn repo(&self, rel: &str) -> PathBuf {
         let dir = self.root.join(rel);
         fs::create_dir_all(&dir).unwrap();
-        self.git(&dir, &["init", "-q", "-b", "main"]);
+        self.init(&dir, "main");
         fs::write(dir.join("file.txt"), "one\n").unwrap();
         self.git(&dir, &["add", "file.txt"]);
         self.git(&dir, &["commit", "-q", "-m", "first commit"]);
         dir
     }
 
+    /// ccwm's Git, probed for `GIT_NO_LAZY_FETCH` as the daemon does at start.
     fn ccwm_git(&self) -> Git {
-        Git::detect(real_git(), &self.home, false)
+        Git::detect(Some(self.git_bin.clone()), &self.home, false).with_lazy_fetch_probe(&self.root)
+    }
+
+    /// The state ccwm gives a promisor repository with a missing object: degraded after `status`
+    /// failed where this Git honors `GIT_NO_LAZY_FETCH`, never inspected where it does not.
+    fn promisor_state(g: &Git) -> State {
+        if g.honors_no_lazy_fetch() {
+            State::PartialClone
+        } else {
+            State::PartialCloneNoLazyFetch
+        }
+    }
+
+    /// The status mode of the Git under test (hardened from 2.41.0, safe mode below).
+    fn mode(&self) -> StatusMode {
+        self.ccwm_git().status_mode()
+    }
+
+    /// ccwm in safe mode on top of the Git under test: that Git itself when it is older than
+    /// 2.41.0, else a stand-in that reports 2.40.1 and runs it (so the default suite covers the
+    /// safe-mode logic too; the `CCWM_TEST_GIT` runs prove it against a real old Git).
+    fn safe_mode_git(&self) -> Git {
+        if self.mode() == StatusMode::Safe {
+            return self.ccwm_git();
+        }
+        let shim = self.version_shim("2.40.1");
+        let g = Git::detect(Some(shim), &self.home, false).with_lazy_fetch_probe(&self.root);
+        assert_eq!(g.status_mode(), StatusMode::Safe);
+        g
+    }
+
+    /// A stand-in `git` that reports `version` and runs the Git under test for everything else.
+    fn version_shim(&self, version: &str) -> PathBuf {
+        let shim = self.root.join(format!("git-{version}"));
+        common::write_executable(
+            &shim,
+            &format!(
+                "#!/bin/sh\ncase \"$*\" in *--version*) echo 'git version {version}'; exit 0;; esac\nexec '{}' \"$@\"\n",
+                self.git_bin.display()
+            ),
+        );
+        shim
     }
 
     /// An executable that records that it ran, then behaves like a pass-through filter.
@@ -108,15 +179,19 @@ impl Fx {
     /// Make `file.txt` stat-dirty (same content, new mtime) so status must re-hash it, which is
     /// when Git runs clean filters.
     fn stat_dirty(&self, dir: &Path) {
-        let f = dir.join("file.txt");
-        let t = fs::metadata(&f).unwrap().modified().unwrap() + std::time::Duration::from_secs(7);
-        fs::File::options()
-            .write(true)
-            .open(&f)
-            .unwrap()
-            .set_modified(t)
-            .unwrap();
+        stat_dirty_file(&dir.join("file.txt"));
     }
+}
+
+/// Give `file` a new modification time (same content), so `status` must re-hash it.
+fn stat_dirty_file(file: &Path) {
+    let t = fs::metadata(file).unwrap().modified().unwrap() + std::time::Duration::from_secs(7);
+    fs::File::options()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
 }
 
 fn git_dir_snapshot(dir: &Path) -> Vec<String> {
@@ -165,7 +240,7 @@ fn detached_head_unborn_branch_and_worktrees() {
 
     let unborn = f.root.join("unborn");
     fs::create_dir(&unborn).unwrap();
-    f.git(&unborn, &["init", "-q", "-b", "trunk"]);
+    f.init(&unborn, "trunk");
     let info = g.inspect(&unborn);
     assert_eq!(info.state, State::Ok);
     assert_eq!(info.branch.as_deref(), Some("trunk"));
@@ -299,23 +374,23 @@ fn a_hanging_git_times_out_and_is_killed() {
     );
 }
 
+/// §6 (v0.2.2): Git from 2.26.0 to 2.40.x runs status in safe mode; older Git has it disabled
+/// unless `git.allow_unhardened_status` opts in. (Stand-ins report the versions.)
 #[test]
-fn git_older_than_2_41_disables_worktree_status_unless_allowed() {
+fn git_older_than_2_41_runs_safe_mode_and_older_than_2_26_is_disabled_unless_allowed() {
     let Some(f) = fx() else { return };
     let r = f.repo("r");
     fs::write(r.join("new.txt"), "n\n").unwrap();
-    let real = real_git().unwrap();
-    let old = f.root.join("git-old");
-    common::write_executable(
-        &old,
-        &format!(
-            "#!/bin/sh\ncase \"$*\" in *--version*) echo 'git version 2.40.1'; exit 0;; esac\nexec '{}' \"$@\"\n",
-            real.display()
-        ),
-    );
 
-    let g = Git::detect(Some(old.clone()), &f.home, false);
-    assert!(!g.summary().hardened_status);
+    let safe = f.safe_mode_git();
+    assert!(!safe.summary().hardened_status);
+    let info = safe.inspect(&r);
+    assert_eq!(info.state, State::Ok, "safe mode runs status here");
+    assert_eq!(info.worktree.unwrap().untracked, 1);
+
+    let ancient = f.version_shim("2.25.1");
+    let g = Git::detect(Some(ancient.clone()), &f.home, false);
+    assert_eq!(g.summary().status_mode, StatusMode::Disabled);
     let info = g.inspect(&r);
     assert_eq!(info.state, State::StatusDisabledOldGit);
     assert_eq!(
@@ -325,7 +400,7 @@ fn git_older_than_2_41_disables_worktree_status_unless_allowed() {
     );
     assert!(info.worktree.is_none() && info.head.is_some());
 
-    let allowed = Git::detect(Some(old), &f.home, true);
+    let allowed = Git::detect(Some(ancient), &f.home, true);
     assert!(allowed.summary().unhardened_status_allowed);
     let info = allowed.inspect(&r);
     assert_eq!(info.state, State::Ok);
@@ -389,17 +464,86 @@ fn acceptance_3_git_metadata_is_unchanged_by_every_operation() {
 
 // ---- security acceptance test 4 -----------------------------------------------------------------
 
-/// Run ccwm's inspection, then assert the sentinel never appeared and nothing in `.git` changed.
-fn assert_not_executed(f: &Fx, dir: &Path, sentinel: &Path, what: &str) -> Info {
-    let before = git_dir_snapshot(dir);
-    let info = f.ccwm_git().inspect(dir);
-    assert!(
-        !sentinel.exists(),
-        "{what}: the malicious command was executed"
-    );
-    assert_eq!(git_dir_snapshot(dir), before, "{what}: .git changed");
-    assert_ne!(info.state, State::GitMissing);
-    info
+/// One inspection by ccwm in one status mode.
+struct Run {
+    mode: StatusMode,
+    info: Info,
+}
+
+impl Fx {
+    /// ccwm on the Git under test in every status mode it can run: its own, and safe mode on top
+    /// of it when its own is the hardened one (v0.2.2).
+    fn gits(&self) -> Vec<Git> {
+        let own = self.ccwm_git();
+        if own.status_mode() == StatusMode::Hardened {
+            vec![own, self.safe_mode_git()]
+        } else {
+            vec![own]
+        }
+    }
+
+    /// Plain Git's global configuration (the fixtures' `HOME`): `git config --global <args>`.
+    fn global(&self, args: &[&str]) {
+        let mut all = vec!["config", "--global"];
+        all.extend_from_slice(args);
+        self.git(&self.root, &all);
+    }
+
+    /// Forget the global configuration (between the cases of one test).
+    fn clear_global(&self) {
+        let _ = fs::remove_file(self.home.join(".gitconfig"));
+    }
+}
+
+/// Run ccwm's inspection in every mode ([`Fx::gits`]); after each, assert the sentinel never
+/// appeared and nothing in `.git` changed.
+fn assert_not_executed(f: &Fx, dir: &Path, sentinel: &Path, what: &str) -> Vec<Run> {
+    f.gits()
+        .into_iter()
+        .map(|g| {
+            let mode = g.status_mode();
+            let before = git_dir_snapshot(dir);
+            let info = g.inspect(dir);
+            assert!(
+                !sentinel.exists(),
+                "{what} ({mode:?}): the malicious command was executed"
+            );
+            assert_eq!(
+                git_dir_snapshot(dir),
+                before,
+                "{what} ({mode:?}): .git changed"
+            );
+            assert_ne!(info.state, State::GitMissing);
+            Run { mode, info }
+        })
+        .collect()
+}
+
+/// The state a filter configuration leads to: the repository's own filter keys are neutralized
+/// by the hardened mode and refused by safe mode; filters of the user's global configuration are
+/// neutralized by both.
+fn filter_state(mode: StatusMode, repository_scoped: bool) -> State {
+    if repository_scoped && mode == StatusMode::Safe {
+        State::StatusDisabledLocalFilters
+    } else {
+        State::Ok
+    }
+}
+
+/// [`assert_not_executed`], then the state of every run as [`filter_state`] predicts; status
+/// really ran wherever it says `Ok` (so a neutralized driver was in reach).
+fn assert_filter_outcome(f: &Fx, r: &Path, sentinel: &Path, what: &str, repository_scoped: bool) {
+    for run in assert_not_executed(f, r, sentinel, what) {
+        let want = filter_state(run.mode, repository_scoped);
+        assert_eq!(run.info.state, want, "{what} ({:?})", run.mode);
+        assert_eq!(
+            run.info.worktree.is_some(),
+            want == State::Ok,
+            "{what} ({:?})",
+            run.mode
+        );
+        assert_eq!(run.info.branch.as_deref(), Some("main"), "{what}");
+    }
 }
 
 #[test]
@@ -415,10 +559,12 @@ fn acceptance_4_core_fsmonitor_is_never_run() {
         "control: plain git status runs core.fsmonitor"
     );
     fs::remove_file(&sentinel).unwrap();
-    assert_not_executed(&f, &r, &sentinel, "core.fsmonitor");
+    for run in assert_not_executed(&f, &r, &sentinel, "core.fsmonitor") {
+        assert_eq!(run.info.state, State::Ok, "{:?}", run.mode);
+    }
 }
 
-/// Set up a filter driver `evil` (clean, smudge and process) that writes `sentinel`.
+/// Set up a filter driver `evil` (clean and smudge) that writes `sentinel`, in `scope`.
 fn evil_filter(f: &Fx, r: &Path, script: &Path, scope: &str) {
     let s = script.to_str().unwrap();
     for var in ["clean", "smudge"] {
@@ -426,133 +572,168 @@ fn evil_filter(f: &Fx, r: &Path, script: &Path, scope: &str) {
     }
 }
 
+/// Every place an attribute can select a driver, with the driver in the repository's own
+/// configuration and in the user's global one. The global cases are the ones safe mode runs
+/// `status` in (v0.2.2): without `--attr-source`, only nulling the driver stops it.
 #[test]
 fn acceptance_4_clean_filters_via_gitattributes_and_info_attributes_are_never_run() {
     let Some(f) = fx() else { return };
-    for (via, setup) in [
-        ("worktree .gitattributes", 0),
-        (".git/info/attributes", 1),
-        ("global attributes and global filter", 2),
-    ] {
-        let r = f.repo(&format!("r{setup}"));
-        let (script, sentinel) = f.sentinel_script(&format!("filter{setup}"));
-        match setup {
-            0 => {
-                evil_filter(&f, &r, &script, "--local");
-                fs::write(r.join(".gitattributes"), "* filter=evil\n").unwrap();
-            }
-            1 => {
-                evil_filter(&f, &r, &script, "--local");
+    for (case, (via, scope)) in [
+        ("worktree .gitattributes", "--local"),
+        (".git/info/attributes", "--local"),
+        ("global attributes file", "--global"),
+        ("worktree .gitattributes", "--global"),
+        (".git/info/attributes", "--global"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        f.clear_global();
+        let what = format!("{scope} filter selected by the {via}");
+        let r = f.repo(&format!("r{case}"));
+        let (script, sentinel) = f.sentinel_script(&format!("filter{case}"));
+        evil_filter(&f, &r, &script, scope);
+        match via {
+            "worktree .gitattributes" => fs::write(r.join(".gitattributes"), "* filter=evil\n"),
+            ".git/info/attributes" => {
                 fs::create_dir_all(r.join(".git/info")).unwrap();
-                fs::write(r.join(".git/info/attributes"), "* filter=evil\n").unwrap();
+                fs::write(r.join(".git/info/attributes"), "* filter=evil\n")
             }
             _ => {
-                evil_filter(&f, &r, &script, "--global");
                 let attrs = f.home.join("global-attributes");
-                fs::write(&attrs, "* filter=evil\n").unwrap();
-                f.git(
-                    &r,
-                    &[
-                        "config",
-                        "--global",
-                        "core.attributesFile",
-                        attrs.to_str().unwrap(),
-                    ],
-                );
+                f.global(&["core.attributesFile", attrs.to_str().unwrap()]);
+                fs::write(&attrs, "* filter=evil\n")
             }
         }
+        .unwrap();
         f.stat_dirty(&r);
         f.git(&r, &["status", "--porcelain"]);
         assert!(
             sentinel.exists(),
-            "control ({via}): plain git status runs the clean filter"
+            "control ({what}): plain git status runs the clean filter"
         );
         fs::remove_file(&sentinel).unwrap();
         f.stat_dirty(&r);
-        assert_not_executed(&f, &r, &sentinel, via);
-        if setup == 2 {
-            f.git(&r, &["config", "--global", "--unset", "filter.evil.clean"]);
-            f.git(&r, &["config", "--global", "--unset", "filter.evil.smudge"]);
-            f.git(
-                &r,
-                &["config", "--global", "--unset", "core.attributesFile"],
-            );
-        }
+        assert_filter_outcome(&f, &r, &sentinel, &what, scope == "--local");
     }
+    f.clear_global();
 }
 
 #[test]
 fn acceptance_4_long_running_process_filters_are_never_started() {
     let Some(f) = fx() else { return };
-    let r = f.repo("r");
-    let (script, sentinel) = f.sentinel_script("process");
-    f.git(
-        &r,
-        &["config", "filter.evil.process", script.to_str().unwrap()],
-    );
-    f.git(&r, &["config", "filter.evil.required", "true"]);
-    fs::create_dir_all(r.join(".git/info")).unwrap();
-    fs::write(r.join(".git/info/attributes"), "* filter=evil\n").unwrap();
-    f.stat_dirty(&r);
-    let _ = f.git_cmd(&r, &["status", "--porcelain"]); // fails (bad protocol) but starts it
-    assert!(
-        sentinel.exists(),
-        "control: plain git status starts the process filter"
-    );
-    fs::remove_file(&sentinel).unwrap();
-    f.stat_dirty(&r);
-    assert_not_executed(&f, &r, &sentinel, "filter.<name>.process");
+    for (case, scope) in ["--local", "--global"].into_iter().enumerate() {
+        f.clear_global();
+        let r = f.repo(&format!("r{case}"));
+        let (script, sentinel) = f.sentinel_script(&format!("process{case}"));
+        f.git(
+            &r,
+            &[
+                "config",
+                scope,
+                "filter.evil.process",
+                script.to_str().unwrap(),
+            ],
+        );
+        f.git(&r, &["config", scope, "filter.evil.required", "true"]);
+        fs::create_dir_all(r.join(".git/info")).unwrap();
+        fs::write(r.join(".git/info/attributes"), "* filter=evil\n").unwrap();
+        fs::write(r.join(".gitattributes"), "* filter=evil\n").unwrap();
+        f.stat_dirty(&r);
+        let _ = f.git_cmd(&r, &["status", "--porcelain"]); // fails (bad protocol) but starts it
+        assert!(
+            sentinel.exists(),
+            "control ({scope}): plain git status starts the process filter"
+        );
+        fs::remove_file(&sentinel).unwrap();
+        f.stat_dirty(&r);
+        let what = format!("{scope} filter.<name>.process");
+        assert_filter_outcome(&f, &r, &sentinel, &what, scope == "--local");
+    }
+    f.clear_global();
 }
 
+/// `include.path` and `includeIf` pulling in a filter driver (and `core.fsmonitor`), from the
+/// repository's own configuration and from the user's global one. An included file has the scope
+/// of the file that includes it: safe mode refuses the first and neutralizes the second.
 #[test]
 fn acceptance_4_includes_and_include_if_pulling_in_vectors_are_neutralized() {
     let Some(f) = fx() else { return };
-    let r = f.repo("r");
-    let (fsm, fsm_sentinel) = f.sentinel_script("inc-fsmonitor");
-    let (flt, flt_sentinel) = f.sentinel_script("inc-filter");
-    let inc = f.root.join("evil.inc");
-    fs::write(
-        &inc,
-        format!(
-            "[core]\n\tfsmonitor = {}\n[filter \"incl\"]\n\tclean = {}\n",
-            fsm.display(),
-            flt.display()
-        ),
-    )
-    .unwrap();
-    f.git(&r, &["config", "include.path", inc.to_str().unwrap()]);
-    let inc2 = f.root.join("evil2.inc");
-    fs::write(
-        &inc2,
-        format!("[filter \"cond\"]\n\tclean = {}\n", flt.display()),
-    )
-    .unwrap();
-    f.git(
-        &r,
-        &[
-            "config",
-            &format!("includeIf.gitdir:{}/.git.path", r.display()),
-            inc2.to_str().unwrap(),
-        ],
-    );
-    fs::write(
-        r.join(".gitattributes"),
-        "*.txt filter=incl\n*.md filter=cond\n",
-    )
-    .unwrap();
-    fs::create_dir_all(r.join(".git/info")).unwrap();
-    fs::write(r.join(".git/info/attributes"), "* filter=incl\n").unwrap();
-    f.stat_dirty(&r);
-    f.git(&r, &["status", "--porcelain"]);
-    assert!(
-        fsm_sentinel.exists() && flt_sentinel.exists(),
-        "control: includes are honoured by plain git"
-    );
-    fs::remove_file(&fsm_sentinel).unwrap();
-    fs::remove_file(&flt_sentinel).unwrap();
-    f.stat_dirty(&r);
-    assert_not_executed(&f, &r, &fsm_sentinel, "include.path core.fsmonitor");
-    assert!(!flt_sentinel.exists(), "include/includeIf filter executed");
+    for (case, scope) in ["--local", "--global"].into_iter().enumerate() {
+        f.clear_global();
+        let r = f.repo(&format!("r{case}"));
+        let (fsm, fsm_sentinel) = f.sentinel_script(&format!("inc-fsmonitor{case}"));
+        let (flt, flt_sentinel) = f.sentinel_script(&format!("inc-filter{case}"));
+        let inc = f.root.join(format!("evil{case}.inc"));
+        fs::write(
+            &inc,
+            format!(
+                "[core]\n\tfsmonitor = {}\n[filter \"incl\"]\n\tclean = {}\n",
+                fsm.display(),
+                flt.display()
+            ),
+        )
+        .unwrap();
+        let inc2 = f.root.join(format!("evil{case}-cond.inc"));
+        fs::write(
+            &inc2,
+            format!("[filter \"cond\"]\n\tclean = {}\n", flt.display()),
+        )
+        .unwrap();
+        f.git(
+            &r,
+            &["config", scope, "include.path", inc.to_str().unwrap()],
+        );
+        f.git(
+            &r,
+            &[
+                "config",
+                scope,
+                &format!("includeIf.gitdir:{}/.git.path", r.display()),
+                inc2.to_str().unwrap(),
+            ],
+        );
+        fs::write(
+            r.join(".gitattributes"),
+            "*.txt filter=incl\n*.md filter=cond\n",
+        )
+        .unwrap();
+        fs::write(r.join("notes.md"), "n\n").unwrap();
+        f.git(&r, &["add", "notes.md"]);
+        f.git(&r, &["commit", "-q", "-m", "notes"]);
+        // `*.txt`, not `*`: info/attributes outranks .gitattributes, and `*` would keep the
+        // includeIf driver from ever being selected.
+        fs::create_dir_all(r.join(".git/info")).unwrap();
+        fs::write(r.join(".git/info/attributes"), "*.txt filter=incl\n").unwrap();
+        let md = r.join("notes.md");
+        f.stat_dirty(&r);
+        stat_dirty_file(&md);
+        f.git(&r, &["status", "--porcelain"]);
+        assert!(
+            fsm_sentinel.exists() && flt_sentinel.exists(),
+            "control ({scope}): includes are honoured by plain git"
+        );
+        fs::remove_file(&fsm_sentinel).unwrap();
+        fs::remove_file(&flt_sentinel).unwrap();
+        // The `cond` driver alone (the includeIf file): proves that vector is live by itself.
+        stat_dirty_file(&md); // the control's status refreshed the index
+        f.git(&r, &["status", "--porcelain", "--", "notes.md"]);
+        let _ = fs::remove_file(&fsm_sentinel);
+        assert!(
+            flt_sentinel.exists(),
+            "control ({scope}): the includeIf driver runs on its own"
+        );
+        fs::remove_file(&flt_sentinel).unwrap();
+        f.stat_dirty(&r);
+        stat_dirty_file(&md);
+        let what = format!("{scope} include.path/includeIf");
+        assert_filter_outcome(&f, &r, &fsm_sentinel, &what, scope == "--local");
+        assert!(
+            !flt_sentinel.exists(),
+            "{what}: an included filter executed"
+        );
+    }
+    f.clear_global();
 }
 
 /// `diff.external`, textconv and the pager are reached only by commands ccwm never runs (`diff`,
@@ -587,7 +768,10 @@ fn acceptance_4_diff_external_textconv_and_pager_are_not_reached() {
         (&tc_s, "textconv"),
         (&pager_s, "core.pager / pager.status"),
     ] {
-        assert_not_executed(&f, &r, s, what);
+        for run in assert_not_executed(&f, &r, s, what) {
+            assert_eq!(run.info.state, State::Ok, "{what} ({:?})", run.mode);
+            assert_eq!(run.info.worktree.unwrap().modified, 1, "{what}");
+        }
     }
 }
 
@@ -616,7 +800,7 @@ impl Fx {
                 "--format=%H",
             ][..],
         ] {
-            let mut c = Command::new("git");
+            let mut c = Command::new(&self.git_bin);
             c.env_clear()
                 .env("PATH", std::env::var_os("PATH").unwrap_or_default())
                 .env("HOME", &self.home)
@@ -632,9 +816,63 @@ impl Fx {
     }
 }
 
+impl Fx {
+    /// Whether the Git under test ignores `GIT_NO_LAZY_FETCH` (it says "lazy fetching disabled"
+    /// where it honors it). Builds a promisor repository of its own.
+    fn ignores_no_lazy_fetch_probe(&self) -> bool {
+        let (r, _) = self.promisor_repo(Promisor::Ext);
+        let out = Command::new(&self.git_bin)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", &self.home)
+            .env("LC_ALL", "C")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .current_dir(&r)
+            .args(["log", "-1"])
+            .output()
+            .unwrap();
+        !String::from_utf8_lossy(&out.stderr).contains("lazy fetching disabled")
+    }
+}
+
+/// v0.2.2: ccwm's offline probe (a hand-written promisor repository, `GIT_TRACE`, an empty
+/// `PATH`) agrees with plain Git on a real promisor repository about whether the Git under test
+/// honors `GIT_NO_LAZY_FETCH`. (The plain check reads the "lazy fetching disabled" warning, which
+/// every honoring Git tested here prints; upstream 2.45.0 honors it without the warning, which the
+/// probe handles and this cross-check would not.)
+#[test]
+fn the_lazy_fetch_probe_agrees_with_a_real_promisor_repository() {
+    let Some(f) = fx() else { return };
+    let g = f.ccwm_git();
+    let ignores = f.ignores_no_lazy_fetch_probe();
+    assert_eq!(
+        g.honors_no_lazy_fetch(),
+        !ignores,
+        "{}",
+        f.git_bin.display()
+    );
+    assert_eq!(g.summary().honors_no_lazy_fetch, !ignores);
+    // The probe leaves nothing behind in its scratch directory.
+    assert!(
+        !fs::read_dir(&f.root).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("git-probe-")),
+        "probe directory left behind"
+    );
+    eprintln!(
+        "NOTICE: {} honors GIT_NO_LAZY_FETCH: {}",
+        f.git_bin.display(),
+        !ignores
+    );
+}
+
 /// Security acceptance test 4, promisor vector: with the `HEAD` object missing, plain `status`
 /// (a command ccwm runs) lazily fetches through the repository's transport and executes the
-/// helper; ccwm's `status`/`log` never do, and report the degraded `partial_clone` state.
+/// helper; ccwm's `status`/`log` (and safe mode's `ls-files`) never do, and report the degraded
+/// `partial_clone` state.
 #[test]
 fn acceptance_4_promisor_lazy_fetch_never_runs_a_transport() {
     let Some(f) = fx() else { return };
@@ -646,19 +884,20 @@ fn acceptance_4_promisor_lazy_fetch_never_runs_a_transport() {
             "control ({vector:?}): plain git status/log runs the promisor transport"
         );
         fs::remove_file(&sentinel).unwrap();
-        assert_not_executed(&f, &r, &sentinel, &format!("promisor {vector:?}"));
-        let info = f.ccwm_git().inspect(&r);
-        assert!(
-            !sentinel.exists(),
-            "{vector:?}: executed on a second inspection"
-        );
-        assert_eq!(info.state, State::PartialClone, "{vector:?}");
-        assert!(info.worktree.is_none() && info.head.is_none(), "{vector:?}");
-        assert_eq!(info.branch.as_deref(), Some("main"), "{vector:?}");
-        assert!(
-            info.remote_url.is_some(),
-            "{vector:?}: the remote is still read"
-        );
+        for _ in 0..2 {
+            for Run { mode, info } in
+                assert_not_executed(&f, &r, &sentinel, &format!("promisor {vector:?}"))
+            {
+                let want = Fx::promisor_state(&f.ccwm_git());
+                assert_eq!(info.state, want, "{vector:?} ({mode:?})");
+                assert!(info.worktree.is_none() && info.head.is_none(), "{vector:?}");
+                assert_eq!(info.branch.as_deref(), Some("main"), "{vector:?}");
+                assert!(
+                    info.remote_url.is_some(),
+                    "{vector:?}: the remote is still read"
+                );
+            }
+        }
     }
 }
 
@@ -675,19 +914,7 @@ fn each_transport_block_alone_stops_the_promisor_vectors() {
         .collect();
     let honors_no_lazy_fetch = {
         let Some(probe) = fx() else { return };
-        let (r, _) = probe.promisor_repo(Promisor::Ext);
-        let out = Command::new("git")
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", &probe.home)
-            .env("LC_ALL", "C")
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_ALLOW_PROTOCOL", "")
-            .current_dir(&r)
-            .args(["log", "-1"])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stderr).contains("lazy fetching disabled")
+        !probe.ignores_no_lazy_fetch_probe()
     };
     if !honors_no_lazy_fetch {
         eprintln!("NOTICE: this Git ignores GIT_NO_LAZY_FETCH; checking the other two blocks only");
@@ -759,34 +986,53 @@ fn acceptance_4_signature_verification_program_is_never_run() {
         "control: git log runs gpg.program with log.showSignature"
     );
     fs::remove_file(&sentinel).unwrap();
-    assert_not_executed(&f, &r, &sentinel, "log.showSignature + gpg.program");
-    assert_eq!(
-        f.ccwm_git().inspect(&r).head.unwrap().subject,
-        "signed commit"
-    );
+    for run in assert_not_executed(&f, &r, &sentinel, "log.showSignature + gpg.program") {
+        assert_eq!(run.info.head.unwrap().subject, "signed commit");
+    }
 }
 
+/// A driver name `-c` cannot carry exactly disables status in every mode — unless safe mode
+/// already refused the repository for having a filter of its own.
 #[test]
 fn acceptance_4_a_filter_name_that_cannot_be_neutralized_disables_status() {
     let Some(f) = fx() else { return };
-    let r = f.repo("r");
-    let (script, sentinel) = f.sentinel_script("eqname");
-    // `-c filter.x=y.clean=` would set the key `filter.x`, leaving this driver active.
-    f.git(
-        &r,
-        &["config", "filter.x=y.clean", script.to_str().unwrap()],
-    );
-    fs::create_dir_all(r.join(".git/info")).unwrap();
-    fs::write(r.join(".git/info/attributes"), "* filter=x=y\n").unwrap();
-    f.stat_dirty(&r);
-    f.git(&r, &["status", "--porcelain"]);
-    assert!(sentinel.exists(), "control: plain git status runs it");
-    fs::remove_file(&sentinel).unwrap();
-    f.stat_dirty(&r);
-    let info = assert_not_executed(&f, &r, &sentinel, "filter name containing '='");
-    assert_eq!(info.state, State::StatusDisabledUnsafeConfig);
-    assert!(info.worktree.is_none());
-    assert_eq!(info.branch.as_deref(), Some("main"));
+    for (case, scope) in ["--local", "--global"].into_iter().enumerate() {
+        f.clear_global();
+        let r = f.repo(&format!("r{case}"));
+        let (script, sentinel) = f.sentinel_script(&format!("eqname{case}"));
+        // `-c filter.x=y.clean=` would set the key `filter.x`, leaving this driver active.
+        f.git(
+            &r,
+            &[
+                "config",
+                scope,
+                "filter.x=y.clean",
+                script.to_str().unwrap(),
+            ],
+        );
+        fs::create_dir_all(r.join(".git/info")).unwrap();
+        fs::write(r.join(".git/info/attributes"), "* filter=x=y\n").unwrap();
+        f.stat_dirty(&r);
+        f.git(&r, &["status", "--porcelain"]);
+        assert!(
+            sentinel.exists(),
+            "control ({scope}): plain git status runs it"
+        );
+        fs::remove_file(&sentinel).unwrap();
+        f.stat_dirty(&r);
+        let what = format!("{scope} filter name containing '='");
+        for Run { mode, info } in assert_not_executed(&f, &r, &sentinel, &what) {
+            let want = if scope == "--local" && mode == StatusMode::Safe {
+                State::StatusDisabledLocalFilters
+            } else {
+                State::StatusDisabledUnsafeConfig
+            };
+            assert_eq!(info.state, want, "{what} ({mode:?})");
+            assert!(info.worktree.is_none());
+            assert_eq!(info.branch.as_deref(), Some("main"));
+        }
+    }
+    f.clear_global();
 }
 
 // ---- v0.1.0 review H1: arbitrary bytes in filter-driver names ------------------------------------
@@ -866,9 +1112,10 @@ fn filter_driver_names_are_exact_or_refused_for_arbitrary_bytes() {
     );
 }
 
-/// One driver `name` in the repository's own config, selected by `.git/info/attributes` (which
-/// `--attr-source` does not neutralize). `base` is the config `git init` wrote.
-fn install_named_filter(r: &Path, base: &[u8], name: &[u8], script: &Path) {
+/// One driver `name` in the config file `config` (whose other content is `base`), selected by
+/// `.git/info/attributes` of `r` (which `--attr-source` does not neutralize).
+fn install_named_filter(r: &Path, config: &Path, base: &[u8], name: &[u8], script: &Path) {
+    let file = config;
     let mut config = base.to_vec();
     config.extend_from_slice(b"[filter \"");
     for b in name {
@@ -878,7 +1125,7 @@ fn install_named_filter(r: &Path, base: &[u8], name: &[u8], script: &Path) {
         config.push(*b);
     }
     config.extend_from_slice(format!("\"]\n\tclean = {}\n", script.display()).as_bytes());
-    fs::write(r.join(".git/config"), config).unwrap();
+    fs::write(file, config).unwrap();
     let mut attributes = b"* filter=".to_vec();
     attributes.extend_from_slice(name);
     attributes.push(b'\n');
@@ -889,7 +1136,9 @@ fn install_named_filter(r: &Path, base: &[u8], name: &[u8], script: &Path) {
 /// of arbitrary bytes never runs. A name `-c` carries exactly is neutralized (`Ok`); any other
 /// name disables worktree status (`status_disabled_unsafe_config`), never an approximated
 /// override. Every name has a **control** run with plain `git status`; the counters prove both
-/// outcomes were exercised with a vector that is live without the mitigation.
+/// outcomes were exercised with a vector that is live without the mitigation. Each name is tried
+/// in the repository's own configuration and in the user's global one (v0.2.2: safe mode refuses
+/// the first outright and applies the exact-or-refuse rule to the second).
 #[test]
 fn acceptance_4_filter_driver_names_of_arbitrary_bytes_never_run() {
     let Some(f) = fx() else { return };
@@ -923,9 +1172,21 @@ fn acceptance_4_filter_driver_names_of_arbitrary_bytes_never_run() {
 
     // Live controls per outcome: [neutralized, refused as not UTF-8, refused for another reason].
     let mut live = [0usize; 3];
-    for name in &names {
-        let what = format!("filter driver named {:?}", String::from_utf8_lossy(name));
-        install_named_filter(&r, &base, name, &script);
+    let global = f.home.join(".gitconfig");
+    for (scope, name) in ["local", "global"]
+        .into_iter()
+        .flat_map(|scope| names.iter().map(move |n| (scope, n)))
+    {
+        let what = format!(
+            "{scope} filter driver named {:?}",
+            String::from_utf8_lossy(name)
+        );
+        if scope == "local" {
+            install_named_filter(&r, &r.join(".git/config"), &base, name, &script);
+        } else {
+            fs::write(r.join(".git/config"), &base).unwrap();
+            install_named_filter(&r, &global, b"", name, &script);
+        }
 
         // Control: does plain Git run this driver? (Not for every name: an attribute value ends
         // at white space, so such a name cannot be selected.)
@@ -936,25 +1197,324 @@ fn acceptance_4_filter_driver_names_of_arbitrary_bytes_never_run() {
         let _ = fs::remove_file(&sentinel);
 
         f.stat_dirty(&r);
-        let info = assert_not_executed(&f, &r, &sentinel, &what);
-        let class = if exactly_representable(name) {
-            assert_eq!(info.state, State::Ok, "{what}");
-            assert!(info.worktree.is_some(), "{what}");
-            0
-        } else {
-            assert_eq!(info.state, State::StatusDisabledUnsafeConfig, "{what}");
-            assert!(info.worktree.is_none(), "{what}");
-            assert_eq!(info.branch.as_deref(), Some("main"), "{what}");
-            if std::str::from_utf8(name).is_err() {
-                1
+        let representable = exactly_representable(name);
+        for Run { mode, info } in assert_not_executed(&f, &r, &sentinel, &what) {
+            let want = if scope == "local" && mode == StatusMode::Safe {
+                State::StatusDisabledLocalFilters
+            } else if representable {
+                State::Ok
             } else {
-                2
-            }
+                State::StatusDisabledUnsafeConfig
+            };
+            assert_eq!(info.state, want, "{what} ({mode:?})");
+            assert_eq!(info.worktree.is_some(), want == State::Ok, "{what}");
+            assert_eq!(info.branch.as_deref(), Some("main"), "{what}");
+        }
+        let class = if representable {
+            0
+        } else if std::str::from_utf8(name).is_err() {
+            1
+        } else {
+            2
         };
         live[class] += usize::from(is_live);
     }
+    f.clear_global();
     assert!(
         live.iter().all(|n| *n >= 5),
         "too few live controls (neutralized, not UTF-8, otherwise refused): {live:?}"
     );
+}
+
+// ---- v0.2.2: safe mode (Git 2.26.0 to 2.40.x) --------------------------------------------------
+
+/// Safe mode refuses a repository for **any** `filter.*` key of its own — local or worktree scope,
+/// a file included from either, a key that names no command — and runs status when the only
+/// filter keys are the user's global ones.
+#[test]
+fn safe_mode_refuses_every_repository_scoped_filter_key_and_runs_otherwise() {
+    let Some(f) = fx() else { return };
+    let g = f.safe_mode_git();
+    let inc = f.root.join("plain.inc");
+    fs::write(&inc, "[filter \"x\"]\n\trequired = false\n").unwrap();
+    type Setup<'a> = &'a dyn Fn(&Fx, &Path);
+    let cases: [(&str, Setup); 6] = [
+        ("a local key that names no command", &|f, r| {
+            f.git(r, &["config", "filter.x.required", "true"]);
+        }),
+        ("a local key without a value", &|_, r| {
+            let mut c = fs::read(r.join(".git/config")).unwrap();
+            c.extend_from_slice(b"[filter \"x\"]\n\tclean\n");
+            fs::write(r.join(".git/config"), c).unwrap();
+        }),
+        ("a local driver with a harmless name", &|f, r| {
+            f.git(r, &["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+        }),
+        ("a worktree-scope key", &|f, r| {
+            f.git(r, &["config", "extensions.worktreeConfig", "true"]);
+            f.git(r, &["config", "--worktree", "filter.x.smudge", "cat"]);
+        }),
+        ("a local include.path", &|f, r| {
+            f.git(r, &["config", "include.path", inc.to_str().unwrap()]);
+        }),
+        ("a local includeIf", &|f, r| {
+            f.git(
+                r,
+                &[
+                    "config",
+                    &format!("includeIf.gitdir:{}/.git.path", r.display()),
+                    inc.to_str().unwrap(),
+                ],
+            );
+        }),
+    ];
+    for (i, (what, setup)) in cases.into_iter().enumerate() {
+        let r = f.repo(&format!("r{i}"));
+        assert_eq!(g.inspect(&r).state, State::Ok, "{what}: before");
+        setup(&f, &r);
+        let info = g.inspect(&r);
+        assert_eq!(info.state, State::StatusDisabledLocalFilters, "{what}");
+        assert!(info.worktree.is_none(), "{what}");
+        assert_eq!(info.branch.as_deref(), Some("main"), "{what}");
+        assert!(
+            info.head.is_some(),
+            "{what}: the latest commit is still read"
+        );
+    }
+    // The user's global filters (git-lfs installs them there) are neutralized, not refused.
+    f.global(&["filter.lfs.clean", "git-lfs clean -- %f"]);
+    f.global(&["filter.lfs.required", "true"]);
+    f.global(&["include.path", inc.to_str().unwrap()]);
+    let r = f.repo("global-only");
+    let info = g.inspect(&r);
+    assert_eq!(info.state, State::Ok);
+    assert!(info.worktree.is_some());
+    f.clear_global();
+}
+
+/// Safe mode's guard against the known CVE-2022-23521 trigger: an attributes file Git would read
+/// that is 100 MiB or more (sparse here), or is not a regular file, disables status for that
+/// repository — the top-level `.gitattributes` (tracked or not), a tracked nested one,
+/// `info/attributes` (of the common Git directory, also for a linked worktree). The hardened mode
+/// does not need it.
+#[test]
+fn safe_mode_refuses_attributes_files_that_are_too_large_or_not_regular() {
+    let Some(f) = fx() else { return };
+    let g = f.safe_mode_git();
+    let big = |p: &Path| {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let file = fs::File::create(p).unwrap();
+        file.set_len(cc_workspace_manager::git::MAX_ATTRIBUTES_FILE)
+            .unwrap();
+    };
+    type Setup<'a> = &'a dyn Fn(&Fx, &Path) -> PathBuf;
+    let cases: [(&str, Setup); 7] = [
+        ("an untracked top-level .gitattributes", &|_, r| {
+            big(&r.join(".gitattributes"));
+            r.to_path_buf()
+        }),
+        (
+            "a tracked nested .gitattributes, seen from another folder",
+            &|f, r| {
+                fs::create_dir_all(r.join("sub/deep")).unwrap();
+                fs::create_dir_all(r.join("app")).unwrap();
+                fs::write(r.join("sub/deep/.gitattributes"), "*.txt text\n").unwrap();
+                f.git(r, &["add", "sub/deep/.gitattributes"]);
+                f.git(r, &["commit", "-q", "-m", "attributes"]);
+                big(&r.join("sub/deep/.gitattributes"));
+                r.join("app")
+            },
+        ),
+        ("info/attributes", &|_, r| {
+            big(&r.join(".git/info/attributes"));
+            r.to_path_buf()
+        }),
+        (
+            "info/attributes of the common directory, from a linked worktree",
+            &|f, r| {
+                let wt = f
+                    .root
+                    .join(format!("{}-wt", r.file_name().unwrap().to_string_lossy()));
+                f.git(
+                    r,
+                    &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()],
+                );
+                big(&r.join(".git/info/attributes"));
+                wt
+            },
+        ),
+        ("a symbolic link", &|_, r| {
+            fs::write(r.join("attrs"), "*.txt text\n").unwrap();
+            std::os::unix::fs::symlink("attrs", r.join(".gitattributes")).unwrap();
+            r.to_path_buf()
+        }),
+        ("a FIFO (Git would block reading it)", &|_, r| {
+            let made = Command::new("mkfifo")
+                .arg(r.join(".gitattributes"))
+                .status()
+                .unwrap();
+            assert!(made.success());
+            r.to_path_buf()
+        }),
+        ("a directory", &|_, r| {
+            fs::create_dir(r.join(".gitattributes")).unwrap();
+            r.to_path_buf()
+        }),
+    ];
+    for (i, (what, setup)) in cases.into_iter().enumerate() {
+        let r = f.repo(&format!("r{i}"));
+        fs::create_dir_all(r.join(".git/info")).unwrap();
+        fs::write(r.join(".git/info/attributes"), "*.md text\n").unwrap();
+        fs::write(r.join(".gitattributes"), "*.txt text\n").unwrap();
+        let dir = r.clone();
+        assert_eq!(
+            g.inspect(&dir).state,
+            State::Ok,
+            "{what}: small regular files"
+        );
+        fs::remove_file(r.join(".gitattributes")).unwrap();
+        let dir = setup(&f, &r);
+        f.stat_dirty(&r);
+        let started = std::time::Instant::now();
+        let info = g.inspect(&dir);
+        assert_eq!(info.state, State::StatusDisabledAttributesFile, "{what}");
+        assert!(info.worktree.is_none(), "{what}");
+        assert!(
+            info.head.is_some(),
+            "{what}: the latest commit is still read"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "{what}: refused before Git read anything"
+        );
+        if f.mode() == StatusMode::Hardened && !what.starts_with("info") {
+            // `--attr-source` keeps worktree attributes files out of reach.
+            assert_eq!(f.ccwm_git().inspect(&dir).state, State::Ok, "{what}");
+        }
+    }
+}
+
+/// Test 5 for safe mode (`strace`): every program ccwm's inspection starts — through filters,
+/// includes, fsmonitor, the promisor transports — is the Git under test itself. (Before v0.2.2,
+/// `-c core.fsmonitor=false` made Git older than 2.36 run a program named `false`.)
+#[test]
+fn safe_mode_starts_no_program_but_git() {
+    let Some(f) = fx() else { return };
+    if Command::new("strace").arg("-V").output().is_err() {
+        common::skipped_coverage("strace is not installed: safe mode's exec trace not checked");
+        return;
+    }
+    let real = fs::canonicalize(&f.git_bin).unwrap();
+    // Absolute: the lazy-fetch probe runs Git with an empty `PATH`.
+    let strace =
+        cc_workspace_manager::paths::find_executable("strace", std::env::var_os("PATH").as_deref())
+            .expect("strace on PATH");
+    let traces = f.root.join("traces");
+    fs::create_dir(&traces).unwrap();
+    // A `git` that traces the Git under test (and everything it starts) into one file per call.
+    let traced = f.root.join("git-traced");
+    let version = if f.mode() == StatusMode::Safe {
+        String::new()
+    } else {
+        "case \"$*\" in *--version*) echo 'git version 2.40.1'; exit 0;; esac\n".to_string()
+    };
+    common::write_executable(
+        &traced,
+        &format!(
+            "#!/bin/sh\n{version}exec '{}' -f -qq -s 256 -e trace=execve -o '{}/trace.'$$ '{}' \"$@\"\n",
+            strace.display(),
+            traces.display(),
+            real.display()
+        ),
+    );
+    // The probe runs (traced) like every other call.
+    let g = Git::detect(Some(traced), &f.home, false).with_lazy_fetch_probe(&f.root);
+    assert_eq!(g.status_mode(), StatusMode::Safe);
+    assert_eq!(
+        g.honors_no_lazy_fetch(),
+        fx().is_some_and(|other| !other.ignores_no_lazy_fetch_probe()),
+        "the probe through the tracing wrapper agrees with a real promisor repository"
+    );
+
+    let mut repos = Vec::new();
+    // Every vector of test 4 that safe mode lets status run with, and the refused ones.
+    let (script, sentinel) = f.sentinel_script("traced");
+    let s = script.to_str().unwrap();
+    let r = f.repo("fsmonitor");
+    f.git(&r, &["config", "core.fsmonitor", s]);
+    repos.push((r, State::Ok));
+    let r = f.repo("global-filter");
+    f.global(&["filter.evil.clean", s]);
+    f.global(&["filter.evil.process", s]);
+    fs::write(r.join(".gitattributes"), "* filter=evil\n").unwrap();
+    f.stat_dirty(&r);
+    repos.push((r, State::Ok));
+    let r = f.repo("local-filter");
+    f.git(&r, &["config", "filter.evil2.clean", s]);
+    repos.push((r, State::StatusDisabledLocalFilters));
+    for vector in PROMISORS {
+        repos.push((f.promisor_repo(vector).0, Fx::promisor_state(&g)));
+    }
+    for (r, want) in &repos {
+        let info = g.inspect(r);
+        assert_eq!(info.state, *want, "{}", r.display());
+    }
+    f.clear_global();
+    assert!(!sentinel.exists(), "a vector executed");
+
+    // No exception for any Git: a lazy `fetch` child is a violation like any other program (on
+    // a Git that ignores `GIT_NO_LAZY_FETCH`, ccwm runs neither `status` nor `log` in a partial
+    // clone), and a failed `execve` counts too (test 5 counts it).
+    let identity = |p: &Path| {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+    };
+    let mut execs = 0;
+    for entry in fs::read_dir(&traces).unwrap() {
+        let trace = fs::read_to_string(entry.unwrap().path()).unwrap();
+        for line in trace.lines().filter(|l| l.contains("execve(")) {
+            execs += 1;
+            // execve("<program>", ["argv0", "arg", ...], ...): the quoted strings in order.
+            let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+            let program = Path::new(quoted.first().copied().unwrap_or_default());
+            assert!(
+                identity(program).is_some() && identity(program) == identity(&real),
+                "safe mode started something other than the Git under test: {line}"
+            );
+            assert_eq!(
+                program.file_name().and_then(|n| n.to_str()),
+                Some("git"),
+                "a Git helper program, not git itself: {line}"
+            );
+            let mut args = quoted.iter().skip(2);
+            let sub = loop {
+                match args.next().copied() {
+                    Some("-c") => {
+                        args.next();
+                    }
+                    Some("--version") => break "--version",
+                    Some(a) if a.starts_with('-') => {}
+                    other => break other.unwrap_or_default(),
+                }
+            };
+            assert!(
+                [
+                    "--version",
+                    "rev-parse",
+                    "status",
+                    "log",
+                    "config",
+                    "ls-files"
+                ]
+                .contains(&sub),
+                "a Git subcommand outside the allowlist: {line}"
+            );
+        }
+    }
+    eprintln!(
+        "NOTICE: {} honors GIT_NO_LAZY_FETCH: {}; {execs} execs traced, all the Git under test running an allowlisted subcommand",
+        f.git_bin.display(),
+        g.honors_no_lazy_fetch()
+    );
+    assert!(execs >= 20, "only {execs} execs traced");
 }

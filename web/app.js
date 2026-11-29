@@ -101,15 +101,16 @@ function preferStored(current, stored) {
   return current;
 }
 
-// `privacy` is null until this browser chose (then the Settings default applies).
-const DEFAULT_PREFS = { view: "cards", theme: "system", privacy: null };
+// `privacy` is null until this browser chose (then the Settings default applies). The theme is dark
+// until the browser (or the Settings default) chooses another (v0.2.2).
+const DEFAULT_PREFS = { view: "cards", theme: "dark", privacy: null };
 
 function readPrefs(storage) {
   try {
     const p = JSON.parse(storage.getItem(PREFS_KEY) || "{}") || {};
     return {
       view: p.view === "table" ? "table" : "cards",
-      theme: ["light", "dark"].includes(p.theme) ? p.theme : "system",
+      theme: ["system", "light", "dark"].includes(p.theme) ? p.theme : DEFAULT_PREFS.theme,
       privacy: typeof p.privacy === "boolean" ? p.privacy : null,
     };
   } catch (_) {
@@ -427,7 +428,12 @@ function gitParts(git) {
     case "not_git": return { branch: null, status: "Not a Git repository" };
     case "git_missing": return { branch: null, status: "Git is not installed" };
     case "unsafe_repository": return { branch: null, status: "Git refused this repository (safe.directory)" };
-    case "status_disabled_old_git": return { branch: git.branch || "?", status: "status disabled, Git too old to harden" };
+    // v0.2.2: the limits of old Git are explained once (the Git notice, the detail panel), not
+    // on every card.
+    case "status_disabled_old_git":
+    case "status_disabled_local_filters":
+    case "status_disabled_attributes_file":
+    case "partial_clone_no_lazy_fetch": return { branch: git.branch || "?", status: "status unavailable" };
     case "status_disabled_unsafe_config": return { branch: git.branch || "?", status: "status disabled, unsafe filter configuration" };
     case "partial_clone": return { branch: git.branch || null, status: "Git status unavailable (partial clone)" };
     case "timeout": return { branch: null, status: "Git timed out" };
@@ -442,6 +448,61 @@ function gitParts(git) {
   if (git.ahead) parts.push(`${git.ahead} ahead`);
   if (git.behind) parts.push(`${git.behind} behind`);
   return { branch: where, status: parts.length ? parts.join(", ") : "clean" };
+}
+
+// Why Git status is unavailable for a project, in the detail panel (null when it is not, or when
+// another state already says why).
+function gitUnavailableReason(git) {
+  switch (git && git.state) {
+    case "status_disabled_old_git":
+      return "This Git is older than 2.26: ccwm cannot run Git status safely with it (see the Git notice).";
+    case "status_disabled_local_filters":
+      return "This repository's own Git configuration defines filter drivers. With Git older than 2.41, ccwm runs no Git status in such a repository (safe mode).";
+    case "status_disabled_attributes_file":
+      return "Attributes file too large for safe mode: an attributes file Git would read is 100 MiB or larger, or not a regular file.";
+    case "partial_clone_no_lazy_fetch":
+      return "Partial clone on a Git that ignores GIT_NO_LAZY_FETCH: Git status and the latest commit are not read here, because either would make Git start a fetch.";
+    default: return null;
+  }
+}
+
+// The one notice about the Git in use (v0.2.2), from the service status's `git`: a one-line
+// summary and the details behind a toggle. null when nothing needs saying (hardened status, or no
+// Git: every card says so then).
+function gitNotice(git) {
+  if (!git || !git.version) return null;
+  const upgrade = "Install Git 2.41 or later for Git status in every repository.";
+  // An older daemon does not report it: say nothing rather than guess.
+  const lazy = git.honors_no_lazy_fetch === false
+    ? "Partial clones: status unavailable on this Git (it ignores GIT_NO_LAZY_FETCH; Git 2.45 or later, or a build with the CVE-2024-32465 fix, honors it)."
+    : null;
+  const notice = (summary, details) => ({ summary, details: lazy ? [...details, lazy] : details });
+  switch (git.status_mode) {
+    case "safe": return notice(`Git ${git.version} is older than 2.41: Git status runs in safe mode.`, [
+      "Git status is unavailable in repositories that define their own filter drivers, or whose attributes files are too large to check (the project's details say which).",
+      "ccwm cannot defend against bugs in an unpatched Git: keep your distribution's Git updated.",
+      upgrade,
+    ]);
+    case "disabled": return notice(`Git ${git.version} is too old: Git status is unavailable for every project.`,
+      ["Safe mode needs Git 2.26 or later.", upgrade]);
+    case "unhardened": return notice(`Git ${git.version} is older than 2.41 and Git status runs unhardened (git.allow_unhardened_status).`,
+      ["A repository's own filter drivers are neutralized, but nothing else is checked.", upgrade]);
+    default:
+      return lazy ? { summary: `Git ${git.version} ignores GIT_NO_LAZY_FETCH: partial clones show "status unavailable".`, details: [lazy] } : null;
+  }
+}
+
+// The "with uncommitted changes" statistic: its text and tooltip. While any project's status is
+// unknown the count would understate, so it shows "—" (never a misleading 0).
+function uncommittedStat(stats) {
+  const known = stats.uncommitted_changes;
+  const unknown = stats.uncommitted_unknown || 0;
+  if (unknown === 0) return { text: String(known), title: undefined };
+  const where = `Git status is unavailable for ${plural(unknown, "project")}`;
+  return {
+    text: "—",
+    title: known > 0 ? `Not known exactly: at least ${known}; ${where}.` : `Not known: ${where}.`,
+  };
 }
 
 // "main: 1 untracked" (table, detail panel).
@@ -569,7 +630,7 @@ if (typeof module !== "undefined") {
     describeScope, settingsPatch, changedSettings, restartNote, commitText,
     approvalLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, LIVE_FILTERS, APPROVAL_NOTE,
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
-    changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, menuActions, stateTags, foundFrom, watchingText,
+    changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
   };
 }
@@ -608,6 +669,7 @@ function startApp() {
   let stats = null;
   let status = null;
   let monitoring = null;
+  let gitStatus = null; // the service status's `git` (the Git notice)
   let rotating = null;
   let ws = null;
   let wsAttempt = 0;
@@ -1092,14 +1154,16 @@ function startApp() {
 
   function statsList() {
     if (!stats) return h("ul", { class: "stats" });
-    const item = (n, label, title) => h("li", { title }, h("strong", { text: String(n) }), h("span", { class: "muted small", text: label }));
+    const item = (n, label, title) => h("li", { title }, h("strong", { text: String(n) }), h("span", { class: "muted small", text: label }),
+      title ? h("span", { class: "sr-only", text: `. ${title}` }) : null);
+    const dirty = uncommittedStat(stats);
     return h("ul", { class: "stats", "aria-label": "Summary" },
       item(stats.total_projects, "projects"),
       item(stats.modified_today, "active today"),
       item(stats.modified_this_week, "this week"),
       item(stats.inactive, "inactive"),
       item(stats.dormant, "dormant"),
-      item(stats.uncommitted_changes, "with uncommitted changes"),
+      item(dirty.text, "with uncommitted changes", dirty.title),
       item(stats.total_sessions, "recorded sessions in projects", RECORDED_STAT_TIP),
       stats.missing ? item(stats.missing, "missing") : null);
   }
@@ -1265,6 +1329,12 @@ function startApp() {
         h("summary", {}, degradedSummary(monitoring), h("span", { class: "small muted", text: " Details" })),
         ...(monitoring.advice || []).map((a) => h("p", { class: "small", text: a }))));
     }
+    const notice = gitNotice(gitStatus);
+    if (notice) {
+      list.push(h("details", { class: "banner" },
+        h("summary", {}, notice.summary, h("span", { class: "small muted", text: " Details" })),
+        ...notice.details.map((a) => h("p", { class: "small", text: a }))));
+    }
     bannersEl.replaceChildren(...list);
   }
 
@@ -1303,6 +1373,7 @@ function startApp() {
       showDiscovery();
       const svc = await api(`/service/status${privacySuffix(priv())}`);
       monitoring = svc.monitoring;
+      gitStatus = svc.git;
       renderBanners();
     } catch (_) { /* the socket or the next reload reports problems */ }
   }
@@ -1498,6 +1569,7 @@ function startApp() {
         d.live ? field("Open sessions", h("span", {}, liveEl(d.live), h("span", { class: "small muted", text: ` ${liveCounts(d.live)}` }))) : null)),
       h("section", {}, h("h3", { text: "Git" }), h("dl", {},
         field("Status", h("span", { class: g && g.dirty ? "dirty" : "", text: gitSummary(g) })),
+        gitUnavailableReason(g) ? field("Why", h("span", { class: "small", text: gitUnavailableReason(g) })) : null,
         g && g.upstream ? field("Upstream", h("span", { text: `${g.upstream}${typeof g.ahead === "number" ? `, ${g.ahead} ahead, ${g.behind} behind` : ""}` })) : null,
         head ? field("Latest commit", h("span", { text: `${head.short} ${head.subject || ""} (${head.author ? `${head.author}, ` : ""}${when(head.time)})` })) : null,
         gd.remote_url ? field("Remote", h("span", { class: "path", text: gd.remote_url })) : null),

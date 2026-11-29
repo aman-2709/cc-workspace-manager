@@ -822,6 +822,7 @@ async fn stats_discovery_and_service_status_shapes() {
                 "dormant": 0,
                 "unknown_activity": 2,
                 "uncommitted_changes": 0,
+                "uncommitted_unknown": 2,
                 "missing": 0,
                 "total_sessions": 0,
                 "live": {"waiting_for_me": 0, "working": 0, "open": 0},

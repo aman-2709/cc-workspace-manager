@@ -224,6 +224,7 @@ impl Tracker {
             max_depth: self.settings.scan.max_depth,
             same_file_system: self.settings.scan.same_file_system,
             home,
+            user_dirs: self.settings.scan.user_dirs.clone(),
             temp_dirs: cfg.temp_dirs.clone(),
         }
     }

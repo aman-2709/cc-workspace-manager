@@ -26,8 +26,16 @@ counts only for the nested project.
 **Never a project:** your home directory itself, `~/.claude` (Claude Code's config directory), anything
 under `/proc`, `/sys`, `/dev`, `/run` or ccwm's own directories, and folders you ignore.
 
+**User folders are never projects themselves** (v0.2.2): `~/Desktop`, `~/Documents`, `~/Downloads`,
+`~/Music`, `~/Pictures`, `~/Public`, `~/Templates` and `~/Videos` — or the names your desktop gave them,
+read from `~/.config/user-dirs.dirs` (`$XDG_CONFIG_HOME/user-dirs.dirs`) when ccwm starts; a key that is
+missing or cannot be read keeps the English name. A `CLAUDE.md` saved into `~/Downloads` is a download,
+not a project. Only the folder itself is affected: `~/Downloads/some-repo` and every other folder inside
+is found as anywhere else.
+
 **Unassigned sessions** are counted by reason in `ccwm status` and the discovery status: `no_cwd`,
-`nonexistent`, `home`, `temporary` (`/tmp`, `/var/tmp`, `/dev/shm`, `$TMPDIR` outside home),
+`nonexistent`, `home`, `user_folder` (a user folder such as `~/Downloads` itself), `temporary` (`/tmp`,
+`/var/tmp`, `/dev/shm`, `$TMPDIR` outside home),
 `outside_roots`, `excluded`, `container`. They are checked again at every scan. A session whose first cwd can
 never name a project while the daemon runs (excluded, outside the roots, home, temporary) is read only up
 to that cwd.
@@ -58,6 +66,11 @@ not be read"). Discovery never stops because part of the tree fails.
   folders are watched). Elsewhere they appear at the next reconciliation.
 - **Missing:** a project whose folder is gone is marked *missing* (the "Missing only" filter). It is
   forgotten from ccwm's index after `missing_retention_days` (default 30), or right away with **Forget**.
+- **Dropped** (v0.2.2): a project whose folder can no longer be a project — a user folder itself, or a
+  folder in or below an exclusion added since it was found — is removed from ccwm's index at the next
+  scan, like **Forget** (nothing on disk is touched; the log says which, by folder name). After updating to
+  0.2.2 this removes a `~/Downloads` project found by an older version; an exclusion added in Settings
+  removes the projects below it after the restart it needs.
   Your files are never touched. A folder that comes back revives the project with its id.
 - **Moves:** paired rename events keep the project's id. Without them, a new project with the same Git HEAD
   and remote (or the same `CLAUDE.md` content, for non-Git projects) as exactly one missing project takes

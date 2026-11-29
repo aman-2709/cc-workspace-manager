@@ -60,7 +60,7 @@ store_prompt_text = false
 # Defaults for browsers that have not chosen yet: view (cards or table), theme (system, light,
 # dark) and privacy mode (hides paths, user names, remote URLs, session titles and prompts).
 default_view = "cards"
-theme = "system"
+theme = "dark"
 privacy = false
 
 [indicator]

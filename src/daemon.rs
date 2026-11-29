@@ -67,6 +67,8 @@ struct Prepared {
     config_path: PathBuf,
     roots: Vec<PathBuf>,
     home: PathBuf,
+    /// The XDG user directories (never project roots, §4.2), read before the sandbox.
+    user_dirs: Vec<PathBuf>,
     session_dir: PathBuf,
     /// The hard boundaries of discovery and watching, in their literal and canonical spellings.
     boundaries: Vec<PathBuf>,
@@ -113,6 +115,8 @@ pub fn serve(args: &ServeArgs) -> Result<()> {
     // project's", `~/snap`, the session rules), and a symlinked home must not defeat them
     // (v0.1.0 review L2).
     let home = canon(&home);
+    // Read now: `user-dirs.dirs` may lie outside every root the sandbox lets the daemon read.
+    let user_dirs = crate::discovery::user_dirs::load(&paths::xdg_config_home(&env, &home), &home);
     let roots = if config.discovery.roots.is_empty() {
         vec![home.clone()]
     } else {
@@ -162,6 +166,7 @@ pub fn serve(args: &ServeArgs) -> Result<()> {
         config_path,
         roots,
         home,
+        user_dirs,
         session_dir,
         boundaries,
         policy,
@@ -215,6 +220,7 @@ async fn run(p: Prepared) -> Result<()> {
         config_path,
         roots,
         home,
+        user_dirs,
         session_dir,
         boundaries,
         policy,
@@ -271,16 +277,22 @@ async fn run(p: Prepared) -> Result<()> {
     tracing::info!(method = peer_method, "tcp peer check");
 
     // ---- tracking: Git, the single inotify instance, the monitor and the tracker (M2) ----
-    let git = Arc::new(Git::detect(
-        find_on_path(std::env::var_os("PATH").as_deref()),
-        &home,
-        config.git.allow_unhardened_status,
-    ));
+    // Whether this Git honors GIT_NO_LAZY_FETCH is probed once, offline, inside the sandbox, in a
+    // private directory below the runtime directory (removed again).
+    let git = Arc::new(
+        Git::detect(
+            find_on_path(std::env::var_os("PATH").as_deref()),
+            &home,
+            config.git.allow_unhardened_status,
+        )
+        .with_lazy_fetch_probe(&dirs.runtime),
+    );
     let gs = git.summary();
     tracing::info!(
         program = gs.program.as_deref().unwrap_or("none"),
         version = gs.version.as_deref().unwrap_or("none"),
         hardened_status = gs.hardened_status,
+        honors_no_lazy_fetch = gs.honors_no_lazy_fetch,
         "git"
     );
     let (notifier, changes) = Notifier::channel();
@@ -318,6 +330,7 @@ async fn run(p: Prepared) -> Result<()> {
         max_depth: config.discovery.max_depth,
         same_file_system: config.discovery.same_file_system,
         home: home.clone(),
+        user_dirs,
         boundaries: boundaries.clone(),
         fuse_mounts: fuse_mounts.clone(),
     };

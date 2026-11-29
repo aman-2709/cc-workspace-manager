@@ -30,7 +30,7 @@ never contain session text, prompts, tokens or credentials, and remote URLs are 
 | **Forget** (missing projects only) | removes the project from the index; its sessions are resolved again | no |
 | **Hide** (`ignore` in the API) | hides a project and stops tracking it | no |
 | `ccwm auth revoke-all` / Sign out | revokes browser sessions | no |
-| `ccwm service uninstall --purge` (`scripts/uninstall.sh --purge`) | after you type `yes`: deletes `~/.config/ccwm`, `~/.local/share/ccwm`, `~/.local/state/ccwm` and `$XDG_RUNTIME_DIR/ccwm` | no |
+| `ccwm service uninstall --purge` (`scripts/uninstall.sh --purge`) | lists the folders it found, then after you type `yes` deletes them: `~/.config/ccwm`, `~/.local/share/ccwm`, `$XDG_RUNTIME_DIR/ccwm`, and `~/.local/state/ccwm` when present | no |
 | delete `ccwm.db` while ccwm is stopped | a full re-index on the next start | no |
 
 Deleted session data does not linger: SQLite overwrites deleted content (`secure_delete`), and after

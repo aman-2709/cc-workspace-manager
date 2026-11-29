@@ -487,11 +487,31 @@ fn install_start_stop_restart_status_doctor_uninstall_and_purge_acceptance_2_and
         "{out}"
     );
     assert!(w.env.data_home.join("ccwm/ccwm.db").exists());
+    // Nothing writes to the state directory, and with `$XDG_RUNTIME_DIR` set the runtime
+    // directory is not inside it: the daemon never created it (v0.2.2 follow-up).
+    let state = w.env.state_home.join("ccwm");
+    assert!(!state.exists(), "the unused state directory was created");
+    let existed: Vec<PathBuf> = w
+        .env
+        .ccwm_dirs()
+        .into_iter()
+        .filter(|d| d.exists())
+        .collect();
+    assert_eq!(existed.len(), 3, "{existed:?}");
     let (code, out) = w.script("uninstall.sh", &["--purge"], "yes\n");
     assert_eq!(code, Some(0), "{out}");
     for dir in w.env.ccwm_dirs() {
         assert!(!dir.exists(), "{} purged: {out}", dir.display());
-        assert!(out.contains(&format!("Deleted {}", dir.display())), "{out}");
+        // The prompt and the report name exactly the folders that existed.
+        let named = out.contains(&format!("  {}\n", dir.display()));
+        let deleted = out.contains(&format!("Deleted {}", dir.display()));
+        assert_eq!(
+            named,
+            existed.contains(&dir),
+            "{} listed: {out}",
+            dir.display()
+        );
+        assert_eq!(deleted, existed.contains(&dir), "{}: {out}", dir.display());
     }
     assert!(!w.installed_bin().exists() && !w.unit().exists());
     let (code, out) = w.script("uninstall.sh", &["--purge"], "");
@@ -545,6 +565,11 @@ fn purge_removes_exactly_ccwms_directories_when_they_live_inside_the_home_folder
         snapshot(&w.env.home.join("dev")),
         snapshot(&w.env.claude_dir),
     );
+    // This layout plants a decoy in each of ccwm's directories, the state directory included —
+    // as a version before 0.2.2 left it (it created it although nothing wrote there): the purge
+    // still removes it.
+    let state = w.env.state_home.join("ccwm");
+    std::fs::write(state.join("left-by-0.2.1"), "SYNTHETIC").unwrap();
     for dir in w.env.ccwm_dirs() {
         assert!(dir.is_dir(), "control: {} exists before", dir.display());
     }
@@ -623,7 +648,9 @@ fn purge_is_refused_while_a_daemon_outside_systemd_holds_the_lock() {
     assert!(!out.contains("Type 'yes'"), "asked before refusing: {out}");
     assert!(!out.contains("Deleted "), "{out}");
     for dir in w.env.ccwm_dirs() {
-        assert!(dir.is_dir(), "{} was removed: {out}", dir.display());
+        // The state directory is not created (nothing writes there); the others remain.
+        let state = dir == w.env.state_home.join("ccwm");
+        assert_eq!(dir.is_dir(), !state, "{}: {out}", dir.display());
     }
     assert!(db.exists());
     // The daemon still runs and answers on its socket (`socket_call` panics otherwise).
@@ -964,4 +991,127 @@ fn the_release_archive_ships_only_what_git_tracks_under_docs() {
         !ok && out.contains("cannot list docs/ with Git") && !t.path().join("dist-nogit").exists(),
         "{out}"
     );
+}
+
+/// v0.2.2 follow-up: `-h`/`--help` print the usage on stdout and exit 0 (what the script does,
+/// every option, where the binary is looked for, where data is kept); an unknown option prints it
+/// on stderr and exits 2 and is never taken for a path; nothing is installed or removed either way.
+#[test]
+fn install_and_uninstall_scripts_answer_help_and_reject_unknown_options() {
+    let t = common::tempdir();
+    let home = t.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts");
+    let run = |script: &Path, args: &[&str]| {
+        let o = Command::new("/bin/sh")
+            .arg(script)
+            .args(args)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .current_dir(t.path())
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (o.status.code(), text(&o.stdout), text(&o.stderr))
+    };
+    let help_must_say: [(&str, &[&str]); 2] = [
+        (
+            "install.sh",
+            &[
+                "Usage: scripts/install.sh [PATH/TO/ccwm]",
+                "PATH/TO/ccwm",
+                "-h, --help",
+                "~/.local/bin/ccwm",
+                "the unpacked release folder), then ./ccwm",
+                "~/.config/ccwm",
+                "~/.local/share/ccwm",
+                "scripts/uninstall.sh --purge",
+            ],
+        ),
+        (
+            "uninstall.sh",
+            &[
+                "Usage: scripts/uninstall.sh [--purge]",
+                "--purge",
+                "type 'yes'",
+                "-h, --help",
+                "~/.local/bin/ccwm",
+                "~/.config/ccwm",
+                "~/.local/share/ccwm",
+                "kept unless --purge",
+                "never touched",
+            ],
+        ),
+    ];
+    for (name, wants) in help_must_say {
+        let script = scripts.join(name);
+        for flag in ["-h", "--help"] {
+            let (code, out, err) = run(&script, &[flag]);
+            assert_eq!(code, Some(0), "{name} {flag}: {err}");
+            assert!(err.is_empty(), "{name} {flag}: {err}");
+            for want in wants {
+                assert!(
+                    out.contains(want),
+                    "{name} {flag}: {want:?} missing in\n{out}"
+                );
+            }
+        }
+        let mut bad: Vec<(Vec<&str>, &str)> = vec![
+            (vec!["--bogus"], "unknown option '--bogus'"),
+            (vec!["-x"], "unknown option '-x'"),
+            (vec!["--help", "extra"], "--help takes no other argument"),
+        ];
+        bad.push(if name == "install.sh" {
+            (vec!["./ccwm", "./other"], "too many arguments")
+        } else {
+            (vec!["--purge", "extra"], "too many arguments")
+        });
+        if name == "uninstall.sh" {
+            bad.push((vec!["stray"], "unexpected argument 'stray'"));
+        }
+        for (args, why) in bad {
+            let (code, out, err) = run(&script, &args);
+            assert_eq!(code, Some(2), "{name} {args:?}: {out}{err}");
+            assert!(
+                out.is_empty(),
+                "{name} {args:?}: usage goes to stderr: {out}"
+            );
+            assert!(
+                err.contains(why) && err.contains(&format!("Usage: scripts/{name}")),
+                "{name} {args:?}: {err}"
+            );
+            // Never taken for a path, never acted on.
+            assert!(
+                !err.contains("is not a file") && !err.contains("does not run"),
+                "{name} {args:?}: {err}"
+            );
+        }
+        assert!(
+            !home.join(".local").exists() && !home.join(".config").exists(),
+            "{name}: something was installed or created"
+        );
+    }
+
+    // install.sh with no binary anywhere it looks (a copy of the script in a folder without ccwm,
+    // run from a folder without ./ccwm), and with a path that is not a file.
+    let lone = t.path().join("lone/scripts");
+    std::fs::create_dir_all(&lone).unwrap();
+    std::fs::copy(scripts.join("install.sh"), lone.join("install.sh")).unwrap();
+    let (code, _, err) = run(&lone.join("install.sh"), &[]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains(
+            "no ccwm binary found: run it from the unpacked release folder, or pass the path"
+        ),
+        "{err}"
+    );
+    let (code, _, err) = run(&lone.join("install.sh"), &["./nowhere/ccwm"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("is not a file: run it from the unpacked release folder, or pass the path"),
+        "{err}"
+    );
+    assert!(!home.join(".local").exists());
 }

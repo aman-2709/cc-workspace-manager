@@ -113,6 +113,9 @@ pub struct Stats {
     pub dormant: u64,
     pub unknown_activity: u64,
     pub uncommitted_changes: u64,
+    /// v0.2.2: projects whose uncommitted changes are not known (Git status unavailable). The UI
+    /// shows "—" for `uncommitted_changes` while this is not 0, never a misleading count.
+    pub uncommitted_unknown: u64,
     pub missing: u64,
     pub total_sessions: u64,
     /// v0.2: projects (present, not ignored) each toolbar filter of the activity indicator
@@ -997,6 +1000,7 @@ impl Service {
             dormant: c.dormant,
             unknown_activity: c.unknown,
             uncommitted_changes: c.dirty,
+            uncommitted_unknown: c.dirty_unknown,
             missing: c.missing,
             total_sessions: c.sessions,
             live,

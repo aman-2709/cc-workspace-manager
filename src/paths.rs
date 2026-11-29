@@ -3,6 +3,8 @@
 //! ccwm owns four directories (config, data, state, runtime). Every one must be a real directory
 //! (not a symlink), owned by the daemon's user, with no group/world access. The runtime directory is
 //! `$XDG_RUNTIME_DIR/ccwm`, falling back to `$XDG_STATE_HOME/ccwm/run` when that variable is unset.
+//! Nothing is written to the state directory itself: it is created only as the parent of that
+//! fallback ([`Dirs::created`]); it stays a hard boundary and is purged when present.
 //!
 //! Every **ancestor** of those directories, and the config file, must also be trustworthy
 //! ([`Owner::verify_trusted`]): owned by the user or root, and not writable by anyone else (a
@@ -58,6 +60,11 @@ impl EnvVars {
     }
 }
 
+/// `$XDG_CONFIG_HOME` if absolute, otherwise `~/.config` (where `user-dirs.dirs` lives).
+pub fn xdg_config_home(env: &EnvVars, home: &Path) -> PathBuf {
+    xdg_absolute(&env.xdg_config_home).unwrap_or_else(|| home.join(".config"))
+}
+
 /// Claude Code's config directory (sessions live under it): `$CLAUDE_CONFIG_DIR` if absolute,
 /// otherwise `~/.claude`.
 pub fn session_dir(env: &EnvVars, home: &Path) -> PathBuf {
@@ -107,8 +114,21 @@ impl Dirs {
         }
     }
 
+    /// Every directory ccwm owns, whether or not it exists: hard boundaries, `--purge`, doctor.
     pub fn all(&self) -> [&Path; 4] {
         [&self.config, &self.data, &self.state, &self.runtime]
+    }
+
+    /// The directories ccwm creates and writes: config, data and runtime, and the state directory
+    /// only when the runtime directory falls back inside it (no `$XDG_RUNTIME_DIR`). Nothing else
+    /// writes to the state directory, so it is not created otherwise (v0.2.2 follow-up).
+    pub fn created(&self) -> Vec<&Path> {
+        let mut out = vec![self.config.as_path(), self.data.as_path()];
+        if self.runtime.starts_with(&self.state) {
+            out.push(&self.state);
+        }
+        out.push(&self.runtime);
+        out
     }
 
     pub fn socket_path(&self) -> PathBuf {
@@ -160,7 +180,7 @@ impl Dirs {
     /// Verify the ancestors, then create (mode 0700) and verify all four directories, then check
     /// the socket path length.
     pub fn ensure(&self, owner: &Owner) -> Result<()> {
-        for dir in self.all() {
+        for dir in self.created() {
             owner.verify_ancestors(dir)?;
             ensure_private_dir(dir, owner.uid)?;
         }
@@ -467,14 +487,16 @@ mod tests {
     }
 
     #[test]
-    fn ensure_creates_private_dirs() {
+    fn ensure_creates_private_dirs_but_not_the_unused_state_dir() {
         let t = private_tempdir();
         let d = Dirs::resolve(&env(t.path()), t.path());
         d.ensure(&owner()).unwrap();
-        for dir in d.all() {
+        assert_eq!(d.created(), [&d.config, &d.data, &d.runtime]);
+        for dir in d.created() {
             let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o700, "{}", dir.display());
         }
+        assert!(!d.state.exists(), "nothing is written there: not created");
         d.ensure(&owner()).unwrap(); // idempotent
     }
 
@@ -484,8 +506,13 @@ mod tests {
         let mut e = env(t.path());
         e.xdg_runtime_dir = None;
         let d = Dirs::resolve(&e, t.path());
+        assert_eq!(d.created(), [&d.config, &d.data, &d.state, &d.runtime]);
         d.ensure(&owner()).unwrap();
         assert!(d.runtime.ends_with("s/ccwm/run") && d.runtime.is_dir());
+        for dir in [&d.state, &d.runtime] {
+            let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", dir.display());
+        }
     }
 
     #[test]

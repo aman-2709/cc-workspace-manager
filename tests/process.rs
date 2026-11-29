@@ -11,7 +11,7 @@ use common::{snapshot, snapshot_excluding};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -246,7 +246,9 @@ fn serve_open_browser_flow_security_checks_and_clean_shutdown() {
     assert_eq!(mode(&rt.join("instance.json")), 0o600);
     assert_eq!(mode(&env.data_home.join("ccwm")), 0o700);
     assert_eq!(mode(&env.data_home.join("ccwm/ccwm.db")), 0o600);
-    assert_eq!(mode(&env.state_home.join("ccwm")), 0o700);
+    // Nothing writes to the state directory (the runtime directory is in `$XDG_RUNTIME_DIR`
+    // here): the daemon does not create it (v0.2.2 follow-up).
+    assert!(!env.state_home.join("ccwm").exists());
     assert_eq!(mode(&env.config_home.join("ccwm")), 0o700);
 
     // WAL/SHM exist while the daemon runs and are as private as the database.
@@ -1081,9 +1083,18 @@ fn execs(log: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// Git subcommands ccwm runs (REQUIREMENTS.md §6). Anything else Git starts on its own (a lazy
-/// `fetch`, `remote-*` helpers) is a violation.
-const ALLOWED_GIT_SUBCOMMANDS: [&str; 5] = ["--version", "rev-parse", "status", "log", "config"];
+/// Git subcommands ccwm runs (REQUIREMENTS.md §6; `ls-files` only in safe mode, v0.2.2). Anything
+/// else Git starts on its own (a lazy `fetch`, `remote-*` helpers) is a violation, on every Git:
+/// where Git ignores `GIT_NO_LAZY_FETCH`, ccwm runs neither `status` nor `log` in a partial clone
+/// (v0.2.2). Test 5 runs against any Git with `CCWM_TEST_GIT` (CI: the system Git and 2.34.1).
+const ALLOWED_GIT_SUBCOMMANDS: [&str; 6] = [
+    "--version",
+    "rev-parse",
+    "status",
+    "log",
+    "config",
+    "ls-files",
+];
 
 /// The first argument that is not a global option (`-c k=v`, `-C dir`, `--flag[=v]`).
 fn git_subcommand(argv: &[String]) -> Option<&str> {
@@ -1132,7 +1143,7 @@ fn exec_violation(path: &str, argv: &[String], daemon: &str) -> Option<String> {
 fn the_exec_allowlist_admits_only_the_daemon_and_allowlisted_git_commands() {
     let log = r#"
 1 execve("/x/target/debug/ccwm", ["/x/target/debug/ccwm", "serve", "--port", "0"], 0x7ff /* 9 vars */) = 0
-2 execve("/usr/bin/git", ["git", "--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904", "status", "--porcelain=v2"], 0x5 /* 8 vars */) = 0
+2 execve("/usr/bin/git", ["git", "--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=", "-c", "protocol.allow=never", "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904", "status", "--porcelain=v2"], 0x5 /* 8 vars */) = 0
 3 execve("/usr/bin/git", ["git", "--no-pager", "-c", "x=y", "log", "-1"], 0x5 /* 8 vars */) = 0
 4 execve("/usr/bin/git", ["git", "--no-pager", "rev-parse", "--show-toplevel"], 0x5 /* 8 vars */) = 0
 5 execve("/usr/bin/git", ["git", "--no-pager", "config", "-z", "--get-regexp", "x"], 0x5 /* 8 vars */) = 0
@@ -1148,9 +1159,11 @@ fn the_exec_allowlist_admits_only_the_daemon_and_allowlisted_git_commands() {
 15 execve("/h/.local/bin/claude", ["/h/.local/bin/claude", "--help"], 0x5 /* 9 vars */) = 0
 16 execve("/h/.local/bin/claude", ["/h/.local/bin/claude", "--resume", "x"], 0x5 /* 9 vars */) = 0
 17 execve("/h/.local/bin/claude", ["/h/.local/bin/claude"], 0x5 /* 9 vars */) = 0
+18 execve("/usr/bin/git", ["git", "--no-pager", "ls-files", "-z", "--full-name", "--", ":(top,glob)**/.gitattributes"], 0x5 /* 8 vars */) = 0
+19 execve("/usr/bin/git", ["git", "--no-pager", "-c", "a=b", "fetch", "origin"], 0x5 /* 8 vars */) = 0
 "#;
     let found = execs(log);
-    assert_eq!(found.len(), 17, "{found:#?}");
+    assert_eq!(found.len(), 19, "{found:#?}");
     assert_eq!(found[12].1[1], "say \"hi\"", "escapes are decoded");
     let bad: Vec<usize> = found
         .iter()
@@ -1158,7 +1171,7 @@ fn the_exec_allowlist_admits_only_the_daemon_and_allowlisted_git_commands() {
         .filter(|(_, (p, a))| exec_violation(p, a, "/x/target/debug/ccwm").is_some())
         .map(|(i, _)| i + 1)
         .collect();
-    assert_eq!(bad, [7, 8, 9, 10, 11, 13, 16, 17], "{found:#?}");
+    assert_eq!(bad, [7, 8, 9, 10, 11, 13, 16, 17, 19], "{found:#?}");
 }
 
 /// The wrapper of security acceptance test 5: `strace`, following every child, logging each
@@ -1227,7 +1240,35 @@ fn fixture_git(dir: &Path, home: &Path, args: &[&str]) -> String {
 fn acceptance_5_no_external_network_connections() {
     let t = common::tempdir();
     let env = synth::generate(&t.path().join("e"), 3).unwrap();
-    let path_env = fake_claude(&env);
+    let mut path_env = fake_claude(&env);
+    // v0.2.2: `CCWM_TEST_GIT=<.../bin/git>` runs the daemon with that Git (e.g. an older one from
+    // `scripts/build-old-git.sh`). The daemon's sandbox only executes what it may read, so the
+    // whole install is copied below the synthetic home (a hidden folder: never walked); it is a
+    // relocatable build, so its helpers — a lazy `fetch` child included — resolve in the copy.
+    let test_git = std::env::var_os("CCWM_TEST_GIT").map(|chosen| {
+        let install = Path::new(&chosen).parent().and_then(Path::parent).unwrap().to_path_buf();
+        let copy = env.home.join(".local/ccwm-test-git");
+        let cp = Command::new("cp")
+            .arg("-a")
+            .arg(&install)
+            .arg(&copy)
+            .status()
+            .unwrap();
+        assert!(cp.success(), "copy {}", install.display());
+        let exec_path = Command::new(copy.join("bin/git"))
+            .arg("--exec-path")
+            .env_clear()
+            .output()
+            .unwrap();
+        let exec_path = String::from_utf8_lossy(&exec_path.stdout).trim().to_string();
+        assert!(
+            Path::new(&exec_path).starts_with(&copy),
+            "{} is not relocatable (exec path {exec_path}): rebuild it with scripts/build-old-git.sh",
+            install.display()
+        );
+        path_env = format!("{}:{path_env}", copy.join("bin").display());
+        copy.join("bin/git")
+    });
     let real_git = synth::init_git(&env).unwrap();
     let helpers = t.path().join("helpers");
     std::fs::create_dir(&helpers).unwrap();
@@ -1293,11 +1334,28 @@ fn acceptance_5_no_external_network_connections() {
             .to_string();
         d.get_json(&token, &format!("/api/v1/projects/{id}/sessions?limit=10"));
     }
+    let status = socket_call(&env, "service.status");
     assert_eq!(
-        socket_call(&env, "service.status")["claude"]["state"],
-        "verified",
+        status["claude"]["state"], "verified",
         "the fake claude was checked"
     );
+    if let Some(git) = &test_git {
+        assert_eq!(
+            status["git"]["program"]
+                .as_str()
+                .map(PathBuf::from)
+                .as_ref(),
+            Some(git),
+            "the daemon runs the Git under test"
+        );
+    }
+    // A Git that ignores GIT_NO_LAZY_FETCH never gets `status` or `log` in a partial clone.
+    let honors = status["git"]["honors_no_lazy_fetch"].as_bool().unwrap();
+    let partial = if honors {
+        "partial_clone"
+    } else {
+        "partial_clone_no_lazy_fetch"
+    };
     if !promisors.is_empty() {
         // Each promisor project was inspected and degraded, not fetched.
         wait_until("partial-clone Git states", 20, || {
@@ -1307,7 +1365,7 @@ fn acceptance_5_no_external_network_connections() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|p| p["name"] == name.as_str() && p["git"]["state"] == "partial_clone")
+                    .any(|p| p["name"] == name.as_str() && p["git"]["state"] == partial)
             })
         });
     }
@@ -1355,7 +1413,9 @@ fn acceptance_5_no_external_network_connections() {
     }
     let connects = log.lines().filter(|l| l.contains("connect(")).count();
     eprintln!(
-        "NOTICE: test 5: {connects} connect() calls and {} execs traced; connects all loopback or Unix sockets, execs all allowlisted, {} promisor repositories without a fetch",
+        "NOTICE: test 5 (git {} {}, honors GIT_NO_LAZY_FETCH: {honors}): {connects} connect() calls and {} execs traced; connects all loopback or Unix sockets, execs all allowlisted, {} promisor repositories ({partial}) without a fetch",
+        status["git"]["program"].as_str().unwrap_or("none"),
+        status["git"]["version"].as_str().unwrap_or("none"),
         all.len(),
         promisors.len()
     );

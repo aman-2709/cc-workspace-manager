@@ -1,11 +1,14 @@
 //! The only module that runs `git` (REQUIREMENTS.md §6).
 //!
 //! Allowlisted invocations only (`--version`, `rev-parse`, `config --get-regexp` for filter drivers,
-//! `status --porcelain=v2`, `log -1` with a fixed format, `config --get`), each with the hardening
-//! flags, an empty environment plus the six §6 variables, no shell, a 5 s timeout that kills the
-//! process group, and bounded output. Every `status` passes `--attr-source=<empty tree>` and nulls
-//! every filter driver Git reports in any scope; a driver name that `-c` cannot express safely
-//! disables status for that repository (fail closed). Every transport is blocked in three ways a
+//! `status --porcelain=v2`, `log -1` with a fixed format, `config --get`, and in safe mode
+//! `ls-files` for the attributes files), each with the hardening flags, an empty environment plus
+//! the six §6 variables, no shell, a 5 s timeout that kills the process group, and bounded output.
+//! Every `status` nulls every filter driver Git reports in any scope; a driver name that `-c`
+//! cannot express safely disables status for that repository (fail closed). With Git 2.41.0 or
+//! later `status` also passes `--attr-source=<empty tree>`. Older Git (from 2.26.0) runs in **safe
+//! mode** ([`StatusMode::Safe`]): `status` runs only in a repository whose own configuration
+//! defines no `filter.*` key and whose attributes files are small regular files. Every transport is blocked in three ways a
 //! repository cannot override (`GIT_ALLOW_PROTOCOL=` empty, `-c protocol.<name>.allow=never`,
 //! `GIT_NO_LAZY_FETCH=1`), because a promisor partial clone makes `status` and `log` fetch missing
 //! objects on their own. These flags are mitigations, **not a sandbox**: the Landlock ruleset the
@@ -37,7 +40,9 @@ pub const BASE_ARGS: [&str; 22] = [
     "--no-pager",
     "--no-optional-locks",
     "-c",
-    "core.fsmonitor=false",
+    // Empty, not `false`: Git before 2.36 takes `core.fsmonitor` as a hook path and runs a
+    // program named `false` (v0.2.2, verified on 2.34.1); empty means "off" in every version.
+    "core.fsmonitor=",
     "-c",
     "core.untrackedCache=false",
     "-c",
@@ -83,13 +88,23 @@ pub enum State {
     GitMissing,
     /// Git refused the repository (`safe.directory`, dubious ownership). Never overridden.
     UnsafeRepository,
-    /// Worktree status not run: Git is older than 2.41.0 and `git.allow_unhardened_status` is off.
+    /// Worktree status not run: Git is older than safe mode supports (2.26.0) and
+    /// `git.allow_unhardened_status` is off.
     StatusDisabledOldGit,
+    /// Safe mode (Git older than 2.41.0): the repository's own configuration (`local` or
+    /// `worktree` scope, includes from them) has a `filter.*` key, so `status` is not run.
+    StatusDisabledLocalFilters,
+    /// Safe mode: an attributes file Git would read is 100 MiB or more, or not a regular file.
+    StatusDisabledAttributesFile,
     /// Worktree status not run: a filter driver name cannot be neutralized safely.
     StatusDisabledUnsafeConfig,
     /// Worktree status failed in a promisor partial clone: objects it needs are not local, and
     /// ccwm never fetches them.
     PartialClone,
+    /// A partial clone on a Git that ignores `GIT_NO_LAZY_FETCH` (v0.2.2): neither `status` nor
+    /// `log` is run, because either would start a lazy `git fetch` child (stopped before any
+    /// transport, but a program outside the allowlist all the same).
+    PartialCloneNoLazyFetch,
     Timeout,
     Error,
 }
@@ -102,8 +117,11 @@ impl State {
             Self::GitMissing => "git_missing",
             Self::UnsafeRepository => "unsafe_repository",
             Self::StatusDisabledOldGit => "status_disabled_old_git",
+            Self::StatusDisabledLocalFilters => "status_disabled_local_filters",
+            Self::StatusDisabledAttributesFile => "status_disabled_attributes_file",
             Self::StatusDisabledUnsafeConfig => "status_disabled_unsafe_config",
             Self::PartialClone => "partial_clone",
+            Self::PartialCloneNoLazyFetch => "partial_clone_no_lazy_fetch",
             Self::Timeout => "timeout",
             Self::Error => "error",
         }
@@ -116,8 +134,11 @@ impl State {
             Self::GitMissing,
             Self::UnsafeRepository,
             Self::StatusDisabledOldGit,
+            Self::StatusDisabledLocalFilters,
+            Self::StatusDisabledAttributesFile,
             Self::StatusDisabledUnsafeConfig,
             Self::PartialClone,
+            Self::PartialCloneNoLazyFetch,
             Self::Timeout,
             Self::Error,
         ]
@@ -174,6 +195,25 @@ pub struct Git {
     allow_unhardened: bool,
     home: PathBuf,
     path_env: OsString,
+    /// This Git honors `GIT_NO_LAZY_FETCH` ([`Git::with_lazy_fetch_probe`]); `false` until
+    /// probed (fail closed: partial clones are then not inspected).
+    honors_no_lazy_fetch: bool,
+}
+
+/// How worktree `status` runs with this Git (§6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusMode {
+    /// Git ≥ 2.41.0: `--attr-source=<empty tree>` and every filter driver nulled.
+    Hardened,
+    /// 2.26.0 ≤ Git < 2.41.0 (v0.2.2): every filter driver nulled, and `status` runs only in a
+    /// repository whose own configuration has no `filter.*` key and whose attributes files are
+    /// small regular files; otherwise that repository's status is disabled.
+    Safe,
+    /// Git < 2.41.0 with `git.allow_unhardened_status`: every driver nulled, nothing refused.
+    Unhardened,
+    /// Git < 2.26.0 (and no opt-in), or no usable Git: no worktree status.
+    Disabled,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -184,6 +224,28 @@ pub struct GitSummary {
     pub hardened_status: bool,
     /// Worktree status runs although it cannot be hardened (`git.allow_unhardened_status`).
     pub unhardened_status_allowed: bool,
+    /// v0.2.2: how worktree status runs.
+    pub status_mode: StatusMode,
+    /// v0.2.2: this Git honors `GIT_NO_LAZY_FETCH` (probed at start); otherwise partial clones
+    /// show "status unavailable" (`partial_clone_no_lazy_fetch`).
+    pub honors_no_lazy_fetch: bool,
+}
+
+/// The Git versions the hardened status was verified on (reported by `ccwm doctor`).
+pub const TESTED_HARDENED: &str = "2.43.0";
+/// The Git versions safe mode was verified on (v0.2.2: upstream source builds; the full Git test
+/// suite, security acceptance test 4 included, ran against each).
+pub const TESTED_SAFE: &str = "2.26.0, 2.34.1 and 2.40.1";
+
+/// Git's own limit for an attributes file (from 2.39.1, the CVE-2022-23521 fix): a file of this
+/// size or more is not read. Safe mode does not run `status` when one is that large (§6).
+pub const MAX_ATTRIBUTES_FILE: u64 = 100 * 1024 * 1024;
+
+/// The outcome of a `status` attempt that did not fail.
+enum StatusOutcome {
+    Ran(parse::Status),
+    /// Not run for this repository; the state says why.
+    Refused(State),
 }
 
 /// First executable `git` on `path` (absolute entries only).
@@ -206,6 +268,7 @@ impl Git {
             allow_unhardened,
             home: home.to_path_buf(),
             path_env,
+            honors_no_lazy_fetch: false,
         };
         git.version = git
             .run(Path::new("/"), &["--version"])
@@ -223,18 +286,93 @@ impl Git {
     }
 
     pub fn hardened(&self) -> bool {
-        self.version.is_some_and(|v| v >= parse::MIN_HARDENED)
+        self.status_mode() == StatusMode::Hardened
+    }
+
+    pub fn status_mode(&self) -> StatusMode {
+        match self.version {
+            _ if !self.available() => StatusMode::Disabled,
+            Some(v) if v >= parse::MIN_HARDENED => StatusMode::Hardened,
+            _ if self.allow_unhardened => StatusMode::Unhardened,
+            Some(v) if v >= parse::MIN_SAFE_MODE => StatusMode::Safe,
+            _ => StatusMode::Disabled,
+        }
     }
 
     pub fn summary(&self) -> GitSummary {
+        let status_mode = self.status_mode();
         GitSummary {
             program: self.program.as_ref().map(|p| p.display().to_string()),
             version: self.version.map(|Version(a, b, c)| format!("{a}.{b}.{c}")),
-            hardened_status: self.available() && self.hardened(),
-            unhardened_status_allowed: self.available()
-                && !self.hardened()
-                && self.allow_unhardened,
+            hardened_status: status_mode == StatusMode::Hardened,
+            unhardened_status_allowed: status_mode == StatusMode::Unhardened,
+            status_mode,
+            honors_no_lazy_fetch: self.honors_no_lazy_fetch,
         }
+    }
+
+    pub fn honors_no_lazy_fetch(&self) -> bool {
+        self.honors_no_lazy_fetch
+    }
+
+    /// Decide once, offline, whether this Git honors `GIT_NO_LAZY_FETCH` (v0.2.2): upstream from
+    /// 2.45.0 and the May 2024 maintenance releases (2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4,
+    /// 2.44.1), and distribution builds with the CVE-2024-32465 fix, which keep their old version
+    /// number — so it is probed, not read from the version. In a new private directory below
+    /// `scratch` (the daemon's runtime directory, writable inside its sandbox) a hand-written
+    /// promisor repository whose `HEAD` commit is missing is read with `git log -1`, the same
+    /// allowlisted command ccwm runs, twice under `GIT_TRACE`: without the variable (the control:
+    /// Git must try to fetch, or the probe proves nothing) and with it (Git must not try). `PATH`
+    /// and `GIT_EXEC_PATH` name an empty directory, so an attempted fetch child is never even
+    /// executed, and `GIT_ALLOW_PROTOCOL=` stops an in-process one (Git before 2.29). Anything
+    /// unexpected is "does not honor" (fail closed). The directory is removed afterwards.
+    #[must_use]
+    pub fn with_lazy_fetch_probe(mut self, scratch: &Path) -> Self {
+        self.honors_no_lazy_fetch = self.program.is_some() && self.probe_no_lazy_fetch(scratch);
+        self
+    }
+
+    fn probe_no_lazy_fetch(&self, scratch: &Path) -> bool {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static SEQ: AtomicU32 = AtomicU32::new(0);
+        let Some(program) = &self.program else {
+            return false;
+        };
+        let dir = scratch.join(format!(
+            "git-probe-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let result = write_probe_repository(&dir).ok().map(|()| {
+            let attempted = |no_lazy_fetch: bool| {
+                let trace = dir.join(if no_lazy_fetch { "trace-env" } else { "trace" });
+                let mut cmd = crate::sandbox::child_command(program);
+                cmd.env_clear()
+                    .env("PATH", dir.join("empty"))
+                    .env("GIT_EXEC_PATH", dir.join("empty"))
+                    .env("HOME", &dir)
+                    .env("GIT_TRACE", &trace)
+                    .envs(ENV.into_iter().filter(|(k, _)| *k != "GIT_NO_LAZY_FETCH"))
+                    .current_dir(dir.join("repo"))
+                    .args(BASE_ARGS)
+                    .args([
+                        "log",
+                        "-1",
+                        "--no-show-signature",
+                        "--no-notes",
+                        "--format=%H",
+                    ]);
+                if no_lazy_fetch {
+                    cmd.env("GIT_NO_LAZY_FETCH", "1");
+                }
+                let out = run::run(cmd, TIMEOUT, 64 * 1024).ok()?;
+                let trace = std::fs::read_to_string(&trace).unwrap_or_default();
+                Some(lazy_fetch_attempted(&trace, &out.stderr_text()))
+            };
+            honors_from(attempted(false), attempted(true))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        result.unwrap_or(false)
     }
 
     /// The exact command line for `args` in `dir`: base flags, then `args`; empty environment plus
@@ -280,13 +418,20 @@ impl Git {
         }
         let mut info = Info::only(State::Ok);
 
-        // 2. Worktree status, hardened (or explicitly allowed unhardened).
-        if !self.hardened() && !self.allow_unhardened {
+        // 2. A partial clone on a Git that ignores `GIT_NO_LAZY_FETCH`: `status` and `log` would
+        // start a lazy `git fetch` child, so neither runs (in every status mode). Only what reads
+        // no object is left: the branch (a ref) and the remote URL (config).
+        let lazy_fetch_risk = !self.honors_no_lazy_fetch && self.partial_clone_config(dir)?;
+        let mode = self.status_mode();
+        if lazy_fetch_risk {
+            info.state = State::PartialCloneNoLazyFetch;
+            info.branch = self.branch_without_status(dir);
+        } else if mode == StatusMode::Disabled {
             info.state = State::StatusDisabledOldGit;
             info.branch = self.branch_without_status(dir);
         } else {
-            match self.status(dir) {
-                Ok(Some(st)) => {
+            match self.status(dir, mode) {
+                Ok(StatusOutcome::Ran(st)) => {
                     info.branch = st.branch;
                     info.detached = st.detached;
                     info.upstream = st.upstream;
@@ -299,8 +444,8 @@ impl Git {
                         files: st.files,
                     });
                 }
-                Ok(None) => {
-                    info.state = State::StatusDisabledUnsafeConfig;
+                Ok(StatusOutcome::Refused(state)) => {
+                    info.state = state;
                     info.branch = self.branch_without_status(dir);
                 }
                 // Objects status needs are missing and ccwm never fetches them: degrade, keep
@@ -315,18 +460,20 @@ impl Git {
 
         // 3. Latest commit (none on an unborn branch). Signatures are never verified: that would
         // run `gpg.program`, which repository config can choose.
-        info.head = self
-            .run(
-                dir,
-                &[
-                    "log",
-                    "-1",
-                    "--no-show-signature",
-                    "--no-notes",
-                    "--format=%H%x00%s%x00%an%x00%at",
-                ],
-            )
-            .ok()
+        info.head = (!lazy_fetch_risk)
+            .then(|| {
+                self.run(
+                    dir,
+                    &[
+                        "log",
+                        "-1",
+                        "--no-show-signature",
+                        "--no-notes",
+                        "--format=%H%x00%s%x00%an%x00%at",
+                    ],
+                )
+            })
+            .and_then(Result::ok)
             .filter(Output::success)
             .and_then(|o| parse::parse_log(&o.stdout));
 
@@ -354,49 +501,110 @@ impl Git {
         }
     }
 
-    /// A promisor partial clone: `extensions.partialClone` or any `remote.<name>.promisor`
-    /// (reading config never executes anything).
-    fn is_partial_clone(&self, dir: &Path) -> bool {
-        self.run(
+    /// A promisor partial clone: `extensions.partialClone`, any `remote.<name>.promisor` or any
+    /// `remote.<name>.partialCloneFilter`, in any scope, includes resolved (reading config never
+    /// executes anything). A failed read is an error, never "not a partial clone".
+    fn partial_clone_config(&self, dir: &Path) -> Result<bool, State> {
+        self.config_regexp(
             dir,
-            &[
-                "config",
-                "-z",
-                "--get-regexp",
-                r"^(extensions\.partialclone|remote\..*\.promisor)$",
-            ],
+            false,
+            r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$",
         )
-        .ok()
-        .filter(Output::success)
-        .is_some_and(|o| parse::any_promisor(&o.stdout))
+        .map(|raw| parse::any_promisor(&raw))
     }
 
-    /// `None` means a filter driver cannot be neutralized (status disabled, fail closed).
-    fn status(&self, dir: &Path) -> Result<Option<parse::Status>, State> {
-        let drivers = match self.run(
-            dir,
-            &[
-                "config",
-                "-z",
-                "--get-regexp",
-                r"^filter\..*\.(clean|smudge|process)$",
-            ],
-        ) {
-            Ok(o) if o.success() => match parse::filter_driver_names(&o.stdout) {
+    fn is_partial_clone(&self, dir: &Path) -> bool {
+        self.partial_clone_config(dir).unwrap_or(false)
+    }
+
+    /// `git config -z [--show-scope] --get-regexp <regexp>` (reading config never executes
+    /// anything; includes and `includeIf` are resolved). No matching key is an empty output.
+    fn config_regexp(&self, dir: &Path, scoped: bool, regexp: &str) -> Result<Vec<u8>, State> {
+        let mut args = vec!["config", "-z"];
+        if scoped {
+            args.push("--show-scope");
+        }
+        args.extend(["--get-regexp", regexp]);
+        match self.run(dir, &args) {
+            Ok(o) if o.success() => Ok(o.stdout),
+            Ok(o) if o.code == Some(1) => Ok(Vec::new()), // no matching keys
+            Ok(o) => Err(classify_failure(&o.stderr_text())),
+            Err(RunError::Timeout) => Err(State::Timeout),
+            Err(_) => Err(State::Error),
+        }
+    }
+
+    /// Worktree status in `mode` (not [`StatusMode::Disabled`]), or the reason it was not run.
+    fn status(&self, dir: &Path, mode: StatusMode) -> Result<StatusOutcome, State> {
+        let drivers = if mode == StatusMode::Safe {
+            // One read decides both: no repository filter key, and the drivers to null.
+            let raw = self.config_regexp(dir, true, r"^filter\.")?;
+            let scoped = parse::scoped_filter_config(&raw).ok_or(State::Error)?;
+            if scoped.repository_scoped {
+                return Ok(StatusOutcome::Refused(State::StatusDisabledLocalFilters));
+            }
+            let Some(drivers) = scoped.drivers else {
+                return Ok(StatusOutcome::Refused(State::StatusDisabledUnsafeConfig));
+            };
+            if !self.attributes_files_fit(dir)? {
+                return Ok(StatusOutcome::Refused(State::StatusDisabledAttributesFile));
+            }
+            drivers
+        } else {
+            let raw = self.config_regexp(dir, false, r"^filter\..*\.(clean|smudge|process)$")?;
+            match parse::filter_driver_names(&raw) {
                 Some(drivers) => drivers,
-                None => return Ok(None),
-            },
-            Ok(o) if o.code == Some(1) => Vec::new(), // no matching keys
-            Ok(o) => return Err(classify_failure(&o.stderr_text())),
-            Err(RunError::Timeout) => return Err(State::Timeout),
-            Err(_) => return Err(State::Error),
+                None => return Ok(StatusOutcome::Refused(State::StatusDisabledUnsafeConfig)),
+            }
         };
-        let args = status_args(&drivers, self.hardened());
+        let args = status_args(&drivers, mode == StatusMode::Hardened);
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let out = self.checked(dir, &refs)?;
         parse::parse_status(&out.stdout)
-            .map(Some)
+            .map(StatusOutcome::Ran)
             .ok_or(State::Error)
+    }
+
+    /// Safe mode's guard against the known trigger of CVE-2022-23521 (integer overflows in Git's
+    /// attributes parser, fixed in 2.39.1 and backports that keep the old version number): every
+    /// attributes file `status` can read in this repository — `info/attributes` in the common Git
+    /// directory, the top-level `.gitattributes` and every **tracked** `.gitattributes` (listed
+    /// from the index by `ls-files`, which parses no attributes) — is absent, or a regular file
+    /// below [`MAX_ATTRIBUTES_FILE`]. Anything else, an unreadable path included, is `false`
+    /// (fail closed). Untracked nested `.gitattributes` files are not checked (SECURITY.md).
+    fn attributes_files_fit(&self, dir: &Path) -> Result<bool, State> {
+        use std::os::unix::ffi::OsStrExt;
+        // Paths as bytes: a lossy decode could name another (absent) file and pass the check.
+        let out = self.checked(dir, &["rev-parse", "--show-cdup", "--git-common-dir"])?;
+        let text = out.stdout.strip_suffix(b"\n").unwrap_or(&out.stdout);
+        let lines: Vec<&[u8]> = text.split(|b| *b == b'\n').collect();
+        let [cdup, common] = lines[..] else {
+            return Ok(false); // a path with a newline in it: cannot be told apart, refuse
+        };
+        let top = dir.join(std::ffi::OsStr::from_bytes(cdup));
+        let mut files = vec![
+            dir.join(std::ffi::OsStr::from_bytes(common))
+                .join("info/attributes"),
+            top.join(".gitattributes"),
+        ];
+        let tracked = self.checked(
+            dir,
+            &[
+                "ls-files",
+                "-z",
+                "--full-name",
+                "--",
+                ":(top,glob)**/.gitattributes",
+            ],
+        )?;
+        files.extend(
+            tracked
+                .stdout
+                .split(|b| *b == 0)
+                .filter(|p| !p.is_empty())
+                .map(|p| top.join(std::ffi::OsStr::from_bytes(p))),
+        );
+        Ok(files.iter().all(|f| attributes_file_fits(f)))
     }
 
     fn branch_without_status(&self, dir: &Path) -> Option<String> {
@@ -450,6 +658,63 @@ pub fn status_args(drivers: &[String], hardened: bool) -> Vec<String> {
     args
 }
 
+/// The probe's repository ([`Git::with_lazy_fetch_probe`]), written by hand (no Git command
+/// that writes): `HEAD` on a branch whose commit object does not exist, a promisor remote that
+/// cannot be reached, and an empty directory for `PATH` and `GIT_EXEC_PATH`. `dir` must not exist.
+fn write_probe_repository(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+    for sub in ["empty", "repo/.git/objects", "repo/.git/refs/heads"] {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir.join(sub))?;
+    }
+    let git = dir.join("repo/.git");
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n")?;
+    std::fs::write(
+        git.join("refs/heads/main"),
+        "1111111111111111111111111111111111111111\n",
+    )?;
+    std::fs::write(
+        git.join("config"),
+        "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tpartialClone = origin\n\
+         [remote \"origin\"]\n\turl = file:///nonexistent/ccwm-lazy-fetch-probe\n\tpromisor = true\n",
+    )
+}
+
+/// Did one probe run try to fetch the missing object? A fetch child shows in `GIT_TRACE` as a
+/// `run_command:` line naming `fetch` (Git 2.29 and later); an in-process fetch (earlier Git)
+/// shows as the transport `GIT_ALLOW_PROTOCOL=` refused.
+fn lazy_fetch_attempted(trace: &str, stderr: &str) -> bool {
+    trace
+        .lines()
+        .any(|l| l.contains("run_command:") && l.split_whitespace().any(|w| w == "fetch"))
+        || stderr
+            .lines()
+            .any(|l| l.contains("transport '") && l.contains("not allowed"))
+}
+
+/// The probe's verdict: the control run (no `GIT_NO_LAZY_FETCH`) tried to fetch, and the run with
+/// the variable did not. A control that did not try, or a run that failed, proves nothing:
+/// "does not honor" (fail closed).
+fn honors_from(control: Option<bool>, with_variable: Option<bool>) -> bool {
+    control == Some(true) && with_variable == Some(false)
+}
+
+/// An attributes file safe mode lets Git read: absent (or below a path component that is not a
+/// directory), or a regular file below [`MAX_ATTRIBUTES_FILE`]. A symbolic link, a directory, a
+/// FIFO and a path that cannot be examined are refused.
+pub fn attributes_file_fits(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => m.file_type().is_file() && m.len() < MAX_ATTRIBUTES_FILE,
+        Err(e) => matches!(
+            e.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        ),
+    }
+}
+
 /// Map Git's stderr on failure to a state. Only these phrases are inspected (with `LC_ALL=C`).
 pub fn classify_failure(stderr: &str) -> State {
     if stderr.contains("not a git repository") {
@@ -473,8 +738,11 @@ mod tests {
             State::GitMissing,
             State::UnsafeRepository,
             State::StatusDisabledOldGit,
+            State::StatusDisabledLocalFilters,
+            State::StatusDisabledAttributesFile,
             State::StatusDisabledUnsafeConfig,
             State::PartialClone,
+            State::PartialCloneNoLazyFetch,
             State::Timeout,
             State::Error,
         ] {
@@ -527,6 +795,7 @@ mod tests {
             allow_unhardened: false,
             home: PathBuf::from("/home/u"),
             path_env: "/usr/bin:/bin".into(),
+            honors_no_lazy_fetch: true,
         };
         let cmd = git.command(Path::new("/p"), &["status"]).unwrap();
         let envs: Vec<(String, Option<String>)> = cmd
@@ -579,6 +848,138 @@ mod tests {
             );
         }
         assert_eq!(cmd.get_current_dir(), Some(Path::new("/p")));
+    }
+
+    /// §6 (v0.2.2): which status mode each Git version gets, with and without the opt-in.
+    #[test]
+    fn status_modes_by_version_and_opt_in() {
+        let git = |version: Version, allow_unhardened: bool| Git {
+            program: Some(PathBuf::from("/usr/bin/git")),
+            version: Some(version),
+            allow_unhardened,
+            home: PathBuf::from("/home/u"),
+            path_env: "/usr/bin:/bin".into(),
+            honors_no_lazy_fetch: true,
+        };
+        for (version, plain, opted_in) in [
+            (
+                Version(2, 43, 0),
+                StatusMode::Hardened,
+                StatusMode::Hardened,
+            ),
+            (
+                Version(2, 41, 0),
+                StatusMode::Hardened,
+                StatusMode::Hardened,
+            ),
+            (Version(2, 40, 1), StatusMode::Safe, StatusMode::Unhardened),
+            (Version(2, 34, 1), StatusMode::Safe, StatusMode::Unhardened),
+            (Version(2, 26, 0), StatusMode::Safe, StatusMode::Unhardened),
+            (
+                Version(2, 25, 1),
+                StatusMode::Disabled,
+                StatusMode::Unhardened,
+            ),
+        ] {
+            assert_eq!(git(version, false).status_mode(), plain, "{version:?}");
+            assert_eq!(git(version, true).status_mode(), opted_in, "{version:?}");
+            let s = git(version, false).summary();
+            assert_eq!(s.status_mode, plain);
+            assert_eq!(s.hardened_status, plain == StatusMode::Hardened);
+            assert!(!s.unhardened_status_allowed);
+            assert_eq!(
+                git(version, true).summary().unhardened_status_allowed,
+                opted_in == StatusMode::Unhardened
+            );
+        }
+        let missing = Git::detect(None, Path::new("/home/u"), true);
+        assert_eq!(missing.status_mode(), StatusMode::Disabled);
+        assert_eq!(
+            serde_json::to_value(StatusMode::Safe).unwrap(),
+            serde_json::json!("safe")
+        );
+    }
+
+    /// Safe mode's size guard on one file: absent or a small regular file passes; 100 MiB (Git's
+    /// own limit), a symbolic link, a directory or a FIFO does not.
+    #[test]
+    fn an_attributes_file_fits_only_as_a_small_regular_file() {
+        let t = tempfile::tempdir().unwrap();
+        let p = |name: &str| t.path().join(name);
+        assert!(attributes_file_fits(&p("absent")));
+        std::fs::write(p("file"), "x\n").unwrap();
+        assert!(attributes_file_fits(&p("file")));
+        assert!(
+            attributes_file_fits(&p("file/below-a-file")),
+            "below a file: Git reads nothing there"
+        );
+        let big = std::fs::File::create(p("big")).unwrap();
+        big.set_len(MAX_ATTRIBUTES_FILE - 1).unwrap(); // sparse
+        assert!(attributes_file_fits(&p("big")));
+        big.set_len(MAX_ATTRIBUTES_FILE).unwrap();
+        assert!(!attributes_file_fits(&p("big")));
+        std::os::unix::fs::symlink(p("file"), p("link")).unwrap();
+        assert!(!attributes_file_fits(&p("link")));
+        std::fs::create_dir(p("dir")).unwrap();
+        assert!(!attributes_file_fits(&p("dir")));
+        let fifo = std::process::Command::new("mkfifo")
+            .arg(p("fifo"))
+            .status()
+            .unwrap();
+        assert!(fifo.success());
+        assert!(!attributes_file_fits(&p("fifo")));
+    }
+
+    /// The probe's reading of one run: a fetch child in the trace, or an in-process fetch refused
+    /// at the transport; nothing else counts as an attempt.
+    #[test]
+    fn a_lazy_fetch_attempt_is_read_from_the_trace_or_the_refused_transport() {
+        let child = "12:00:00.000000 run-command.c:659 trace: run_command: git -c fetch.negotiationAlgorithm=noop fetch origin --no-tags --stdin\n";
+        assert!(lazy_fetch_attempted(child, ""));
+        assert!(lazy_fetch_attempted(
+            "",
+            "fatal: transport 'file' not allowed\n"
+        ));
+        for (trace, stderr) in [
+            ("", ""),
+            ("trace: built-in: git log -1\n", "fatal: bad object HEAD\n"),
+            (
+                "",
+                "warning: lazy fetching disabled; some objects may not be available\n",
+            ),
+            ("trace: run_command: git prefetch-thing\n", ""),
+            ("trace: exec: git-fetch\n", ""),
+        ] {
+            assert!(!lazy_fetch_attempted(trace, stderr), "{trace:?} {stderr:?}");
+        }
+    }
+
+    /// Only a control that tried to fetch and a run with the variable that did not prove that Git
+    /// honors `GIT_NO_LAZY_FETCH`; everything else fails closed.
+    #[test]
+    fn honoring_needs_a_live_control_and_no_attempt_with_the_variable() {
+        assert!(honors_from(Some(true), Some(false)));
+        for (control, with_variable) in [
+            (Some(true), Some(true)),
+            (Some(false), Some(false)),
+            (None, Some(false)),
+            (Some(true), None),
+            (None, None),
+        ] {
+            assert!(
+                !honors_from(control, with_variable),
+                "{control:?} {with_variable:?}"
+            );
+        }
+    }
+
+    /// Unprobed (or no Git): partial clones are treated as unsafe.
+    #[test]
+    fn an_unprobed_git_does_not_claim_to_honor_no_lazy_fetch() {
+        let git = Git::detect(None, Path::new("/home/u"), false);
+        assert!(!git.honors_no_lazy_fetch() && !git.summary().honors_no_lazy_fetch);
+        let probed = git.with_lazy_fetch_probe(Path::new("/nonexistent"));
+        assert!(!probed.honors_no_lazy_fetch());
     }
 
     #[test]

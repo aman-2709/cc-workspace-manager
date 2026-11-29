@@ -573,7 +573,7 @@ pub fn daemon_policy(
     read.push(session_dir.to_path_buf());
     Policy {
         read,
-        read_write: dirs.all().iter().map(|p| p.to_path_buf()).collect(),
+        read_write: dirs.created().iter().map(|p| p.to_path_buf()).collect(),
         tcp_bind_port: Some(tcp_port),
     }
 }
@@ -971,7 +971,29 @@ mod tests {
             p.read, want,
             "exactly the system paths, roots and session dir"
         );
+        // Default environment: no `$XDG_RUNTIME_DIR`, so the runtime directory falls back into
+        // the state directory, which is then written (created) too.
+        assert_eq!(
+            p.read_write,
+            dirs.created()
+                .iter()
+                .map(|p| p.to_path_buf())
+                .collect::<Vec<_>>()
+        );
         assert_eq!(p.read_write.len(), 4);
+        let with_runtime = crate::paths::Dirs::resolve(
+            &crate::paths::EnvVars {
+                xdg_runtime_dir: Some("/run/user/1000".into()),
+                ..Default::default()
+            },
+            Path::new("/home/u"),
+        );
+        let p2 = daemon_policy(&[], Path::new("/home/u/.claude"), &with_runtime, 8765);
+        assert!(
+            !p2.read_write.contains(&with_runtime.state),
+            "the unused state directory is not writable: {:?}",
+            p2.read_write
+        );
         assert!(!p.read_write.contains(&PathBuf::from("/home/u")));
         assert_eq!(p.tcp_bind_port, Some(8765));
         assert!(broad_read_rules(&p.read, Path::new("/home/u")).is_empty());

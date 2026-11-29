@@ -31,8 +31,18 @@ pub struct ScanOptions {
     pub max_depth: usize,
     pub same_file_system: bool,
     pub home: PathBuf,
+    /// v0.2.2: the XDG user directories ([`super::user_dirs`]): like home, never a project root
+    /// themselves; what lies below them is walked as usual.
+    pub user_dirs: Vec<PathBuf>,
     pub boundaries: Vec<PathBuf>,
     pub fuse_mounts: Vec<PathBuf>,
+}
+
+impl ScanOptions {
+    /// Home and the user directories are never project roots (§4.2): only the folder itself.
+    pub fn never_a_root(&self, dir: &Path) -> bool {
+        dir == self.home || self.user_dirs.iter().any(|d| d == dir)
+    }
 }
 
 impl ScanOptions {
@@ -484,7 +494,7 @@ impl Walker<'_> {
 
         let mut inside_project = frame.inside_project;
         if let Some(symlink) = marker {
-            if frame.path != self.opts.home && (!inside_project || has_git) {
+            if !self.opts.never_a_root(&frame.path) && (!inside_project || has_git) {
                 let hash = dir.marker_hash(std::ffi::OsStr::new(MARKER_NAME), symlink);
                 self.register(&frame.path, hash);
                 inside_project = true;

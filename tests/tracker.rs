@@ -45,6 +45,10 @@ struct Opts {
     claude_dir: Option<PathBuf>,
     /// Ignore rules all projects may keep together (the daemon's limit by default).
     ignore_rules: usize,
+    /// `discovery.exclude` patterns.
+    exclude: Vec<String>,
+    /// The XDG user directories (never project roots).
+    user_dirs: Vec<PathBuf>,
 }
 
 impl Default for Opts {
@@ -54,6 +58,8 @@ impl Default for Opts {
             full_scan: true,
             claude_dir: None,
             ignore_rules: watch::tree::MAX_GITIGNORE_PATTERNS_TOTAL,
+            exclude: vec![],
+            user_dirs: vec![],
         }
     }
 }
@@ -212,10 +218,11 @@ impl Stack {
             };
         let scan = ScanOptions {
             roots: vec![home.to_path_buf()],
-            exclude: vec![],
+            exclude: opts.exclude.clone(),
             max_depth: 10,
             same_file_system: true,
             home: home.to_path_buf(),
+            user_dirs: opts.user_dirs.clone(),
             boundaries: vec![data.to_path_buf()],
             fuse_mounts: vec![],
         };
@@ -253,7 +260,7 @@ impl Stack {
             watch::Settings {
                 roots: vec![home.to_path_buf()],
                 home: home.to_path_buf(),
-                exclude: vec![],
+                exclude: opts.exclude.clone(),
                 boundaries: vec![data.to_path_buf()],
                 fuse_mounts: vec![],
                 max_depth: 10,
@@ -369,6 +376,67 @@ fn env() -> Env {
 
 fn now_clock() -> Arc<FakeClock> {
     Arc::new(FakeClock::new(SystemClock.now()))
+}
+
+/// v0.2.2 (§4.5): projects registered before a user directory or an exclusion applied to them are
+/// removed from ccwm at the first scan after the start that brings the rule; a project inside a
+/// user directory, and every other, stays.
+#[tokio::test]
+async fn projects_that_can_no_longer_be_roots_are_dropped_at_the_next_start() {
+    let _g = inotify_lock().lock().await;
+    let e = env();
+    let downloads = e.home.join("Downloads");
+    marker(&downloads, "# saved from a browser");
+    let inside = e.home.join("Downloads/foo");
+    marker(&inside, "# foo");
+    fs::create_dir(inside.join(".git")).unwrap();
+    let vendored = e.home.join("dev/vendor/lib");
+    marker(&vendored, "# vendored");
+    let app = e.home.join("dev/app");
+    marker(&app, "# app");
+    // An older ccwm (no user directories, no pattern) registered all four.
+    let Some(s) = Stack::start(&e.home, &e.data, now_clock()).await else {
+        return;
+    };
+    for p in [&downloads, &inside, &vendored, &app] {
+        s.wait_registered(p).await;
+    }
+    let kept = [
+        s.by_path(&inside).await.unwrap().id,
+        s.by_path(&app).await.unwrap().id,
+    ];
+    s.stop().await;
+
+    let opts = Opts {
+        user_dirs: vec![downloads.clone()],
+        exclude: vec!["vendor/".into()],
+        ..Opts::default()
+    };
+    let Some(s) = Stack::start_with(&e.home, &e.data, now_clock(), opts).await else {
+        return;
+    };
+    s.wait_scans(1).await;
+    assert!(
+        s.by_path(&downloads).await.is_none(),
+        "the user directory itself"
+    );
+    assert!(
+        s.by_path(&vendored).await.is_none(),
+        "below a new exclusion"
+    );
+    assert_eq!(
+        s.by_path(&inside).await.map(|t| t.id),
+        Some(kept[0].clone())
+    );
+    assert_eq!(s.by_path(&app).await.map(|t| t.id), Some(kept[1].clone()));
+    // Nothing on disk was touched.
+    assert!(downloads.join("CLAUDE.md").is_file() && vendored.join("CLAUDE.md").is_file());
+    // A later scan does not bring them back.
+    let scans = s.status.snapshot().scans_finished;
+    s.tracker.request_refresh();
+    s.wait_scans(scans + 1).await;
+    assert_eq!(s.tracked().await.len(), 2, "{:?}", s.tracked().await);
+    s.stop().await;
 }
 
 #[tokio::test]

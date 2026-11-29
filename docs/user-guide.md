@@ -24,7 +24,7 @@ Anthropic.
 |---|---|---|
 | **Linux x86_64** | everything | the release binary does not run (macOS, Windows and ARM are not supported yet) |
 | **Claude Code** | the sessions ccwm reads (`~/.claude/projects`), the resume command, the live indicator | projects come only from `CLAUDE.md` files; resume commands carry a "`claude` not found" warning |
-| **Git 2.41 or newer** | Git status on each project | projects show without Git state |
+| **Git 2.41 or newer** (2.26–2.40: safe mode) | Git status on each project | with Git 2.26–2.40 (e.g. Ubuntu 22.04's 2.34.1), Git status runs in *safe mode*: it shows as "status unavailable" in repositories that define their own filter drivers (e.g. `git lfs install --local`) or have an attributes file of 100 MiB or more; a notice at the top of the dashboard and `ccwm doctor` say so. Older than 2.26, or no Git: no uncommitted changes are shown, and the header shows "—" for them. On a Git that ignores `GIT_NO_LAZY_FETCH` (upstream before 2.45 without the May 2024 fixes; ccwm checks this itself when it starts), partial clones (`git clone --filter=…`) also show "status unavailable" |
 | **systemd user session** | running ccwm as a service | run it in the foreground (`ccwm serve`) |
 | **jq** | the copy-paste commands of [step 6](#6-turn-on-the-live-session-indicator) (adding the hooks to your Claude Code settings) | edit the settings file by hand ([session-hooks.md](session-hooks.md#turn-it-on)) |
 | **Landlock** (Linux 5.13+; 6.7+ for TCP rules, 6.12+ for scoping) | the filesystem and network sandbox | ccwm runs anyway and reports exactly what is active |
@@ -46,8 +46,8 @@ The release is one static binary (no runtime libraries) plus two scripts.
 
    ```bash
    mkdir ccwm-download && cd ccwm-download
-   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.1/ccwm-0.2.1-x86_64-unknown-linux-musl.tar.gz
-   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.1/SHA256SUMS
+   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.2/ccwm-0.2.2-x86_64-unknown-linux-musl.tar.gz
+   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.2/SHA256SUMS
    ```
 
 2. Check the download:
@@ -59,7 +59,7 @@ The release is one static binary (no runtime libraries) plus two scripts.
    Expected:
 
    ```
-   ccwm-0.2.1-x86_64-unknown-linux-musl.tar.gz: OK
+   ccwm-0.2.2-x86_64-unknown-linux-musl.tar.gz: OK
    ```
 
    Anything other than `OK` means the file is damaged or not the one released: delete it and download again.
@@ -69,17 +69,17 @@ The release is one static binary (no runtime libraries) plus two scripts.
 3. Unpack and install:
 
    ```bash
-   tar -xzf ccwm-0.2.1-x86_64-unknown-linux-musl.tar.gz
-   cd ccwm-0.2.1-x86_64-unknown-linux-musl
+   tar -xzf ccwm-0.2.2-x86_64-unknown-linux-musl.tar.gz
+   cd ccwm-0.2.2-x86_64-unknown-linux-musl
    scripts/install.sh
    ```
 
    Expected (with your own home directory):
 
    ```
-   Installed /home/you/.local/bin/ccwm (ccwm 0.2.1)
+   Installed /home/you/.local/bin/ccwm (ccwm 0.2.2)
    Installed /home/you/.config/systemd/user/ccwm.service
-   ccwm 0.2.1 (running). Open the dashboard with `ccwm open`.
+   ccwm 0.2.2 (running). Open the dashboard with `ccwm open`.
    It starts when you log in. To start it at boot, before you log in, enable lingering: `loginctl enable-linger you` (may need administrator authorization).
    Next: ccwm open
    ```
@@ -159,7 +159,7 @@ Expected, roughly:
 
 ```
 systemd: ccwm.service active (enabled)
-ccwm daemon 0.2.1 (commit …) running, port 8765, up 2m
+ccwm daemon 0.2.2 (commit …) running, port 8765, up 2m
   discovery: idle, last scan 2026-11-27 09:00:11, next scan 2026-11-27 09:10:11
   monitoring: inotify, 46 watches (budget 16384), projects: 25 watched, 0 partly watched, 0 polled
   git: /usr/bin/git 2.43.0 (hardened status: true)
@@ -377,7 +377,10 @@ path, and three labeled sections:
 - **Files**: when the project last changed, and the file. "about 2 days ago" means the time was estimated
   from file times at a scan, not seen live (hover over it for the exact time).
 - **Git**: branch · status (for example `main · 2 modified`), then the latest commit's subject; "Not a Git
-  repository" otherwise.
+  repository" otherwise. "status unavailable" means ccwm did not run Git status for this project (with
+  Git older than 2.41, see [Requirements](#1-requirements)); **Details** says why. While any project's
+  status is unavailable, the "with uncommitted changes" count at the top shows "—" (point at it for how
+  many).
 - **Claude**: the latest session's title and when it was last active, then the number of recorded sessions
   ("24 recorded sessions"); "No Claude Code sessions yet" otherwise.
 
@@ -394,6 +397,10 @@ cd -- '/home/you/dev/my-project' && claude --resume <session-id>
 
 **Copy** it (or **Copy resume** on the card or table row) and paste it into a terminal. ccwm never runs it.
 
+**Theme.** The dashboard is dark by default. **Theme** in the header switches to Light or System (follows your
+desktop); your choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
+chosen get.
+
 **Privacy mode.** **Privacy: off/on** in the header hides paths, user names, remote URLs, session titles,
 prompts and resume commands. The server removes them before they reach the browser, so they are not just
 hidden on screen. Use it when you share your screen. The default for new browsers is in Settings.
@@ -408,7 +415,13 @@ from ccwm's index now. Nothing on disk changes.
 
 **Settings.** Roots, exclusions, scan interval, theme, privacy default, the indicator's options, and more.
 Some apply at once, the rest after `ccwm restart` (the page says which). All keys:
-[configuration.md](configuration.md).
+[configuration.md](configuration.md). An exclusion also removes the projects already found below it, after
+the restart (nothing on disk changes).
+
+**Downloads, Desktop and the other user folders** are never projects themselves: a `CLAUDE.md` saved into
+`~/Downloads` is ignored, while a repository or project folder *inside* `~/Downloads` is found as usual.
+ccwm uses the names your desktop gave these folders (`~/.config/user-dirs.dirs`, read at start). A
+`~/Downloads` project found by a version before 0.2.2 disappears after the restart that updates ccwm.
 
 **Rescan now.** **Scan now** in the dashboard, or `ccwm scan` in a terminal.
 
@@ -433,15 +446,35 @@ From the unpacked release folder (or the repository):
 | Command | Removes | Keeps |
 |---|---|---|
 | `scripts/uninstall.sh` | the service and `~/.local/bin/ccwm` | your ccwm settings and index |
-| `scripts/uninstall.sh --purge` | the above, then, after you type `yes`: `~/.config/ccwm`, `~/.local/share/ccwm`, `~/.local/state/ccwm`, `$XDG_RUNTIME_DIR/ccwm` | nothing of ccwm's |
+| `scripts/uninstall.sh --purge` | the above, then, after you type `yes`: `~/.config/ccwm`, `~/.local/share/ccwm`, `$XDG_RUNTIME_DIR/ccwm` (and `~/.local/state/ccwm`, which versions before 0.2.2 created empty) | nothing of ccwm's |
 
 Expected for the plain uninstall (ccwm's own lines):
 
 ```
 Removed /home/you/.config/systemd/user/ccwm.service
-Your ccwm data is kept (/home/you/.config/ccwm, /home/you/.local/share/ccwm, /home/you/.local/state/ccwm). `ccwm service uninstall --purge` deletes it.
+Your ccwm data is kept (/home/you/.config/ccwm, /home/you/.local/share/ccwm). `ccwm service uninstall --purge` deletes it.
 Removed /home/you/.local/bin/ccwm
 ```
+
+With `--purge` it lists exactly the folders it found, then waits for you (ccwm's own lines; your answer
+after the prompt):
+
+```
+Removed /home/you/.config/systemd/user/ccwm.service
+This deletes ccwm's data (configuration, database, runtime files):
+  /home/you/.config/ccwm
+  /home/you/.local/share/ccwm
+  /run/user/1000/ccwm
+Your projects and Claude Code sessions are not touched. Type 'yes' to continue: yes
+Deleted /run/user/1000/ccwm
+Deleted /home/you/.local/share/ccwm
+Deleted /home/you/.config/ccwm
+Removed /home/you/.local/bin/ccwm
+```
+
+Anything but `yes` (including just Enter) deletes nothing: the service and the binary are removed, your data
+stays, and the script exits with an error. `scripts/uninstall.sh --help` (and `scripts/install.sh --help`)
+prints what the script does and its options.
 
 The middle line names `ccwm service uninstall --purge`, but the plain `scripts/uninstall.sh` has just
 removed `~/.local/bin/ccwm`, so that command is gone. To delete the kept data later, use the `ccwm` from the
@@ -451,7 +484,7 @@ unpacked release folder:
 ./ccwm service uninstall --purge     # asks before deleting; the service is already gone
 ```
 
-or delete the four folders listed in the table yourself.
+or delete the folders listed in the table yourself.
 
 Your projects and Claude Code's sessions are never touched either way. If you added the hooks, remove them
 too ([step 6](#turn-it-off)); until then they do nothing, silently.

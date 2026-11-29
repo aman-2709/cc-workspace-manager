@@ -63,10 +63,13 @@ const {
 const storage = (v) => ({ getItem: (k) => (k === PREFS_KEY ? v : null) });
 
 test("view and theme preferences are read defensively", () => {
-  assert.deepStrictEqual(readPrefs(storage(null)), { view: "cards", theme: "system", privacy: null });
+  // v0.2.2: dark until this browser chooses; an explicit "system" (or light) is kept.
+  assert.deepStrictEqual(readPrefs(storage(null)), { view: "cards", theme: "dark", privacy: null });
+  assert.deepStrictEqual(readPrefs(storage('{"theme":"system"}')), { view: "cards", theme: "system", privacy: null });
+  assert.deepStrictEqual(readPrefs(storage('{"theme":"light"}')), { view: "cards", theme: "light", privacy: null });
   assert.deepStrictEqual(readPrefs(storage('{"view":"table","theme":"dark","privacy":true}')), { view: "table", theme: "dark", privacy: true });
-  assert.deepStrictEqual(readPrefs(storage('{"view":"<img>","theme":"neon","privacy":"yes"}')), { view: "cards", theme: "system", privacy: null });
-  assert.deepStrictEqual(readPrefs(storage("{")), { view: "cards", theme: "system", privacy: null });
+  assert.deepStrictEqual(readPrefs(storage('{"view":"<img>","theme":"neon","privacy":"yes"}')), { view: "cards", theme: "dark", privacy: null });
+  assert.deepStrictEqual(readPrefs(storage("{")), { view: "cards", theme: "dark", privacy: null });
 });
 
 test("buildQuery encodes search, sort and filters and nothing else", () => {
@@ -183,7 +186,7 @@ test("git summaries never invent values", () => {
   assert.strictEqual(gitSummary({ state: "ok", branch: "main", staged: 0, modified: 0, untracked: 0 }), "main: clean");
   assert.strictEqual(gitSummary({ state: "ok", branch: "main", staged: 1, modified: 2, untracked: 3, ahead: 1 }), "main: 1 staged, 2 modified, 3 untracked, 1 ahead");
   assert.strictEqual(gitSummary({ state: "ok", detached: true, staged: 0, modified: 0, untracked: 0 }), "detached HEAD: clean");
-  assert.match(gitSummary({ state: "status_disabled_old_git", branch: "dev" }), /dev: status disabled, Git too old/);
+  assert.strictEqual(gitSummary({ state: "status_disabled_old_git", branch: "dev" }), "dev: status unavailable");
   assert.match(gitSummary({ state: "unsafe_repository" }), /safe\.directory/);
   assert.strictEqual(gitSummary({ state: "partial_clone", branch: "main" }), "main: Git status unavailable (partial clone)");
   assert.strictEqual(gitSummary({ state: "partial_clone" }), "Git status unavailable (partial clone)");
@@ -549,7 +552,10 @@ test("Git in two parts: branch · status on cards, branch: status elsewhere (unc
   assert.strictEqual(gitLine(null), "Git not checked yet");
   assert.strictEqual(gitLine({ state: "partial_clone" }), "Git status unavailable (partial clone)");
   assert.strictEqual(gitLine({ state: "partial_clone", branch: "dev" }), "dev · Git status unavailable (partial clone)");
-  assert.strictEqual(gitLine({ state: "status_disabled_old_git" }), "? · status disabled, Git too old to harden");
+  for (const state of ["status_disabled_old_git", "status_disabled_local_filters", "status_disabled_attributes_file"]) {
+    assert.strictEqual(gitLine({ state }), "? · status unavailable", state);
+    assert.strictEqual(gitLine({ state, branch: "main" }), "main · status unavailable", state);
+  }
   for (const state of ["git_missing", "unsafe_repository", "timeout", "error"]) {
     assert.strictEqual(gitLine({ state, branch: "main" }), gitSummary({ state, branch: "main" }), `${state} names no branch`);
   }
@@ -743,4 +749,61 @@ test("the activity badge: an underlined button, its tooltip on hover, keyboard f
   assert.match(css, /\.has-tip \{ border-bottom: 1px dotted var\(--muted\);/, "dotted underline");
   assert.match(css, /button\.has-tip \{ background: none; border-width: 0 0 1px;/, "the button keeps the text's look");
   assert.match(css, /\.tip \{[^}]*white-space: pre-line/, "two lines");
+});
+
+// ---- v0.2.2: Git older than 2.41 -----------------------------------------------------------------
+const {
+  gitUnavailableReason, gitNotice, uncommittedStat, gitLine: gitLine22,
+} = require("../../web/app.js");
+
+test("the old-Git limitation is said once: short card text, the reason only in the details", () => {
+  for (const state of ["status_disabled_old_git", "status_disabled_local_filters", "status_disabled_attributes_file", "partial_clone_no_lazy_fetch"]) {
+    const line = gitLine22({ state, branch: "main" });
+    assert.ok(line.length <= "main · status unavailable".length, `${state}: the card line stays short`);
+    assert.ok(!/2\.4|too old|filter|attributes/i.test(line), `${state}: no explanation on the card`);
+    assert.ok(gitUnavailableReason({ state }), `${state}: the details say why`);
+  }
+  assert.match(gitUnavailableReason({ state: "status_disabled_attributes_file" }), /^Attributes file too large for safe mode/);
+  assert.match(gitUnavailableReason({ state: "status_disabled_local_filters" }), /own Git configuration defines filter drivers/);
+  for (const g of [null, { state: "ok" }, { state: "partial_clone" }, { state: "status_disabled_unsafe_config" }, { state: "not_git" }]) {
+    assert.strictEqual(gitUnavailableReason(g), null, JSON.stringify(g));
+  }
+});
+
+test("the Git notice names the version and the mode, and says nothing for hardened Git", () => {
+  const safe = gitNotice({ version: "2.34.1", status_mode: "safe" });
+  assert.match(safe.summary, /Git 2\.34\.1 is older than 2\.41: Git status runs in safe mode/);
+  assert.ok(safe.details.some((d) => /keep your distribution's Git updated/.test(d)));
+  assert.ok(safe.details.some((d) => /2\.41 or later/.test(d)));
+  assert.match(gitNotice({ version: "2.25.1", status_mode: "disabled" }).summary, /unavailable for every project/);
+  assert.match(gitNotice({ version: "2.39.0", status_mode: "unhardened" }).summary, /unhardened/);
+  assert.strictEqual(gitNotice({ version: "2.43.0", status_mode: "hardened" }), null);
+  assert.strictEqual(gitNotice({ version: null, status_mode: "disabled" }), null, "no Git: the cards say so");
+  assert.strictEqual(gitNotice(null), null);
+});
+
+test("a Git that ignores GIT_NO_LAZY_FETCH is named once, in every mode", () => {
+  const line = /Partial clones: status unavailable on this Git \(it ignores GIT_NO_LAZY_FETCH/;
+  const hardened = gitNotice({ version: "2.44.0", status_mode: "hardened", honors_no_lazy_fetch: false });
+  assert.match(hardened.summary, /Git 2\.44\.0 ignores GIT_NO_LAZY_FETCH/);
+  assert.ok(hardened.details.some((d) => line.test(d)));
+  const safe = gitNotice({ version: "2.34.1", status_mode: "safe", honors_no_lazy_fetch: false });
+  assert.match(safe.summary, /safe mode/);
+  assert.strictEqual(safe.details.filter((d) => line.test(d)).length, 1);
+  const honoring = gitNotice({ version: "2.40.2", status_mode: "safe", honors_no_lazy_fetch: true });
+  assert.ok(!honoring.details.some((d) => line.test(d)));
+  assert.strictEqual(gitNotice({ version: "2.45.0", status_mode: "hardened", honors_no_lazy_fetch: true }), null);
+  assert.strictEqual(gitNotice({ version: "2.43.0", status_mode: "hardened" }), null, "an older daemon: no guess");
+  assert.match(gitUnavailableReason({ state: "partial_clone_no_lazy_fetch" }), /^Partial clone on a Git that ignores GIT_NO_LAZY_FETCH/);
+});
+
+test("uncommitted changes show '—' while any status is unknown, never a misleading count", () => {
+  assert.deepStrictEqual(uncommittedStat({ uncommitted_changes: 0, uncommitted_unknown: 0 }), { text: "0", title: undefined });
+  assert.deepStrictEqual(uncommittedStat({ uncommitted_changes: 3 }), { text: "3", title: undefined }, "an older daemon");
+  const none = uncommittedStat({ uncommitted_changes: 0, uncommitted_unknown: 97 });
+  assert.strictEqual(none.text, "—");
+  assert.strictEqual(none.title, "Not known: Git status is unavailable for 97 projects.");
+  const some = uncommittedStat({ uncommitted_changes: 2, uncommitted_unknown: 1 });
+  assert.strictEqual(some.text, "—");
+  assert.strictEqual(some.title, "Not known exactly: at least 2; Git status is unavailable for 1 project.");
 });

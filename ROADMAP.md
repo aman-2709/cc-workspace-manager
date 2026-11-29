@@ -5,7 +5,7 @@ ends with `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D 
 ROADMAP.md + CLAUDE.md updated; one local commit; a report; then **wait for go-ahead** (M1 was pre-approved to
 start immediately; later milestones are not).
 
-Current position: **v0.2.0 is released** (tag `v0.2.0`, annotated, at `9f997b8`; the GitHub release "ccwm v0.2.0" published 2026-11-28; the repository is public; `origin/main` at `405d105`, all seen 2026-11-28 with `gh` and `git ls-remote`). **v0.2.1** (cards and release packaging, below) is built and **uncommitted**, for the maintainer's review.
+Current position: **v0.2.0 is released** (tag `v0.2.0`, annotated, at `9f997b8`; the GitHub release "ccwm v0.2.0" published 2026-11-28; the repository is public; `origin/main` at `405d105`, all seen 2026-11-28 with `gh` and `git ls-remote`). **v0.2.1** is committed and tagged (`v0.2.1`). **v0.2.2** (older Git, user folders, below) is built and **uncommitted**, for the maintainer's review.
 
 ---
 
@@ -381,7 +381,37 @@ After v0.1.1:
   retention, troubleshooting wording; REQUIREMENTS.md §4.5, §9, Appendix A; CHANGELOG 0.2.1; version 0.2.1
 - [x] fmt / clippy / test (Landlock ABI 8, inotify required) / node / cargo-deny green; real browser on a synthetic
   daemon (ARCHITECTURE.md §13o)
-- [ ] **Maintainer:** review (choices: ARCHITECTURE.md §14 "v0.2.1"); commit, push, CI, tag 0.2.1, release
+- [x] **Maintainer:** committed (`1f59740`), tagged `v0.2.1`
+
+## v0.2.2 — older Git, user folders (maintainer request 2026-11-29; built, uncommitted)
+
+Found testing v0.2.1 on a second machine (Ubuntu 22.04, Git 2.34.1).
+
+- [x] **Safe mode for Git 2.26–2.40** (REQUIREMENTS.md §6): one `config --show-scope --get-regexp '^filter\.'`
+  read; any repository-scoped `filter.*` key ⇒ `status_disabled_local_filters`; every global driver nulled; the
+  attributes size guard (CVE-2022-23521 trigger: `info/attributes`, top-level and tracked `.gitattributes`,
+  ≥ 100 MiB or not regular ⇒ `status_disabled_attributes_file`); `core.fsmonitor=` (empty) for every version
+- [x] **Proven** (ARCHITECTURE.md §12, §13p): `tests/git.rs` parameterized by `CCWM_TEST_GIT`; 22/22 against
+  upstream Git 2.26.0, 2.34.1 and 2.40.1 built from source (`scripts/build-old-git.sh`) and the system 2.43.0;
+  safe-mode tests (scope rule, size guard, `strace` exec allowlist); mutations caught; CI job `git-safe-mode`
+  (2.34.1)
+- [x] UI: one Git notice in the header banner area, `ccwm doctor` ("safe mode"), `ccwm status` (`status:`);
+  cards "status unavailable", the reason in Details; "with uncommitted changes" "—" + tooltip
+  (`uncommitted_unknown` in `/stats`)
+- [x] Home and the XDG user folders (`user-dirs.dirs`, English fallback) never project roots, the folder itself
+  only; `user_folder` unassigned reason; projects that can no longer be roots (that, or below an exclusion)
+  dropped at the next reconciliation like Forget, logged once
+- [x] REQUIREMENTS.md §4.2, §4.3, §4.5, §6, §9, §16, §17, Appendix A; SECURITY.md; user guide, discovery,
+  configuration; CHANGELOG 0.2.2; version 0.2.2
+- [x] Follow-ups (2026-11-29): `--purge` example in the user guide §9; the unused state directory is no longer
+  created (only as the runtime fallback's parent; not writable otherwise; purged when present); CHANGELOG 0.2.1
+  dated; `-h`/`--help` and usage errors (exit 2) for `install.sh`/`uninstall.sh`; `ls-files` in test 5's exec
+  allowlist
+- [x] `GIT_NO_LAZY_FETCH` (2026-11-29): an offline probe at start; on a Git that ignores it, partial clones get
+  neither `status` nor `log` (`partial_clone_no_lazy_fetch`) in every mode; no allowlist exception left; test 5
+  against `CCWM_TEST_GIT` (2.26.0, 2.34.1, 2.40.1, system), also in CI's `git-safe-mode` job
+- [ ] **Maintainer:** review (choices: ARCHITECTURE.md §14 "v0.2.2"); commit, push, CI (the new `git-safe-mode`
+  job is unrun), tag 0.2.2, release; optionally `ccwm doctor` and the dashboard on the Ubuntu 22.04 machine
 
 ---
 

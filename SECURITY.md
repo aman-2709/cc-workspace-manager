@@ -125,11 +125,11 @@ within 5 s is disconnected: a client that stops reading cannot hold its socket o
 (v0.1.0 review I3).
 
 **Git (REQUIREMENTS.md §6).** Only allowlisted read commands run: `--version`, `rev-parse`,
-`config --get-regexp` (filter drivers; promisor remotes after a failed `status`) / `config --get`,
-`status --porcelain=v2`, `log -1`. Each runs without a shell, with an empty environment plus `PATH`,
+`config --get-regexp` (filter drivers, with `--show-scope` in safe mode; promisor remotes after a
+failed `status`) / `config --get`, `status --porcelain=v2`, `log -1`, and in safe mode `ls-files`. Each runs without a shell, with an empty environment plus `PATH`,
 `HOME`, `LC_ALL=C`, `GIT_TERMINAL_PROMPT=0`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_OPTIONAL_LOCKS=0`,
 `GIT_ALLOW_PROTOCOL=` (empty) and `GIT_NO_LAZY_FETCH=1`, a 5 s timeout that kills the whole process
-group, at most 4 at a time, and the flags `--no-pager --no-optional-locks -c core.fsmonitor=false
+group, at most 4 at a time, and the flags `--no-pager --no-optional-locks -c core.fsmonitor=
 -c core.untrackedCache=false -c core.hooksPath=/dev/null -c protocol.allow=never` plus
 `-c protocol.<name>.allow=never` for `ext`, `ssh`, `file`, `git`, `http` and `https`. These flags
 are mitigations, **not a sandbox**, and not the only line of defense: the Landlock ruleset (no
@@ -140,8 +140,8 @@ vector executes without the mitigation):
 
 | Repository-controlled configuration | Reached by our commands? | Mitigation |
 |---|---|---|
-| `core.fsmonitor` | yes (`status`) | `-c core.fsmonitor=false` |
-| clean/smudge/process filters via `.gitattributes`, `.git/info/attributes`, global attributes | yes (`status` re-hashing stat-dirty files) | `--attr-source=<empty tree>` **and** nulling every filter driver of every scope (`-c filter.<name>.clean= …`) |
+| `core.fsmonitor` | yes (`status`) | `-c core.fsmonitor=` (empty, v0.2.2: before Git 2.36 the value is a hook path, and `false` made Git run a program named `false`; seen with `strace` on 2.34.1) |
+| clean/smudge/process filters via `.gitattributes`, `.git/info/attributes`, global attributes | yes (`status` re-hashing stat-dirty files) | `--attr-source=<empty tree>` **and** nulling every filter driver of every scope (`-c filter.<name>.clean= …`); with Git older than 2.41.0, safe mode (below) |
 | a filter driver whose name `-c` cannot carry back **byte for byte**: not valid UTF-8 (v0.1.0 review H1: a lossy conversion built the override for another name and the real driver ran), containing `=` (Git splits `-c` at the first `=`) or a control character, or empty | yes | worktree status is **not run** for that repository (`status_disabled_unsafe_config`, fail closed). The rule: when a name cannot be represented exactly, refuse; never approximate. Tested with driver names of arbitrary bytes, each with a control run |
 | `include.path` / `includeIf` pulling in any of these | yes | the same overrides (`-c` wins over included files; drivers are enumerated with includes resolved) |
 | `log.showSignature` + `gpg.program` (signature verification runs a program) | yes (`log -1`) | `--no-show-signature` |
@@ -153,8 +153,63 @@ vector executes without the mitigation):
 | `trace2.*Target` | not from repository config (Git reads trace2 settings only from system/global config and the environment) | the environment is empty; system config is not read |
 | `core.worktree` pointing elsewhere | reads only; Landlock limits what can be read | — |
 
-With Git older than 2.41.0 (no `--attr-source`), worktree status is disabled unless you opt in with
-`git.allow_unhardened_status = true`. A repository Git refuses (`safe.directory`, dubious ownership)
+**Git older than 2.41.0: safe mode (v0.2.2).** Without `--attr-source`, Git reads the work tree's
+`.gitattributes`, so an attribute there can select any filter driver the configuration defines. From
+Git 2.26.0 (the first with `git config --show-scope`) ccwm runs worktree status in *safe mode*. Before
+each `status` it reads the filter keys with their scopes (`git config -z --show-scope --get-regexp
+'^filter\.'`: reading config never executes anything; includes and `includeIf` are resolved, and an
+included file reports the scope of the file that includes it), and:
+
+- it runs **no** status in a repository whose own configuration — local or worktree scope, or a file
+  either includes — has any `filter.*` key, even one that names no command
+  (`status_disabled_local_filters`, "status unavailable");
+- it nulls every driver of your own (global) configuration, as the hardened mode does: selected by a
+  worktree `.gitattributes`, `.git/info/attributes` or the global attributes file, none runs (tested);
+- it runs no status when an attributes file Git would read — `info/attributes` of the common Git
+  directory, the top-level `.gitattributes`, every **tracked** `.gitattributes` (listed from the index by
+  `git ls-files -z --full-name -- ':(top,glob)**/.gitattributes'`, which parses no attributes) — is
+  100 MiB or larger, or is not a regular file (a symbolic link, a FIFO, a directory)
+  (`status_disabled_attributes_file`, "attributes file too large for safe mode"). This closes the known
+  trigger of CVE-2022-23521 (integer overflows in Git's attributes parser, heap reads and writes; fixed
+  in Git 2.39.1 and in backports such as 2.34.6 and Ubuntu 22.04's `1:2.34.1-1ubuntu1.6`, which report
+  the old version number, so ccwm cannot tell a patched Git from an unpatched one). 100 MiB is the
+  limit Git itself applies since that fix.
+
+Everything else in this section applies unchanged. Verified (v0.2.2): the whole Git test suite
+(`tests/git.rs`: test 4 with every vector above and its control, the safe-mode tests, and an `strace`
+check that every program the inspection starts is that Git itself, running an allowlisted subcommand)
+against upstream Git 2.26.0, 2.34.1 and 2.40.1 built from source (`scripts/build-old-git.sh`, run with
+`CCWM_TEST_GIT=<path>`). Distribution builds (Ubuntu's patched 2.34.1) were not run. **Residual risks
+of safe mode**, plainly:
+
+- An **untracked** `.gitattributes` below the top level (next to tracked files) is not size-checked.
+- ccwm cannot defend against other bugs in an unpatched Git binary. Keep your distribution's Git
+  updated (Ubuntu 22.04's current `git` package is patched).
+- A configuration or attributes file changed between ccwm's check and the `status` it allows is not
+  seen. Winning that race needs code already running as you; the hardened mode has the same gap for
+  `.git/info/attributes`.
+- (Closed in v0.2.2, see below:) a Git that ignores `GIT_NO_LAZY_FETCH` would start a `git fetch`
+  child from `status` and `log` in a partial clone.
+
+**Git that ignores `GIT_NO_LAZY_FETCH` (v0.2.2).** Upstream Git honors it from 2.45.0 and in the
+maintenance releases 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 and 2.44.1; earlier releases ignore it, and
+distribution builds may carry the fix under their old number (Ubuntu 24.04's 2.43.0 does, from
+`1:2.43.0-1ubuntu7.1`). Such a Git starts a lazy `git fetch` child from `status` and `log` in a partial
+clone: the transport blocks stop it before any transport runs, but it is a program outside the
+allowlist. So the daemon **probes once at start**, offline and inside its sandbox, whether its Git
+honors the variable (a hand-written promisor repository in a private directory, `git log -1` with and
+without the variable under `GIT_TRACE`, an empty `PATH`/`GIT_EXEC_PATH` so even an attempted fetch child
+is never executed; anything unexpected counts as "ignores"). Where it does not, a partial clone
+(`extensions.partialClone`, `remote.<name>.promisor` or `remote.<name>.partialCloneFilter`, read with
+`config --get-regexp`, which executes nothing) gets neither `status` nor `log`: "status unavailable"
+(`partial_clone_no_lazy_fetch`), and `ccwm doctor` says "partial clones: status unavailable on this Git".
+This holds in every status mode. Security acceptance test 5 (no program outside the allowlist, no
+outbound connection) passes with the daemon running the system Git 2.43.0 and upstream 2.26.0, 2.34.1
+and 2.40.1, with no exception for any of them.
+
+With Git older than 2.26.0, worktree status is disabled. `git.allow_unhardened_status = true` re-enables
+it there and also turns safe mode's two refusals off on 2.26–2.40 (every driver is still nulled). A
+repository Git refuses (`safe.directory`, dubious ownership)
 is reported, never overridden. Remote URLs are stored and shown without credentials: userinfo is
 removed, also in the scp-like form (`user:password@host:path`) and when a password holds an unescaped
 `/`; a `scheme://` URL also loses its query and fragment. When it is unclear whether the text before an

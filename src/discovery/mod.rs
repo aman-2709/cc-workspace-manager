@@ -6,4 +6,5 @@ pub mod exclusions;
 pub mod mounts;
 pub mod resolve;
 pub mod status;
+pub mod user_dirs;
 pub mod walk;

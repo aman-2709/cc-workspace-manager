@@ -369,6 +369,10 @@ pub struct StatCounts {
     pub dormant: u64,
     pub unknown: u64,
     pub dirty: u64,
+    /// v0.2.2: projects whose uncommitted changes are not known — Git status not run (old Git,
+    /// refused, failed, partial clone), Git missing, or not checked yet; projects that are not
+    /// Git repositories are known to have none.
+    pub dirty_unknown: u64,
     pub missing: u64,
     /// Indexed sessions of the present, non-ignored projects.
     pub sessions: u64,
@@ -393,6 +397,8 @@ pub fn stat_counts(
                     count(*) FILTER (WHERE p.missing_since IS NULL
                         AND coalesce(g.staged, 0) + coalesce(g.modified, 0) + coalesce(g.untracked, 0) > 0),
                     count(*) FILTER (WHERE p.missing_since IS NOT NULL),
+                    count(*) FILTER (WHERE p.missing_since IS NULL
+                        AND (g.project_id IS NULL OR (g.state <> 'not_git' AND g.staged IS NULL))),
                     sum(p.session_count) FILTER (WHERE p.missing_since IS NULL)
              {PROJECT_JOINS} WHERE i.canonical_path IS NULL"
         ),
@@ -407,7 +413,8 @@ pub fn stat_counts(
                 unknown: n(r.get(5)?),
                 dirty: n(r.get(6)?),
                 missing: n(r.get(7)?),
-                sessions: n(r.get(8)?),
+                dirty_unknown: n(r.get(8)?),
+                sessions: n(r.get(9)?),
             })
         },
     )

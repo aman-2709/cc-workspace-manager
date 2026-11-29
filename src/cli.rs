@@ -562,6 +562,23 @@ pub(crate) fn when(v: &serde_json::Value, path: &str) -> String {
         )
 }
 
+/// How worktree Git status runs, from the service status's `git` (v0.2.2 `status_mode`; an older
+/// daemon reports only `hardened_status`).
+fn git_status_mode(git: &serde_json::Value) -> &'static str {
+    use serde_json::Value;
+    match (
+        git.get("status_mode").and_then(Value::as_str),
+        git.get("hardened_status").and_then(Value::as_bool),
+    ) {
+        (Some("hardened"), _) | (None, Some(true)) => "hardened",
+        (Some("safe"), _) => "safe mode",
+        (Some("unhardened"), _) => "UNHARDENED",
+        (Some("disabled"), _) => "disabled",
+        (None, Some(false)) => "not hardened",
+        _ => "unknown",
+    }
+}
+
 /// Human-readable summary of `service.status` (systemd state arrives with `ccwm start`, M4).
 pub fn format_status(v: &serde_json::Value) -> String {
     let mut out = String::new();
@@ -602,10 +619,10 @@ pub fn format_status(v: &serde_json::Value) -> String {
         "ignore_rules_limited",
     )));
     out.push_str(&format!(
-        "  git: {} {} (hardened status: {})\n",
+        "  git: {} {} (status: {})\n",
         s(v, "/git/program"),
         s(v, "/git/version"),
-        s(v, "/git/hardened_status")
+        git_status_mode(&v["git"])
     ));
     out.push_str(&format!(
         "  claude: {} {} (resume supported: {})\n",
@@ -1048,13 +1065,28 @@ fn service_uninstall(purge: bool) -> Result<()> {
             "note: the user manager still knows ccwm.service from another location (not installed by ccwm); left alone"
         );
     }
+    // The folders that exist (the state folder only where an older version or the runtime
+    // fallback created it).
+    let present: Vec<String> = dirs
+        .all()
+        .iter()
+        .filter(|d| std::fs::symlink_metadata(d).is_ok())
+        .map(|d| d.display().to_string())
+        .collect();
     if !purge {
-        outln!(
-            "Your ccwm data is kept ({}, {}, {}). `ccwm service uninstall --purge` deletes it.",
-            dirs.config.display(),
-            dirs.data.display(),
-            dirs.state.display()
-        );
+        let kept = dirs
+            .all()
+            .iter()
+            .filter(|d| **d != dirs.runtime.as_path())
+            .filter(|d| std::fs::symlink_metadata(d).is_ok())
+            .map(|d| d.display().to_string())
+            .collect::<Vec<_>>();
+        if !kept.is_empty() {
+            outln!(
+                "Your ccwm data is kept ({}). `ccwm service uninstall --purge` deletes it.",
+                kept.join(", ")
+            );
+        }
         return Ok(());
     }
     if !wait_until_stopped(&dirs, SERVICE_STOP_WAIT) {
@@ -1062,13 +1094,13 @@ fn service_uninstall(purge: bool) -> Result<()> {
             "a ccwm daemon is still running (outside systemd?); stop it before purging its data",
         ));
     }
-    let list: Vec<String> = dirs
-        .all()
-        .iter()
-        .map(|d| format!("  {}", d.display()))
-        .collect();
+    if present.is_empty() {
+        outln!("No ccwm data found: nothing to delete.");
+        return Ok(());
+    }
+    let list: Vec<String> = present.iter().map(|d| format!("  {d}")).collect();
     let prompt = format!(
-        "This deletes ccwm's configuration, database and state:\n{}\nYour projects and Claude Code sessions are not touched.",
+        "This deletes ccwm's data (configuration, database, runtime files):\n{}\nYour projects and Claude Code sessions are not touched.",
         list.join("\n")
     );
     if !systemd::confirm(&prompt, &mut std::io::stdin().lock()) {
@@ -1268,6 +1300,38 @@ mod status_tests {
             "EPIPE"
         );
         assert_eq!(output_error_status(&Error::from(ErrorKind::StorageFull)), 1);
+    }
+
+    /// v0.2.2: the Git line names the status mode (a daemon before 0.2.2 reports only whether
+    /// status is hardened).
+    #[test]
+    fn status_text_names_the_git_status_mode() {
+        let line = |git: serde_json::Value| {
+            format_status(&serde_json::json!({ "git": git }))
+                .lines()
+                .find(|l| l.trim_start().starts_with("git:"))
+                .unwrap()
+                .to_string()
+        };
+        for (mode, want) in [
+            ("hardened", "(status: hardened)"),
+            ("safe", "(status: safe mode)"),
+            ("unhardened", "(status: UNHARDENED)"),
+            ("disabled", "(status: disabled)"),
+        ] {
+            let l = line(
+                serde_json::json!({"program": "/usr/bin/git", "version": "2.34.1", "status_mode": mode}),
+            );
+            assert!(l.ends_with(want), "{mode}: {l}");
+        }
+        let old_daemon = line(serde_json::json!({"version": "2.43.0", "hardened_status": true}));
+        assert!(old_daemon.ends_with("(status: hardened)"), "{old_daemon}");
+        let old_daemon = line(serde_json::json!({"version": "2.34.1", "hardened_status": false}));
+        assert!(
+            old_daemon.ends_with("(status: not hardened)"),
+            "{old_daemon}"
+        );
+        assert!(line(serde_json::json!(null)).ends_with("(status: unknown)"));
     }
 
     #[test]

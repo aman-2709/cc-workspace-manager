@@ -128,8 +128,10 @@ impl Default for ActivityConfig {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct GitConfig {
-    /// Run worktree `git status` even when Git is too old (< 2.41.0) to pass `--attr-source`,
-    /// i.e. without the filter-driver protection of §6. Off by default.
+    /// With Git older than 2.41.0 (no `--attr-source`): run worktree `git status` in every
+    /// repository — on 2.26–2.40 without safe mode's refusals, below 2.26 at all (every filter
+    /// driver is still nulled; REQUIREMENTS.md §6). Off by default; `ccwm doctor` and the
+    /// dashboard's Git notice warn while it takes effect. No effect with Git 2.41.0 or later.
     pub allow_unhardened_status: bool,
 }
 
@@ -150,7 +152,7 @@ pub struct SessionsConfig {
 pub struct UiConfig {
     /// `cards` or `table` (a browser's own choice wins).
     pub default_view: String,
-    /// `system`, `light` or `dark` (a browser's own choice wins).
+    /// `system`, `light` or `dark` (a browser's own choice wins). Default `dark` (v0.2.2).
     pub theme: String,
     /// Privacy mode for browsers that have not chosen yet.
     pub privacy: bool,
@@ -160,7 +162,7 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             default_view: "cards".into(),
-            theme: "system".into(),
+            theme: "dark".into(),
             privacy: false,
         }
     }
@@ -349,7 +351,7 @@ mod tests {
                 c.ui.theme.as_str(),
                 c.ui.privacy
             ),
-            ("cards", "system", false)
+            ("cards", "dark", false)
         );
     }
 

@@ -13,7 +13,7 @@ has run it (see `ROADMAP.md`).
 |---|---|
 | OS / kernel | Ubuntu 24.04.4 LTS, Linux 7.0.0-34-generic, x86_64 |
 | Rust | rustc / cargo 1.94.0, clippy 0.1.94, rustfmt 1.8.0; targets include `x86_64-unknown-linux-musl` (installed by the maintainer) |
-| git | 2.43.0 (Ubuntu `1:2.43.0-1ubuntu7.4`, which carries the CVE-2024-32465 backport and honors `GIT_NO_LAZY_FETCH`: verified by its "lazy fetching disabled" warning and no fetch child; upstream lists `--no-lazy-fetch` in the 2.45.0 release notes). `--attr-source` appears in the 2.41.0 release notes (and is in 2.43's man page) ⇒ **minimum 2.41.0**; hardened status verified only on 2.43.0 |
+| git | 2.43.0 (Ubuntu `1:2.43.0-1ubuntu7.4`, which carries the CVE-2024-32465 backport and honors `GIT_NO_LAZY_FETCH`: verified by its "lazy fetching disabled" warning and no fetch child; upstream lists `--no-lazy-fetch` in the 2.45.0 release notes). `--attr-source` appears in the 2.41.0 release notes (and is in 2.43's man page) ⇒ **minimum 2.41.0**; hardened status verified only on 2.43.0; safe mode (v0.2.2): upstream 2.26.0, 2.34.1 and 2.40.1 built from source into `/tmp/ccwm-git-<version>/install` (`scripts/build-old-git.sh`; never the system Git). |
 | claude | 2.1.331; `claude --help` lists `--resume <session-id>` |
 | systemd | 255 (`systemctl --user` works); `Linger=no` |
 | Landlock | `landlock` in `/sys/kernel/security/lsm`; ABI **8** (queried via `landlock_create_ruleset`) ⇒ filesystem + TCP rules available |
@@ -873,6 +873,51 @@ nulling every `filter.<name>.{clean,smudge,process}` (+ `required=false`) from *
 ("status disabled: git too old to harden") unless `git.allow_unhardened_status = true`. Consequence to
 document: git-lfs/`eol` repos can show different status than the user's own `git status`. Implementation is M2.
 
+**Safe mode for Git 2.26.0–2.40.x (v0.2.2, 2026-11-29; REQUIREMENTS.md §6).** Probed first on upstream 2.34.1
+(built from source, `env -i` with the §6 environment, sentinel scripts): `git config -z --show-scope
+--get-regexp` prints `scope\0key\nvalue\0` (`scope\0key\0` without a value; same on 2.43.0); `include.path`
+and `includeIf.gitdir` files report the scope of the including file (`local`), `--worktree` keys `worktree`;
+`-c filter.<n>.{clean,smudge,process}= -c filter.<n>.required=false` stops a global clean filter selected by a
+worktree `.gitattributes` and a global `required` process filter (controls ran both); `-c core.fsmonitor=false`
+makes 2.34.1 **execute `/usr/bin/false`** twice as the fsmonitor hook (before 2.36 the value is a hook path),
+`-c core.fsmonitor=` runs nothing on 2.34.1 and on 2.43.0 (and stops a repository's fsmonitor on both, control
+live); `rev-parse --show-cdup --git-common-dir` from a subdirectory prints `../../` and `../../.git` (a linked
+worktree: the absolute common dir), and `ls-files -z --full-name -- ':(top,glob)**/.gitattributes'` lists the
+top-level and nested tracked files, not `x.gitattributes`, on both versions. Then the whole `tests/git.rs`
+(`CCWM_TEST_GIT=<git>`) on each version:
+
+| Vector (test 4 unless noted) | 2.26.0 | 2.34.1 | 2.40.1 | 2.43.0 (+ safe mode via a 2.40.1 shim) |
+|---|---|---|---|---|
+| `core.fsmonitor` (local) | not run, `ok` | not run, `ok` | not run, `ok` | not run in both modes |
+| clean filter, **local** driver, via worktree `.gitattributes` / `info/attributes` | not run, `status_disabled_local_filters` | same | same | hardened `ok`; safe mode refused |
+| clean filter, **global** driver, via the global attributes file / worktree `.gitattributes` / `info/attributes` | not run, `ok` (status ran) | same | same | not run, `ok` in both |
+| process filter, `required`, local / global | refused / not run, `ok` | same | same | not run |
+| `include.path` + `includeIf` (fsmonitor + two drivers; the `includeIf` driver with a live control of its own), local / global | refused / not run, `ok` | same | same | not run |
+| `diff.external`, textconv, `core.pager` + `pager.status` | not reached, `ok` | same | same | same |
+| promisor `ext::` / `file://`+`uploadpack` / `ssh://`+`core.sshCommand` | no transport, no `status`/`log` (`partial_clone_no_lazy_fetch`; the probe: ignores) | same | same | no fetch child, `partial_clone` (the Ubuntu build honors `GIT_NO_LAZY_FETCH`) |
+| each transport block alone | holds (2 blocks) | holds (2 blocks) | holds (2 blocks) | holds (3 blocks) |
+| `log.showSignature` + `gpg.program` | not run | not run | not run | not run |
+| driver name with `=`, local / global | `local_filters` / `unsafe_config` | same | same | `unsafe_config` / `unsafe_config` (safe mode: `local_filters` / `unsafe_config`) |
+| 165 driver names of arbitrary bytes, local and global, each with a control | never run | never run | never run | never run |
+| safe mode: any repository-scoped `filter.*` key (no command, no value, harmless name, worktree scope, local include, local includeIf) | refused | refused | refused | refused (shim) |
+| safe mode: attributes ≥ 100 MiB (sparse) top-level untracked, tracked nested, `info/attributes`, common dir from a linked worktree; symlink; FIFO; directory | refused, < 4 s | same | same | same (shim); hardened `ok` for the worktree files |
+| safe mode, `strace -f` of every Git call (the probe included): each program is that Git (same inode), `git`, an allowlisted subcommand; failed `execve`s count; no exception | yes (37 execs) | yes (37) | yes (37) | yes |
+| test 5 (`tests/process.rs`, the sandboxed daemon under `strace`, `CCWM_TEST_GIT`; a relocatable copy below the synthetic home) | passes | passes | passes | passes |
+
+All 23 tests pass on each version. **`GIT_NO_LAZY_FETCH` (follow-up, 2026-11-29):** in the sources of each
+tag (`promisor-remote.c`, `environment.c`, `git.c`, read from github.com/git/git), the check is absent from
+2.39.3, 2.40.1, 2.41.0, 2.42.1, 2.43.0, 2.43.3 and 2.44.0, present in 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4,
+2.44.1 and 2.45.1 (`promisor-remote.c`, with the warning), and in 2.45.0 as `fetch_if_missing = 0` in
+`environment.c` (no warning, no attempt). The system 2.43.0 is Ubuntu `1:2.43.0-1ubuntu7.4`; its changelog
+lists `debian/patches/CVE-2024-32465.patch` from `ubuntu7.1` (2024-05-20). Probed under `strace` (control
+without the variable, then with it): 2.43.0 tries then does not ("lazy fetching disabled"); 2.34.1 and 2.40.1
+try both times (`run_command: … fetch`, never executed: empty `PATH`/`GIT_EXEC_PATH`); 2.26.0 fetches
+in-process both times ("transport 'file' not allowed"); no `execve` but Git's own in any run. Test 5 with
+`log` allowed in such a partial clone fails on 2.34.1 ("ran the Git subcommand \"fetch\""). Mutations (2.34.1): `core.fsmonitor=false` back ⇒ the `strace` test fails
+(`execve("/usr/bin/false", …)`); safe mode without nulling ⇒ the global-filter test fails ("the malicious command
+was executed"). Not run: Ubuntu's own patched 2.34.1 package (the upstream build is the stricter case: no
+backports); the CVE-2022-23521 overflow itself (the guard refuses before Git reads such a file).
+
 ---
 
 ## 13. systemd user unit — verified (systemd 255)
@@ -1396,6 +1441,40 @@ the background session (left to the maintainer: it changes Claude Code's state).
   The accessibility tree the browser tool reads shows names, not descriptions: the description was checked in
   the DOM (`aria-describedby` → the hidden text), not with a screen reader. Screenshots and GIF regenerated.
 
+## 13p. v0.2.2 — older Git and user folders, what was actually run (2026-11-29)
+
+- **Old Git builds:** `scripts/build-old-git.sh 2.26.0|2.34.1|2.40.1 /tmp/ccwm-git-<v>/install` (tarballs from
+  mirrors.edge.kernel.org, SHA-256 checked against kernel.org's `sha256sums.asc`, which was fetched over HTTPS
+  but whose signature was not verified); `shellcheck` clean. The system Git was not touched.
+- **Item 1 proof** (§12 "Safe mode"): `CCWM_TEST_GIT=/tmp/ccwm-git-<v>/install/bin/git cargo test --test git`
+  ⇒ 22 passed on 2.26.0, 2.34.1, 2.40.1; `cargo test --test git` (system 2.43.0, safe mode through a 2.40.1
+  shim) ⇒ 22 passed. Mutations on 2.34.1 caught (`core.fsmonitor=false`; safe mode without nulling).
+- **End to end, real sandboxed daemon** (synthetic env `/tmp/ccwm-synth-022`, Git 2.34.1 copied under the
+  synthetic home: `/tmp/ccwm-git-…` is outside the daemon's Landlock read set, so a Git there is "not found" —
+  on a real machine Git is in `/usr/bin`): the v0.2.1 tag built from `git archive` reproduced the report (every
+  repository `status_disabled_old_git`; `~/Downloads`, `~/Bureau` registered). Restarted as 0.2.2 on the same
+  database with `XDG_DESKTOP_DIR="$HOME/Bureau"` in `user-dirs.dirs` and `exclude = ["vendor/"]`: the log said
+  once each "…can no longer be a project root was removed" for `Bureau` (`user_folder`), `Downloads`
+  (`user_folder`), `lib` (`excluded`); `~/Desktop` (now an ordinary folder) and `~/Downloads/foo` stayed; status
+  ran in every ordinary repository (`ok`), `lfs-repo` (local `filter.lfs.clean`) `status_disabled_local_filters`,
+  `bigattrs` (sparse 100 MiB `.gitattributes`) `status_disabled_attributes_file`. `ccwm status`: "(status: safe
+  mode)"; `ccwm doctor`: the safe-mode warning naming 2.34.1.
+- **Browser** (Playwright's headless Chromium 1223 against that daemon): one banner "Git 2.34.1 is older than
+  2.41: Git status runs in safe mode." with three detail lines behind the toggle; "— with uncommitted changes",
+  tooltip "Not known exactly: at least 2; Git status is unavailable for 2 projects."; cards "master · status
+  unavailable" for the two refused repositories and real status elsewhere; the `lfs-repo` details "Why: This
+  repository's own Git configuration defines filter drivers…"; no `Downloads`/`Bureau` card; page text without
+  the real user name. Light theme only; no screen reader.
+- **Follow-up (2026-11-29): `GIT_NO_LAZY_FETCH`** — the tag sources and the Ubuntu changelog (§12); the
+  probe prototyped in shell under `strace` on the four Gits; the old Gits rebuilt with `RUNTIME_PREFIX`
+  (relocatable; `--exec-path` follows a copy); `CCWM_TEST_GIT=<git> cargo test --test git` (23 passed on each)
+  and `CCWM_TEST_GIT=<git> cargo test --test process acceptance_5` on 2.26.0, 2.34.1, 2.40.1 and the system
+  2.43.0 (passed; `honors` false, false, false, true); the two mutations of §12.
+- **Checks:** `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`,
+  `CCWM_REQUIRE_LANDLOCK=1 CCWM_REQUIRE_LANDLOCK_ABI=8 CCWM_REQUIRE_INOTIFY=1 cargo test`, `node --test
+  tests/ui/app.test.js` (55), `cargo-deny check`, `actionlint` on ci.yml; the new CI job `git-safe-mode` itself has
+  not run (no push).
+
 ---
 
 ## 14. Decisions log and remaining open items
@@ -1618,6 +1697,48 @@ follows the badge too (otherwise "Active today (3)" and the filter could disagre
 "active today" (a session is not a change); the badge is a button (a focusable plain element is not announced,
 and touch has no hover); only "Last file change, newest first" was added to the menu (the table header gives
 the oldest-first order); the watch budget keeps ordering by file activity.
+
+**v0.2.2 — older Git and user folders (the maintainer's request and decisions, 2026-11-29; §12, §13p).**
+Decided by the maintainer: safe mode with the scoped filter check and every driver nulled; the attributes size
+guard (CVE-2022-23521) with the residual risks stated in SECURITY.md; home and the XDG user folders never project
+roots (the folder only), user patterns keep subtree semantics, and drop-on-scan for both. **Choices made, for
+review:** safe mode starts at **2.26.0** (the first Git with `config --show-scope`), verified at that end, at
+2.34.1 and at 2.40.1, not at every version between; the scoped read is `--show-scope --get-regexp '^filter\.'`
+rather than `--list` (the same scopes, without reading every other key, e.g. credentials in URLs); a `filter.*`
+key in **any** scope but `global`/`system` refuses (`command` and unknown future scopes too: fail closed), even
+`filter.<n>.required` alone; one read decides both the refusal and the drivers to null (no second config read
+between them); the hardened path keeps its unscoped read unchanged; `git.allow_unhardened_status` turns both
+safe-mode refusals off on 2.26–2.40 (every driver still nulled); `core.fsmonitor=` (empty) for **every** version
+rather than per version; the size limit is Git's own `>= 100 MiB` (104,857,600 bytes), a missing file or one
+below a non-directory passes, a symlink, FIFO or directory refuses, rev-parse output with a newline in a path
+refuses; the guard lists the tracked `.gitattributes` of the whole repository, not only those above the project
+folder; `ls-files` joins the allowlist (safe mode only); "status unavailable" for the three old-Git states only
+("unsafe filter configuration" and "partial clone" keep their texts), with a "Why" line in the details; the
+"—" counts Git missing and "not checked yet" as unknown too (so it can show briefly at start, and always without
+Git), with "at least N" in the tooltip; no Git notice for hardened Git or no Git (the cards say "Git is not
+installed"); every summary statistic with a tooltip now also carries it as screen-reader text (the recorded
+sessions too); `ccwm status` says "status: …" instead of "hardened status: …" (an older daemon's
+`hardened_status` still reads); `ccwm doctor` gives safe mode a warning, not ok. User folders: a key that is
+absent or not a value xdg-user-dirs writes (`"$HOME/…"` or `"/…"`, backslash escapes, no `..`) keeps its
+English default **per key**; a key set to `$HOME` adds nothing; the file is read once at start, before the
+sandbox, at most 64 KiB; both the literal and the canonical spelling count; a session in such a folder is
+unassigned as the new reason `user_folder` (not `home`). Drop-on-scan: at the start of **every** reconciliation;
+it covers the user folders, home, and everything discovery prunes (hidden folders, default names, user
+patterns, hard boundaries, FUSE mounts), present and missing projects alike, but not roots that changed,
+`max_depth` or `same_file_system`; logged by folder name and reason, never by path. CI builds 2.34.1 from the
+upstream source (cached) rather than running in an Ubuntu 22.04 container. `GIT_NO_LAZY_FETCH` follow-up
+(maintainer decision: no allowlist exception for older Git): decided by an offline probe, never by the version
+(so a patched distribution build is recognised, and 2.45.0, which honors it silently, too); the probe's
+directory is in the runtime directory (writable inside the sandbox; `$TMPDIR` for `ccwm doctor`); the rule
+applies in every status mode and also skips `log -1` (the latest commit is not shown for such a partial
+clone); `remote.<name>.partialCloneFilter` counts whatever its value; the partial-clone read is the plain
+`config -z --get-regexp` (no `--show-scope`: every scope counts, a global `remote.<name>.promisor` makes a
+remote a promisor in every repository); with hardened Git that ignores it, `ccwm doctor` warns and the header
+notice exists for this alone; test 5 copies the Git under test below the synthetic home, which needs a
+relocatable build (`RUNTIME_PREFIX`, now in `scripts/build-old-git.sh`, which rebuilds an install made with
+other flags). `CHANGELOG.md` still calls 0.2.1
+"unreleased" (left as it was). Found on the way: the `include.path`/`includeIf` test never exercised its
+`includeIf` driver (an `info/attributes` `*` rule outranked it) — fixed, with a control of its own.
 
 Open:
 - **O2:** a `claude` binary outside the sandbox read set cannot be executed: reported as `failed` (the usual
