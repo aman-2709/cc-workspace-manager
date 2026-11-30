@@ -189,6 +189,7 @@ fn runtime_data_credentials_and_session_records_are_ignored() {
         "src/main.rs",
         "web/app.js",
         "scripts/inspect-session-schema.py",
+        "scripts/inspect-session-registry.py",
         "tests/fixtures/sessions/2.1.331/basic.jsonl",
         "tests/fixtures/sessions/2.1.331/nested/deep.jsonl",
         "tests/fixtures/README.md",
