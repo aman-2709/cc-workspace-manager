@@ -17,7 +17,7 @@ struct Migration {
 }
 
 /// Ordered migrations; index + 1 is the `PRAGMA user_version` after applying it.
-const MIGRATIONS: [Migration; 7] = [
+const MIGRATIONS: [Migration; 8] = [
     Migration {
         sql: include_str!("migrations/001_init.sql"),
         backfill: None,
@@ -44,6 +44,10 @@ const MIGRATIONS: [Migration; 7] = [
     },
     Migration {
         sql: include_str!("migrations/007_checkpoint_tail_hash.sql"),
+        backfill: None,
+    },
+    Migration {
+        sql: include_str!("migrations/008_open_sessions_by_process.sql"),
         backfill: None,
     },
 ];
@@ -183,6 +187,51 @@ mod tests {
             .unwrap();
         assert_eq!(key, "école");
         assert_eq!(sort_key("ÉCOLE"), "école");
+    }
+
+    /// Migration 8 (v0.3): open sessions are kept per process; of the rows a process held in
+    /// v0.2 (a lost `SessionEnd`), the newest is kept; other processes' rows are untouched.
+    #[test]
+    fn migration_8_keys_open_sessions_by_process_keeping_the_newest() {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join("x.db");
+        let mut conn = Connection::open(&path).unwrap();
+        for (idx, m) in MIGRATIONS.iter().take(7).enumerate() {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(m.sql).unwrap();
+            if let Some(b) = m.backfill {
+                b(&tx).unwrap();
+            }
+            tx.pragma_update(None, "user_version", i64::try_from(idx + 1).unwrap())
+                .unwrap();
+            tx.commit().unwrap();
+        }
+        let sid = |c: char| format!("{}-3d2a-4c5b-9e8f-1a2b3c4d5e6f", c.to_string().repeat(8));
+        for (s, pid, start, opened) in [('a', 10, 1, 100), ('b', 10, 1, 200), ('c', 20, 5, 150)] {
+            conn.execute(
+                "INSERT INTO open_sessions (session_id, pid, pid_start, boot_id, first_cwd, opened_at)
+                 VALUES (?1, ?2, ?3, 'boot', '/c', ?4)",
+                rusqlite::params![sid(s), pid, start, opened],
+            )
+            .unwrap();
+        }
+        migrate(&mut conn).unwrap();
+        let rows: Vec<(String, i64)> = conn
+            .prepare("SELECT session_id, pid FROM open_sessions ORDER BY pid")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows, [(sid('b'), 10), (sid('c'), 20)]);
+        // One row per process now.
+        assert!(conn
+            .execute(
+                "INSERT INTO open_sessions (session_id, pid, pid_start, boot_id, first_cwd, opened_at)
+                 VALUES (?1, 10, 1, 'boot', '/c', 300)",
+                [sid('d')],
+            )
+            .is_err());
     }
 
     #[test]

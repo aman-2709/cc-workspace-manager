@@ -1,34 +1,38 @@
-//! The activity indicator's daemon side (REQUIREMENTS.md §21; ARCHITECTURE.md §15): hook events
-//! from `ccwm hook`, which Claude Code process each came from ([`proc`]), the open sessions and
+//! The activity indicator's daemon side (REQUIREMENTS.md §21, §22; ARCHITECTURE.md §15, §16):
+//! hook events from `ccwm hook` and which Claude Code process each came from ([`proc`]), Claude
+//! Code's session registry (`claude::registry`, checked against `/proc`), the open processes and
 //! their states ([`store`]), the ends of a turn recorded in session files (§21.2a), persistence
 //! across restarts, the liveness sweep, and what the API and the UI show.
 //!
-//! Hook events are **never activity** (§21.1): nothing here touches activity times, the sort
-//! orders of §5.4, watches or ignore rules, and nothing here registers a project. The listing's
-//! "live sessions first" grouping (§21.8, [`Presence::live_ranks`]) is a separate leading key
-//! that the UI shows and the toggle turns off.
+//! Hook events and the registry are **never activity** (§21.1): nothing here touches activity
+//! times, the sort orders of §5.4, watches or ignore rules, and nothing here registers a project.
+//! The listing's "live sessions first" grouping (§21.8, [`Presence::live_ranks`]) is a separate
+//! leading key that the UI shows and the toggle turns off.
 
 pub mod proc;
 pub mod store;
 
 use crate::claude::hook::{Malformed, Report};
 use crate::claude::parse::TurnFact;
+use crate::claude::registry;
 use crate::clock::Clock;
 use crate::db::reader::Reader;
 use crate::db::writer::Writer;
 use crate::events::Notifier;
-use proc::ProcFs;
+use proc::{Identity, ProcFs, StartCheck};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use store::{
     Counters, FactOutcome, LiveFilter, LiveView, LogEntry, OpenCounts, Outcome, Persist, Refusal,
-    SessionLive, Store,
+    RegItem, SessionLive, Store,
 };
 use tokio::sync::watch;
 
-/// Open sessions are checked this often while any is tracked (§21.6, O13).
+/// Open processes are checked this often while any is tracked (§21.6, O13), and the registry is
+/// read again at the same pace (§22.7).
 pub const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 
 /// A `hook.event` request as the socket protocol parsed it.
@@ -41,7 +45,7 @@ pub struct EventsView {
     pub started_at: i64,
     #[serde(flatten)]
     pub counters: Counters,
-    /// Every tracked session, and the non-interactive ones among them (whatever the toggle).
+    /// Every tracked process, and the non-interactive ones among them (whatever the toggle).
     pub open: usize,
     pub open_noninteractive: usize,
     /// The debug log's size: older entries are dropped.
@@ -58,10 +62,30 @@ pub struct HooksStatus {
     pub counters: Counters,
 }
 
+/// The session registry's last read (§22.10): counts only — no path, pid or id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RegistryStatus {
+    /// `recognized`, `absent` or `unreadable`; `None` before the first read (or without a
+    /// registry: no Claude Code config directory).
+    pub state: Option<&'static str>,
+    /// `<pid>.json` files seen, accepted (valid, their process recognized), refused by reason.
+    pub files: u32,
+    pub accepted: u32,
+    pub rejected: BTreeMap<&'static str, u32>,
+    /// Accepted files with a value this version does not know (shown as "Session open").
+    pub unknown_values: u32,
+    /// Accepted files whose process was recognized by the wall-clock fallback (no `procStart`).
+    pub fallback_start_checks: u32,
+    /// Entries of the directory that are not `<pid>.json` (never opened).
+    pub other_entries: u32,
+    /// When it was read (Unix seconds).
+    pub last_read_at: Option<i64>,
+}
+
 /// What an accepted event asks of the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reported {
-    /// A session opened or moved to another process: its project is to be resolved.
+    /// A process opened or took another session: its project is to be resolved.
     pub resolve: bool,
 }
 
@@ -71,11 +95,14 @@ pub struct Presence {
     uid: u32,
     daemon_pid: u32,
     /// Read once: it changes only with a reboot, which ends the daemon too. Empty when it could
-    /// not be read (then no persisted session can be verified at start).
+    /// not be read (then no persisted process can be verified at start).
     boot_id: String,
     writer: Arc<Writer>,
     clock: Arc<dyn Clock>,
     notifier: Notifier,
+    /// Claude Code's session registry, when there is a config directory to read it in.
+    registry: Option<Mutex<registry::Reader>>,
+    registry_status: Mutex<RegistryStatus>,
     /// `indicator.show_noninteractive` (§21.8, O17), live.
     show_noninteractive: AtomicBool,
     /// `indicator.live_first` (§21.8): projects with an open session lead the listing. Live.
@@ -106,9 +133,18 @@ impl Presence {
             writer,
             clock,
             notifier,
+            registry: None,
+            registry_status: Mutex::new(RegistryStatus::default()),
             show_noninteractive: AtomicBool::new(false),
             live_first: AtomicBool::new(true),
         }
+    }
+
+    /// Read Claude Code's session registry in `config_dir` (§22).
+    #[must_use]
+    pub fn with_registry(mut self, config_dir: &std::path::Path) -> Self {
+        self.registry = Some(Mutex::new(registry::Reader::new(config_dir, self.uid)));
+        self
     }
 
     fn store(&self) -> MutexGuard<'_, Store> {
@@ -117,7 +153,7 @@ impl Presence {
 
     fn persist(&self, p: Persist) {
         match p {
-            Persist::Put(id, open) => self.writer.put_open_session(&id, &open),
+            Persist::Put(open) => self.writer.put_open_session(&open),
             Persist::Delete(ids) => self.writer.delete_open_sessions(ids),
         }
     }
@@ -132,7 +168,7 @@ impl Presence {
         self.show_noninteractive.load(Ordering::Relaxed)
     }
 
-    /// Turn the Settings toggle on or off (§21.8): the projects with a non-interactive session
+    /// Turn the Settings toggle on or off (§21.8): the projects with a non-interactive process
     /// are published again.
     pub fn set_show_noninteractive(&self, on: bool) {
         if self.show_noninteractive.swap(on, Ordering::Relaxed) != on {
@@ -141,7 +177,7 @@ impl Presence {
         }
     }
 
-    /// Turn "Show live sessions first" on or off (§21.8): the projects with an open session are
+    /// Turn "Show live sessions first" on or off (§21.8): the projects with an open process are
     /// published again (their place in the listing changes).
     pub fn set_live_first(&self, on: bool) {
         if self.live_first.swap(on, Ordering::Relaxed) != on {
@@ -155,9 +191,8 @@ impl Presence {
     }
 
     /// The listing's leading key when "Show live sessions first" is on: each project with a shown
-    /// open session and its aggregate state (needs approval, working, waiting, unknown). `None`
-    /// when the toggle is off.
-    pub fn live_ranks(&self) -> Option<std::collections::BTreeMap<String, store::State>> {
+    /// open process and its aggregate state. `None` when the toggle is off.
+    pub fn live_ranks(&self) -> Option<BTreeMap<String, store::State>> {
         self.live_first
             .load(Ordering::Relaxed)
             .then(|| self.store().live_ranks(self.show_noninteractive()))
@@ -224,7 +259,7 @@ impl Presence {
             }
             Err(r) => format!("refused: {}", r.as_str()),
         };
-        // The sessions a SessionStart closed went first (they no longer exist for the event).
+        // The session the process held before went first (it no longer exists for the event).
         for sid in applied.iter().flat_map(|a| &a.replaced) {
             store.log(
                 at_ms,
@@ -248,10 +283,7 @@ impl Presence {
                 drop(store);
                 tracing::trace!(event = report.event.name(), "hook event");
                 let resolve = matches!(a.outcome, Outcome::Opened(_) | Outcome::NewProcess(_));
-                if !a.replaced.is_empty() {
-                    self.persist(Persist::Delete(a.replaced));
-                }
-                if let Some(p) = a.persist {
+                for p in a.persist {
                     self.persist(p);
                 }
                 self.publish(&a.projects);
@@ -304,8 +336,8 @@ impl Presence {
     }
 
     /// The ends of a turn the session ingest read from session files (§21.2a): each moves its
-    /// session to `waiting` when it belongs to the current turn. Logged unless there was nothing
-    /// to change (a `turn_duration` after the `Stop` hook, a session that is not open).
+    /// session's processes to `waiting` when it belongs to the current turn. Logged unless there
+    /// was nothing to change (a `turn_duration` after the `Stop` hook, a session that is not open).
     pub fn apply_facts(&self, facts: &[(String, TurnFact)]) {
         if facts.is_empty() {
             return;
@@ -314,7 +346,7 @@ impl Presence {
         let mut changed = Vec::new();
         let mut store = self.store();
         for (sid, fact) in facts {
-            let (outcome, project) = store.apply_fact(sid, fact, at_ms);
+            let (outcome, projects) = store.apply_fact(sid, fact, at_ms);
             if outcome != FactOutcome::Nothing {
                 store.log(
                     at_ms,
@@ -325,21 +357,89 @@ impl Presence {
                     store::fact_text(fact, outcome),
                 );
             }
-            changed.extend(project);
+            changed.extend(projects);
         }
         drop(store);
         self.publish(&changed);
     }
 
-    /// Start a project resolution: its sequence number and the open sessions to resolve, id and
-    /// first cwd (never logged).
-    pub fn cwds(&self) -> (u64, Vec<(String, String)>) {
+    /// Read the session registry once (§22.3–§22.7): every valid file whose process is the one
+    /// that wrote it updates or opens that process; refusals are counted. The directory and the
+    /// `/proc` reads happen outside the store's lock. Returns whether projects are to be resolved
+    /// (a process opened or took another session).
+    pub fn refresh_registry(&self) -> bool {
+        let Some(reader) = &self.registry else {
+            return false;
+        };
+        let now = self.clock.now();
+        let at_ms = self.clock.now_ms();
+        #[allow(clippy::cast_precision_loss)]
+        let pass = reader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pass(at_ms as f64);
+        let mut status = RegistryStatus {
+            state: Some(match pass.state {
+                registry::DirState::Recognized => "recognized",
+                registry::DirState::Absent => "absent",
+                registry::DirState::Unreadable => "unreadable",
+            }),
+            files: pass.files,
+            unknown_values: pass.unknown_values,
+            other_entries: pass.other_entries,
+            last_read_at: Some(now),
+            ..RegistryStatus::default()
+        };
+        for (reason, n) in &pass.rejected {
+            *status.rejected.entry(reason.as_str()).or_default() += n;
+        }
+        let mut items = Vec::with_capacity(pass.entries.len());
+        for entry in &pass.entries {
+            match self
+                .proc
+                .validate_registered(entry, self.uid, &self.boot_id)
+            {
+                Ok((found, check)) => {
+                    if check == StartCheck::Fallback {
+                        status.fallback_start_checks += 1;
+                    }
+                    items.push(RegItem::new(found, entry));
+                }
+                Err(r) => *status.rejected.entry(r.as_str()).or_default() += 1,
+            }
+        }
+        status.accepted = u32::try_from(items.len()).unwrap_or(u32::MAX);
+        *self
+            .registry_status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = status;
+        let applied = self
+            .store()
+            .apply_registry(items, at_ms, |id| self.proc.alive(id));
+        for p in applied.persist {
+            self.persist(p);
+        }
+        self.publish(&applied.projects);
+        applied.resolve
+    }
+
+    /// The registry's last read, for `/service/status`, `ccwm status` and `ccwm doctor`.
+    pub fn registry_status(&self) -> RegistryStatus {
+        self.registry_status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Start a project resolution: its sequence number and the open processes to resolve,
+    /// identity and first cwd (never logged).
+    pub fn cwds(&self) -> (u64, Vec<(Identity, String)>) {
         self.store().cwds()
     }
 
     /// The tracker's result of resolution `seq` ([`Self::cwds`]): a project id, or why there is
     /// none. A result older than one already applied is dropped (v0.2 review L8).
-    pub fn assign(&self, seq: u64, results: Vec<(String, Result<String, &'static str>)>) {
+    pub fn assign(&self, seq: u64, results: Vec<(Identity, Result<String, &'static str>)>) {
         let changed = self.store().assign(seq, results);
         self.publish(&changed);
     }
@@ -369,16 +469,13 @@ impl Presence {
         }
     }
 
-    /// Close every session whose process is gone (§21.6, O13). The `/proc` reads happen outside
-    /// the lock; a session that moved to another process meanwhile stays.
+    /// Close every process that is gone (§21.6, O13). The `/proc` reads happen outside the lock.
+    /// Returns the sessions of the processes closed.
     pub fn sweep(&self) -> Vec<String> {
         let tracked = self.store().identities();
-        if tracked.is_empty() {
-            return Vec::new();
-        }
-        let gone: Vec<_> = tracked
+        let gone: Vec<Identity> = tracked
             .into_iter()
-            .filter(|(_, id)| !self.proc.alive(id))
+            .filter(|id| !self.proc.alive(id))
             .collect();
         if gone.is_empty() {
             return Vec::new();
@@ -386,9 +483,10 @@ impl Presence {
         let at_ms = self.clock.now_ms();
         let mut store = self.store();
         let mut closed = Vec::new();
+        let mut deleted = Vec::new();
         let mut projects = Vec::new();
-        for (sid, identity) in gone {
-            if let Some(project) = store.close_if(&sid, &identity) {
+        for identity in gone {
+            if let Some((sid, project, hooked)) = store.close(&identity) {
                 store.log(
                     at_ms,
                     None,
@@ -399,34 +497,44 @@ impl Presence {
                 );
                 projects.extend(project);
                 closed.push(sid);
+                if hooked {
+                    deleted.push(identity);
+                }
             }
         }
         drop(store);
-        self.writer.delete_open_sessions(closed.clone());
+        self.writer.delete_open_sessions(deleted);
         self.publish(&projects);
         closed
     }
 
-    /// At start (§21.7): put back the persisted sessions whose process is still the same Claude
-    /// Code process (same pid, start time and boot id), in the state `unknown`; delete the
-    /// others. The interactive flag is read again. Returns (restored, dropped).
+    /// At start (§21.7, §22.7), after the first read of the registry: put back the persisted
+    /// processes it did not already find whose process is still the same Claude Code process
+    /// (same pid, start time and boot id), in the hook state `unknown`; delete the others. The
+    /// interactive flag is read again. Returns (restored, dropped).
     pub async fn restore(&self, reader: &Reader) -> crate::error::Result<(usize, usize)> {
         let rows = reader.with(crate::db::queries::open_sessions).await?;
         let at_ms = self.clock.now_ms();
         let mut dropped = Vec::new();
         let mut restored = 0;
         let mut store = self.store();
-        for (sid, mut open) in rows {
+        for mut open in rows {
+            let sid = open.session_id.clone();
+            if store.is_tracked(&open.identity) {
+                // The registry knows it: its state is known already; the row stays.
+                continue;
+            }
             let verdict = (!self.boot_id.is_empty())
                 .then(|| {
                     self.proc
                         .still_claude(&open.identity, self.uid, &self.boot_id)
                 })
                 .flatten();
+            let identity = open.identity.clone();
             let kept = match verdict {
                 Some(interactive) => {
                     open.interactive = interactive;
-                    store.restore(sid.clone(), open, at_ms)
+                    store.restore(open, at_ms)
                 }
                 None => false,
             };
@@ -435,11 +543,11 @@ impl Presence {
             } else {
                 "dropped at start: process gone"
             };
-            store.log(at_ms, None, None, Some(sid.clone()), None, outcome.into());
+            store.log(at_ms, None, None, Some(sid), None, outcome.into());
             if kept {
                 restored += 1;
             } else {
-                dropped.push(sid);
+                dropped.push(identity);
             }
         }
         drop(store);
@@ -449,7 +557,8 @@ impl Presence {
     }
 
     /// "Clear session index" (§21.7, O16): the database rows go with the index (the writer
-    /// deletes them in the same command); this empties the memory.
+    /// deletes them in the same command); this empties the memory. The registry brings its
+    /// processes back at its next read.
     pub fn clear(&self) {
         let at_ms = self.clock.now_ms();
         let mut store = self.store();
@@ -479,7 +588,7 @@ impl Presence {
         }
     }
 
-    /// Run [`Self::sweep`] every [`SWEEP_INTERVAL`] until `stop`.
+    /// Run [`Self::sweep`] (and a read of the registry) every [`SWEEP_INTERVAL`] until `stop`.
     pub async fn run_sweeper(self: Arc<Self>, mut stop: watch::Receiver<bool>) {
         let mut tick = tokio::time::interval(SWEEP_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -507,9 +616,29 @@ mod tests {
     use crate::clock::FakeClock;
 
     /// Apply a resolution started now (the latest, so it is never dropped as older).
-    fn assign_now(p: &Presence, results: Vec<(String, Result<String, &'static str>)>) {
+    fn assign_now(p: &Presence, results: Vec<(Identity, Result<String, &'static str>)>) {
         let (seq, _) = p.cwds();
         p.assign(seq, results);
+    }
+
+    /// The identity of fake process `pid` (its start time read from the fake `/proc`).
+    fn key(e: &Env, pid: u32) -> Identity {
+        Identity {
+            pid,
+            start: ProcFs::new(e.fake.root()).stat(pid).unwrap().start,
+            boot_id: BOOT.into(),
+        }
+    }
+
+    /// Every tracked process in `project`.
+    fn assign_all(p: &Presence, project: &str) {
+        let (seq, cwds) = p.cwds();
+        p.assign(
+            seq,
+            cwds.into_iter()
+                .map(|(k, _)| (k, Ok(project.into())))
+                .collect(),
+        );
     }
 
     const UID: u32 = 1000;
@@ -586,7 +715,7 @@ mod tests {
                 .await
                 .unwrap()
                 .into_iter()
-                .map(|(id, o)| (id, o.identity.pid))
+                .map(|o| (o.session_id, o.identity.pid))
                 .collect()
         }
 
@@ -597,6 +726,10 @@ mod tests {
                 .into_iter()
                 .map(|e| e.outcome)
                 .collect()
+        }
+
+        fn outcomes_of(&self, p: &Presence) -> Vec<String> {
+            p.events().events.into_iter().map(|e| e.outcome).collect()
         }
 
         fn restarted(&self) -> Presence {
@@ -639,12 +772,9 @@ mod tests {
         let (seq, cwds) = p.cwds();
         assert_eq!(
             cwds,
-            [(
-                A.to_string(),
-                "/home/u/dev/SYNTHETIC-CWD-CANARY".to_string()
-            )]
+            [(key(&e, 100), "/home/u/dev/SYNTHETIC-CWD-CANARY".to_string())]
         );
-        p.assign(seq, vec![(A.into(), Ok("proj".into()))]);
+        p.assign(seq, vec![(key(&e, 100), Ok("proj".into()))]);
         assert_eq!(e.published(), ["proj"]);
         let p = &e.presence;
         assert_eq!(p.live("proj").unwrap().state, State::Waiting);
@@ -704,11 +834,12 @@ mod tests {
         );
     }
 
-    /// v0.2 review L1 and L2 through the daemon side: a second process's `SessionEnd` is logged
-    /// and ignored; `/clear` with a lost `SessionEnd` closes the old session, deletes its row and
-    /// publishes its project.
+    /// v0.2 review L1 and L2 per process (§22.6): the same session in a second terminal has a
+    /// record of its own, each terminal's `SessionEnd` ends only its own; `/clear` with a lost
+    /// `SessionEnd` ends the session the process held, deletes nothing but rewrites its row, and
+    /// publishes the old project.
     #[tokio::test]
-    async fn one_process_one_session_and_only_the_owner_ends_it() {
+    async fn each_process_holds_one_session_and_ends_only_its_own() {
         let mut e = env();
         // A second Claude Code (110) with its own hook process (310).
         e.fake.process(110, UID, 50, 21, &["claude", "--resume", A]);
@@ -716,13 +847,14 @@ mod tests {
         e.fake.process(310, UID, 210, 33, &["ccwm", "hook", "Stop"]);
         let p = &e.presence;
         p.report(Some(300), report(Event::Stop, A, None)).unwrap();
-        assign_now(p, vec![(A.into(), Ok("proj".into()))]);
         p.report(
             Some(310),
             report(Event::SessionStart(Source::Resume), A, None),
         )
         .unwrap();
-        // The first terminal leaves: A is the second one's now.
+        assign_all(p, "proj");
+        assert_eq!(p.live("proj").unwrap().sessions, 2, "two processes");
+        // The first terminal leaves: only its record closes.
         p.report(Some(300), report(Event::SessionEnd, A, None))
             .unwrap();
         assert_eq!(p.live("proj").unwrap().state, State::Waiting);
@@ -742,8 +874,8 @@ mod tests {
             e.outcomes(),
             [
                 "opened: waiting",
-                "new process: waiting",
-                "ignored (another process)",
+                "opened: waiting",
+                "closed",
                 "closed: its process started another session",
                 "opened: waiting",
             ]
@@ -767,15 +899,15 @@ mod tests {
         let (older, _) = p.cwds();
         let (newer, _) = p.cwds();
         assert!(newer > older);
-        p.assign(newer, vec![(A.into(), Ok("proj".into()))]);
-        p.assign(older, vec![(A.into(), Err(store::NOT_REGISTERED))]);
+        p.assign(newer, vec![(key(&e, 100), Ok("proj".into()))]);
+        p.assign(older, vec![(key(&e, 100), Err(store::NOT_REGISTERED))]);
         assert_eq!(p.live("proj").unwrap().state, State::Waiting);
         assert_eq!(p.status().counts.unassigned.len(), 0);
         assert_eq!(e.published(), ["proj"]);
         // Started later than both: applied.
         let p = &e.presence;
         let (latest, _) = p.cwds();
-        p.assign(latest, vec![(A.into(), Err(store::NOT_REGISTERED))]);
+        p.assign(latest, vec![(key(&e, 100), Err(store::NOT_REGISTERED))]);
         assert_eq!(p.live("proj"), None);
     }
 
@@ -788,7 +920,7 @@ mod tests {
         assert_eq!(p.live_ranks(), Some(Default::default()));
         p.report(Some(300), report(Event::UserPromptSubmit, A, None))
             .unwrap();
-        assign_now(p, vec![(A.into(), Ok("proj".into()))]);
+        assign_all(p, "proj");
         assert_eq!(
             p.live_ranks().unwrap().into_iter().collect::<Vec<_>>(),
             [("proj".to_string(), State::Working)]
@@ -817,8 +949,8 @@ mod tests {
         assign_now(
             p,
             vec![
-                (A.into(), Ok("proj".into())),
-                (B.into(), Ok("other".into())),
+                (key(&e, 100), Ok("proj".into())),
+                (key(&e, 110), Ok("other".into())),
             ],
         );
         assert_eq!(
@@ -903,7 +1035,7 @@ mod tests {
         e.presence
             .report(Some(300), report(Event::UserPromptSubmit, A, None))
             .unwrap();
-        assign_now(&e.presence, vec![(A.into(), Ok("proj".into()))]);
+        assign_all(&e.presence, "proj");
         let v = e.presence.events();
         assert_eq!((v.open, v.open_noninteractive), (1, 1));
         assert_eq!(e.outcomes(), ["opened: working (non-interactive)"]);
@@ -937,7 +1069,7 @@ mod tests {
         e.presence
             .report(Some(300), with_prompt(Event::UserPromptSubmit, P1))
             .unwrap();
-        assign_now(&e.presence, vec![(A.into(), Ok("proj".into()))]);
+        assign_all(&e.presence, "proj");
         e.presence
             .report(
                 Some(300),
@@ -993,8 +1125,8 @@ mod tests {
         assign_now(
             &e.presence,
             vec![
-                (A.into(), Ok("p".into())),
-                (B.into(), Err(store::NOT_REGISTERED)),
+                (key(&e, 100), Ok("p".into())),
+                (key(&e, 500), Err(store::NOT_REGISTERED)),
             ],
         );
         assert!(e.presence.sweep().is_empty(), "both alive");
@@ -1052,7 +1184,7 @@ mod tests {
         e.fake.remove(500);
         let restarted = e.restarted();
         assert_eq!(restarted.restore(&e.reader).await.unwrap(), (1, 1));
-        assign_now(&restarted, vec![(A.into(), Ok("proj".into()))]);
+        assign_all(&restarted, "proj");
         restarted.set_show_noninteractive(true);
         assert_eq!(
             restarted.live("proj").unwrap().state,
@@ -1083,7 +1215,7 @@ mod tests {
         e.presence
             .report(Some(300), report(Event::Stop, A, None))
             .unwrap();
-        assign_now(&e.presence, vec![(A.into(), Ok("proj".into()))]);
+        assign_all(&e.presence, "proj");
         assert_eq!(e.rows().await.len(), 1);
         e.published();
         e.writer.clear_session_index().await.unwrap();
@@ -1116,6 +1248,167 @@ mod tests {
             .query_row("SELECT first_cwd FROM open_sessions", [], |r| r.get(0))
             .unwrap();
         assert_eq!(cwd, "/home/u/dev/SYNTHETIC-CWD-CANARY");
+    }
+
+    // ---- v0.3: the session registry (REQUIREMENTS.md §22) -------------------------------------
+
+    /// A Claude Code config directory with a `sessions/` registry, written as Claude Code does
+    /// (a new file renamed into place).
+    struct Registry(tempfile::TempDir);
+
+    impl Registry {
+        fn new() -> Self {
+            let d = tempfile::tempdir().unwrap();
+            std::fs::create_dir(d.path().join("sessions")).unwrap();
+            Self(d)
+        }
+
+        fn put(&self, name: &str, body: &str) {
+            let staged = self.0.path().join("staged");
+            std::fs::write(&staged, body).unwrap();
+            std::fs::rename(staged, self.0.path().join("sessions").join(name)).unwrap();
+        }
+
+        fn file(&self, pid: u32, sid: &str, proc_start: Option<u64>, status: &str) {
+            let ps = proc_start.map_or(String::new(), |s| format!(r#","procStart":"{s}""#));
+            self.put(
+                &format!("{pid}.json"),
+                &format!(
+                    r#"{{"pid":{pid},"sessionId":"{sid}","cwd":"/home/u/dev/SYNTHETIC-CWD-CANARY","startedAt":900000,"kind":"interactive","entrypoint":"cli","name":"SYNTHETIC-NAME-CANARY"{ps}{status}}}"#
+                ),
+            );
+        }
+
+        fn remove(&self, pid: u32) {
+            std::fs::remove_file(self.0.path().join("sessions").join(format!("{pid}.json")))
+                .unwrap();
+        }
+    }
+
+    const BUSY: &str = r#","status":"busy""#;
+    const IDLE: &str = r#","status":"idle""#;
+    const PERMISSION: &str = r#","status":"waiting","waitingFor":"permission prompt""#;
+
+    #[tokio::test]
+    async fn the_registry_opens_processes_and_counts_what_it_refuses() {
+        let mut e = env();
+        e.fake.set_boot_time(800); // process 110 (start 21 ticks) started at 800.21 s
+        e.fake.process(110, UID, 50, 21, &["claude"]);
+        e.fake.process(500, UID, 50, 40, &["bash"]);
+        e.fake.process(700, UID, 50, 41, &["claude"]);
+        let reg = Registry::new();
+        reg.file(100, A, Some(20), BUSY); // exact
+        reg.file(110, B, None, IDLE); // the fallback
+        reg.file(500, A, Some(40), BUSY); // not Claude Code
+        reg.file(600, A, Some(1), BUSY); // no such process
+        reg.file(700, A, Some(999), BUSY); // another process holds the pid
+        reg.put(".marker", "SYNTHETIC-MARKER-CANARY");
+        let p = e.restarted().with_registry(reg.0.path());
+        assert!(p.refresh_registry(), "new processes: resolve");
+        assign_all(&p, "proj");
+        let live = p.live("proj").unwrap();
+        assert_eq!(
+            (
+                live.state,
+                live.sessions,
+                live.working,
+                live.waiting,
+                live.provenance
+            ),
+            (State::Working, 2, 1, 1, store::Provenance::Reported)
+        );
+        let st = p.registry_status();
+        assert_eq!(
+            (
+                st.state,
+                st.files,
+                st.accepted,
+                st.fallback_start_checks,
+                st.other_entries
+            ),
+            (Some("recognized"), 5, 2, 1, 1)
+        );
+        assert_eq!(
+            st.rejected.into_iter().collect::<Vec<_>>(),
+            [("gone", 1), ("not_claude", 1), ("reused", 1)]
+        );
+        assert!(
+            e.rows().await.is_empty(),
+            "registry-only processes are not persisted"
+        );
+        assert_eq!(
+            e.outcomes_of(&p),
+            ["registry: opened: working", "registry: opened: waiting"]
+        );
+        // The approval dialog, then the approval: at once, from the file.
+        e.published();
+        reg.file(100, A, Some(20), PERMISSION);
+        assert!(!p.refresh_registry());
+        assert_eq!(p.live("proj").unwrap().state, State::NeedsApproval);
+        assert_eq!(e.published(), ["proj"]);
+        reg.file(100, A, Some(20), BUSY);
+        p.refresh_registry();
+        assert_eq!(p.session_live(A).unwrap().state, State::Working);
+        // Process 110 exits: its file goes, then the process.
+        reg.remove(110);
+        e.fake.remove(110);
+        p.refresh_registry();
+        assert_eq!(p.events().open, 1);
+        // Nothing of the files' text reaches a view.
+        let shown = serde_json::to_string(&p.events()).unwrap()
+            + &serde_json::to_string(&p.status()).unwrap()
+            + &serde_json::to_string(&p.registry_status()).unwrap()
+            + &serde_json::to_string(&p.live("proj")).unwrap();
+        assert!(!shown.contains("CANARY"), "{shown}");
+    }
+
+    #[tokio::test]
+    async fn at_start_the_registry_is_read_first_and_restore_skips_what_it_knows() {
+        let e = env();
+        e.fake.process(500, UID, 50, 50, &["claude"]);
+        e.fake.process(510, UID, 500, 51, &["ccwm", "hook", "Stop"]);
+        e.presence
+            .report(Some(300), report(Event::UserPromptSubmit, A, None))
+            .unwrap();
+        e.presence
+            .report(Some(510), report(Event::Stop, B, None))
+            .unwrap();
+        e.writer.flush().await.unwrap();
+        let reg = Registry::new();
+        reg.file(100, A, Some(20), IDLE);
+        let restarted = e.restarted().with_registry(reg.0.path());
+        restarted.refresh_registry();
+        assert_eq!(
+            restarted.restore(&e.reader).await.unwrap(),
+            (1, 0),
+            "B restored; A was known from the registry"
+        );
+        assign_all(&restarted, "proj");
+        assert_eq!(
+            restarted.session_live(A).map(|l| (l.state, l.provenance)),
+            Some((State::Waiting, store::Provenance::Reported)),
+            "not unknown: the registry said"
+        );
+        assert_eq!(
+            restarted.session_live(B).map(|l| (l.state, l.provenance)),
+            Some((State::Unknown, store::Provenance::Process))
+        );
+        assert_eq!(e.rows().await.len(), 2, "A's row stays (hook-known)");
+    }
+
+    #[tokio::test]
+    async fn without_a_registry_directory_nothing_changes() {
+        let e = env();
+        let dir = tempfile::tempdir().unwrap();
+        let p = e.restarted().with_registry(dir.path());
+        assert!(!p.refresh_registry());
+        assert_eq!(p.registry_status().state, Some("absent"));
+        assert_eq!(
+            e.restarted().registry_status().state,
+            None,
+            "no registry configured"
+        );
+        assert!(!e.restarted().refresh_registry());
     }
 
     #[tokio::test]

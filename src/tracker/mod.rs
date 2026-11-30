@@ -177,25 +177,27 @@ impl Tracker {
             .filter(|t| !t.missing)
             .map(|t| (t.path, t.id))
             .collect();
-        let results: Vec<(String, std::result::Result<String, &'static str>)> =
-            tokio::task::spawn_blocking(move || {
-                wanted
-                    .into_iter()
-                    .map(|(sid, cwd)| {
-                        let r: std::result::Result<String, &'static str> =
-                            match ctx.resolve(Some(&cwd)) {
-                                Ok(root) => root
-                                    .to_str()
-                                    .and_then(|r| by_path.get(r).cloned())
-                                    .ok_or(crate::presence::store::NOT_REGISTERED),
-                                Err(u) => Err(u.as_str()),
-                            };
-                        (sid, r)
-                    })
-                    .collect()
-            })
-            .await
-            .map_err(|e| crate::error::Error::new(format!("session resolution failed: {e}")))?;
+        let results: Vec<(
+            crate::presence::proc::Identity,
+            std::result::Result<String, &'static str>,
+        )> = tokio::task::spawn_blocking(move || {
+            wanted
+                .into_iter()
+                .map(|(key, cwd)| {
+                    let r: std::result::Result<String, &'static str> = match ctx.resolve(Some(&cwd))
+                    {
+                        Ok(root) => root
+                            .to_str()
+                            .and_then(|r| by_path.get(r).cloned())
+                            .ok_or(crate::presence::store::NOT_REGISTERED),
+                        Err(u) => Err(u.as_str()),
+                    };
+                    (key, r)
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| crate::error::Error::new(format!("session resolution failed: {e}")))?;
         presence.assign(seq, results);
         Ok(())
     }

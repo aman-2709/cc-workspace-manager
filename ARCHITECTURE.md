@@ -266,6 +266,15 @@ loop the open file's size is checked once more: shorter than the new offset ⇒ 
 (`tracker::sessions::scan` skips it; the next ingest reads again). No parser-version bump: stored aggregates
 are unchanged.
 
+### Migration 8 (v0.3 step 5)
+`open_sessions` keyed by process: `PRIMARY KEY (pid, pid_start, boot_id)`, `session_id` a column (several
+processes may hold one session id; one process holds one session). Built as a new table filled from the old one
+(`INSERT OR IGNORE … ORDER BY opened_at DESC`: of a process's v0.2 rows — a lost `SessionEnd` — the newest is
+kept), the old dropped and the new renamed. `PutOpenSession { open }` upserts by process (session id and first
+cwd updated: `/clear`); `DeleteOpenSessions { ids: Vec<Identity> }`. Only processes known from hook events are
+written (`Open::hooked`); the registry is read again at start. A v0.2.x binary refuses the database (schema 8 >
+6; CHANGELOG 0.3.0).
+
 ### Parser version (M4)
 `claude::parse::PARSER_VERSION` (2 = M3.1 rules; an M3 database has no entry) is compared with
 `meta.session_parser_version` by `db::writer::reindex_if_parser_changed` when the writer opens the database:
@@ -2122,3 +2131,28 @@ processes (start days before the session), a stale file removed by the next Clau
 `pidDomain` that matches no namespace identifier the daemon can read. Two deviations: Claude Code refused a
 foreground `sleep 30`, so the long tool was a 25-ping loopback run; a first `screen` command lost its `$VAR`s
 to screen's own expansion and started a plain `claude` that was ended at its trust dialog (never trusted).
+
+### As built: steps 2–5 (2026-11-30)
+- **Step 2 (G7):** `claude::parse::Checkpoint::tail_hash` (migration 7; see §5 "Migration 7"), `Outcome::Raced`.
+- **Step 3 (reader):** `claude::registry` — `Reader::pass(now_ms) -> Pass {state, entries, rejected, unknown_values,
+  other_entries, files, read}`; entries in pid order (directory order is not sorted); `Reject` reasons;
+  `dirfd::Stamp` (an `fstatat` that opens nothing) keys the cache; `record::ObjectOnly<T>` shared with `hook`.
+- **Step 4 (identity):** `ProcFs::validate_registered(entry, uid, boot_id) -> (Found, StartCheck)`: `procStart`
+  equal to `/proc/<pid>/stat` field 22 (`Exact`), else start ≤ `startedAt` + 2 s through `/proc/stat` `btime`
+  and `USER_HZ` = 100 (`Fallback`, counted); `RegistryReject`.
+- **Step 5 (presence):** `store::Open` is one process (key: `Identity`) with `session_id`, a `HookState` (the v0.2
+  machine; `source` hook/recorded/process) and an optional `RegPart` (`state`, `since`, the file's last session
+  id); `Open::shown()` gives (state, since, provenance). `Store::apply` keeps v0.2's rules per process: a process
+  holds one session (an event of another session moves it there, `replaced`), `SessionEnd` ends only the
+  reporting process's record (or holders that are gone), a session moves from a gone process to the one that
+  reports for it (`NewProcess`). `Store::apply_registry` opens, updates and (file gone + process gone) closes;
+  a session change named by the file (`/clear`) switches the record, but an unchanged stale file never undoes a
+  hook's switch. Limits per kind; `Counters::{limit_interactive, limit_noninteractive, disagreements}`.
+  `Presence::refresh_registry` (reader pass and `/proc` checks outside the store lock), `registry_status`;
+  `daemon::run` reads the registry on a blocking thread before `restore`, which skips processes it knows.
+- **Downgrade (A2), what was run:** `ccwm-synth` environment under `/tmp`, this build's daemon started and
+  stopped (database at schema 8), then a v0.2.2 build (from `git archive v0.2.2`, built under `/tmp`) started on
+  it with `PATH=/usr/bin:/bin`: exit status 1, `ccwm: database schema version 8 is newer than this ccwm supports
+  (6); refusing to open it`, the database byte for byte unchanged (SHA-256 before and after). The directories
+  were removed afterwards. `tests/process.rs::a_database_from_a_newer_ccwm_is_refused_and_left_alone` checks the
+  same path for this build (schema 99).

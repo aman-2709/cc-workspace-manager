@@ -2146,3 +2146,54 @@ fn commands_end_quietly_when_their_output_pipe_is_closed() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("ccwm daemon"));
     assert_eq!(d.stop().0, Some(0));
 }
+
+/// Downgrade (REQUIREMENTS.md §22.11, maintainer addition A2): a ccwm that finds a database with
+/// a newer schema than it knows — an older binary started on a newer database — refuses to start
+/// with a message naming it, and changes nothing in it.
+#[test]
+fn a_database_from_a_newer_ccwm_is_refused_and_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = common::tempdir();
+    let env = synth::generate(&t.path().join("e"), 0).unwrap();
+    let data = env.data_home.join("ccwm");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let db = data.join(cc_workspace_manager::paths::DB_NAME);
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch(
+            "CREATE TABLE from_the_future (x TEXT); INSERT INTO from_the_future VALUES ('kept');",
+        )
+        .unwrap();
+        c.pragma_update(None, "user_version", 99).unwrap();
+    }
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let out = command(&env)
+        .args(["serve", "--port", "0"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{:?}", out.status);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("database schema version 99 is newer than this ccwm supports"),
+        "{err}"
+    );
+    let c = rusqlite::Connection::open(&db).unwrap();
+    let version: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    let tables: Vec<String> = c
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let kept: String = c
+        .query_row("SELECT x FROM from_the_future", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        (version, tables, kept.as_str()),
+        (99, vec!["from_the_future".to_string()], "kept")
+    );
+}

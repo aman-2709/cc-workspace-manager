@@ -789,9 +789,7 @@ pub fn count_sessions(conn: &Connection) -> rusqlite::Result<u64> {
 
 /// The persisted open sessions of the activity indicator (§21.7), oldest first. A row whose
 /// values do not fit the types (impossible through the writer's checks) is an error.
-pub fn open_sessions(
-    conn: &Connection,
-) -> rusqlite::Result<Vec<(String, crate::presence::store::Open)>> {
+pub fn open_sessions(conn: &Connection) -> rusqlite::Result<Vec<crate::presence::store::Open>> {
     use crate::presence::{
         proc::Identity,
         store::{Open, State},
@@ -807,7 +805,7 @@ pub fn open_sessions(
     };
     conn.prepare(
         "SELECT session_id, pid, pid_start, boot_id, first_cwd, opened_at FROM open_sessions
-         ORDER BY opened_at, session_id",
+         ORDER BY opened_at, session_id, pid",
     )?
     .query_map([], |r| {
         let pid = u32::try_from(int(r.get(1)?, 1)?).map_err(|e| {
@@ -824,16 +822,16 @@ pub fn open_sessions(
         };
         let opened_at: i64 = r.get(5)?;
         // The interactive flag is read again from the process, the state set, at restore.
-        Ok((
+        let mut open = Open::new(
+            identity,
             r.get(0)?,
-            Open::new(
-                identity,
-                true,
-                r.get(4)?,
-                opened_at.saturating_mul(1000),
-                State::Unknown,
-            ),
-        ))
+            true,
+            r.get(4)?,
+            opened_at.saturating_mul(1000),
+            State::Unknown,
+        );
+        open.hooked = true;
+        Ok(open)
     })?
     .collect()
 }

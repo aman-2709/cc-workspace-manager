@@ -1,21 +1,36 @@
-//! The open sessions of the activity indicator, without I/O (REQUIREMENTS.md §21.2a, §21.6,
-//! §21.7): which session ids are open, in which process, in which state and for which project;
-//! the state machine over hook events and the facts recorded in session files; the per-project
-//! aggregate and the three filters; the counters and the debug log of recent events
-//! (`ccwm hooks events`).
+//! The open Claude Code processes of the activity indicator, without I/O (REQUIREMENTS.md
+//! §21.2a, §21.6, §21.7, §22.5, §22.6).
+//!
+//! **One record per process** (identity: pid, start time, boot id), holding one session id at a
+//! time. A record has two parts: the **hook state** — the v0.2 state machine over hook events and
+//! the ends of a turn recorded in session files — and the **registry part**, the state Claude
+//! Code itself reports in its session registry (§22). The state shown is the registry's while
+//! the process has a valid registry file with a status, else the hook state; every state carries
+//! its source ([`Provenance`]). Nothing is ever derived from a timeout.
+//!
+//! Several processes may hold the same session id (a session continued in a second terminal):
+//! the session's state is the most urgent of theirs, and each process closes on its own.
+//!
+//! Also here: the per-project aggregate and the three filters, the limits (256 interactive and,
+//! apart from them, 64 non-interactive processes), the counters and the debug log of recent
+//! events (`ccwm hooks events`).
 
 use super::proc::{Found, Identity};
 use crate::claude::hook::{Event, Notice, Report, Source};
 use crate::claude::parse::{TurnEnd, TurnFact};
+use crate::claude::registry::{Entry, Status, WaitingFor};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-/// At most this many sessions are tracked; an event that would open one more is refused.
-pub const MAX_SESSIONS: usize = 256;
+/// At most this many interactive processes are tracked (§22.6).
+pub const MAX_INTERACTIVE: usize = 256;
+/// Apart from them, at most this many non-interactive (hidden) ones (§22.6): a fan-out of
+/// `claude -p` runs can never keep an interactive session out.
+pub const MAX_NONINTERACTIVE: usize = 64;
 /// The debug log keeps this many entries (the newest).
 pub const LOG_SIZE: usize = 256;
 /// The unassigned reason of a session whose project root is not registered (yet): the session
-/// file registers it (§4.3); hook events never do.
+/// file registers it (§4.3); hook events and the registry never do.
 pub const NOT_REGISTERED: &str = "not_registered";
 
 /// Why an event was refused (§21.10).
@@ -50,29 +65,36 @@ impl Refusal {
     }
 }
 
-/// An open session's activity (§21.6), in the order of the project aggregate.
+/// A process's activity (§21.6, §22.5), in the order of the aggregate (most urgent first).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     NeedsApproval,
+    /// A question or a dialog waits for the user's answer ("Needs your answer"; registry only).
+    NeedsInput,
     Working,
+    /// A background task runs after the turn ended (registry only).
+    WorkingBackground,
     Waiting,
     Unknown,
 }
 
 impl State {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::NeedsApproval,
+        Self::NeedsInput,
         Self::Working,
+        Self::WorkingBackground,
         Self::Waiting,
         Self::Unknown,
     ];
 
-    /// The project's place when live sessions come first (§21.8): 0 leads.
+    /// The project's place when live sessions come first (§21.8, §22.6): 0 leads. Needs approval
+    /// and needs input are one urgent group; both working states one group.
     pub fn rank(self) -> i64 {
         match self {
-            Self::NeedsApproval => 0,
-            Self::Working => 1,
+            Self::NeedsApproval | Self::NeedsInput => 0,
+            Self::Working | Self::WorkingBackground => 1,
             Self::Waiting => 2,
             Self::Unknown => 3,
         }
@@ -81,15 +103,32 @@ impl State {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NeedsApproval => "needs_approval",
+            Self::NeedsInput => "needs_input",
             Self::Working => "working",
+            Self::WorkingBackground => "working_background",
             Self::Waiting => "waiting",
             Self::Unknown => "unknown",
         }
     }
 }
 
+/// Where a shown state comes from (§22.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provenance {
+    /// Claude Code's own session registry.
+    Reported,
+    /// A hook event.
+    Hook,
+    /// An end of a turn recorded in the session file (§21.2a).
+    Recorded,
+    /// Only that the process runs: the state is not known.
+    Process,
+}
+
 /// The state an event leads to from `current` (`None`: not tracked), ignoring staleness
-/// (ARCHITECTURE.md §15, the state machine). `SessionEnd` is handled by the caller.
+/// (ARCHITECTURE.md §15, the state machine). `SessionEnd` is handled by the caller. Hook events
+/// only ever lead to needs approval, working, waiting or unknown.
 pub fn next_state(current: Option<State>, event: Event) -> State {
     match event {
         Event::SessionStart(Source::Compact) => current.unwrap_or(State::Unknown),
@@ -108,14 +147,28 @@ pub fn next_state(current: Option<State>, event: Event) -> State {
     }
 }
 
-/// An open session.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Open {
-    pub identity: Identity,
-    pub interactive: bool,
-    /// The cwd of the session's first event (untrusted; never logged).
-    pub first_cwd: String,
-    pub opened_at: i64,
+/// The state a registry file reports (§22.5), or `None` when it has no `status` yet.
+pub fn registry_state(status: Option<Status>, waiting_for: Option<WaitingFor>) -> Option<State> {
+    Some(match status? {
+        Status::Busy => State::Working,
+        Status::Shell => State::WorkingBackground,
+        Status::Idle => State::Waiting,
+        Status::Waiting => match waiting_for {
+            Some(
+                WaitingFor::PermissionPrompt
+                | WaitingFor::WorkerRequest
+                | WaitingFor::SandboxRequest,
+            ) => State::NeedsApproval,
+            Some(WaitingFor::InputNeeded | WaitingFor::DialogOpen) => State::NeedsInput,
+            Some(WaitingFor::Other) | None => State::Unknown,
+        },
+        Status::Other => State::Unknown,
+    })
+}
+
+/// The hook state of a process: the v0.2 state machine (§21.6) and the recorded facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookState {
     pub state: State,
     /// When `state` was entered: whole seconds (shown) and milliseconds (orders the recorded
     /// facts, §21.2a).
@@ -123,6 +176,58 @@ pub struct Open {
     pub since_ms: i64,
     /// The current turn's prompt id (`UserPromptSubmit`), when known.
     pub prompt_id: Option<String>,
+    /// `Hook`, `Recorded`, or `Process` (no event yet: unknown).
+    pub source: Provenance,
+}
+
+impl HookState {
+    fn new(state: State, now_ms: i64, source: Provenance) -> Self {
+        Self {
+            state,
+            since: now_ms.div_euclid(1000),
+            since_ms: now_ms,
+            prompt_id: None,
+            source,
+        }
+    }
+
+    fn enter(&mut self, state: State, now_ms: i64, source: Provenance) -> bool {
+        if self.state == state {
+            return false;
+        }
+        self.state = state;
+        self.since = now_ms.div_euclid(1000);
+        self.since_ms = now_ms;
+        self.source = source;
+        true
+    }
+}
+
+/// What the process's registry file says (§22.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegPart {
+    /// `None`: the file has no `status` yet; the hook state applies meanwhile.
+    pub state: Option<State>,
+    pub since: i64,
+    /// The session id the file named last: a change is a new session in this process (`/clear`).
+    pub file_session: String,
+}
+
+/// An open Claude Code process.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Open {
+    pub identity: Identity,
+    /// The session the process holds now.
+    pub session_id: String,
+    pub interactive: bool,
+    /// The cwd of the session's first event or of the registry file (untrusted; never logged).
+    pub first_cwd: String,
+    pub opened_at: i64,
+    pub hook: HookState,
+    pub registry: Option<RegPart>,
+    /// A hook event was applied: the process is persisted (a registry-only one is read again at
+    /// start instead).
+    pub hooked: bool,
     /// The registered project the first cwd names, or why there is none (`unassigned`); both
     /// `None` until it was resolved.
     pub project: Option<String>,
@@ -130,9 +235,10 @@ pub struct Open {
 }
 
 impl Open {
-    /// An open session in `state` since `now_ms`.
+    /// A process opened at `now_ms` holding `session_id`, its hook state `state`.
     pub fn new(
         identity: Identity,
+        session_id: String,
         interactive: bool,
         first_cwd: String,
         now_ms: i64,
@@ -140,26 +246,42 @@ impl Open {
     ) -> Self {
         Self {
             identity,
+            session_id,
             interactive,
             first_cwd,
             opened_at: now_ms.div_euclid(1000),
-            state,
-            since: now_ms.div_euclid(1000),
-            since_ms: now_ms,
-            prompt_id: None,
+            hook: HookState::new(state, now_ms, Provenance::Hook),
+            registry: None,
+            hooked: false,
             project: None,
             unassigned: None,
         }
     }
 
-    fn enter(&mut self, state: State, now_ms: i64) -> bool {
-        if self.state == state {
-            return false;
+    /// The state shown, since when (seconds), and where it comes from (§22.5).
+    pub fn shown(&self) -> (State, i64, Provenance) {
+        match &self.registry {
+            Some(RegPart {
+                state: Some(s),
+                since,
+                ..
+            }) => (*s, *since, Provenance::Reported),
+            _ => (self.hook.state, self.hook.since, self.hook.source),
         }
-        self.state = state;
-        self.since = now_ms.div_euclid(1000);
-        self.since_ms = now_ms;
-        true
+    }
+
+    fn visible(&self, show_noninteractive: bool) -> bool {
+        self.interactive || show_noninteractive
+    }
+
+    /// The process takes `session_id` (a new session in the same process): a fresh hook state,
+    /// the new cwd, the project to be resolved again.
+    fn switch_session(&mut self, session_id: &str, cwd: &str, state: State, now_ms: i64) {
+        self.session_id = session_id.to_string();
+        self.first_cwd = cwd.to_string();
+        self.hook = HookState::new(state, now_ms, Provenance::Hook);
+        self.project = None;
+        self.unassigned = None;
     }
 }
 
@@ -167,15 +289,16 @@ impl std::fmt::Debug for Open {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Open")
             .field("identity", &self.identity)
+            .field("session_id", &self.session_id)
             .field("interactive", &self.interactive)
             .field(
                 "first_cwd",
                 &format_args!("<{} bytes>", self.first_cwd.len()),
             )
             .field("opened_at", &self.opened_at)
-            .field("state", &self.state)
-            .field("since", &self.since)
-            .field("prompt_id", &self.prompt_id)
+            .field("hook", &self.hook)
+            .field("registry", &self.registry)
+            .field("hooked", &self.hooked)
             .field("project", &self.project)
             .field("unassigned", &self.unassigned)
             .finish()
@@ -185,23 +308,22 @@ impl std::fmt::Debug for Open {
 /// What an accepted event did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// A session id that was not tracked is open now, in this state.
+    /// A session not tracked in this process is open now, in this hook state.
     Opened(State),
-    /// A tracked session is in another process now (`SessionStart` from a new process, or an
-    /// event from a new process after the old one ended).
+    /// The session moved here from a process that is gone.
     NewProcess(State),
-    /// The session's state changed.
+    /// The hook state changed.
     Changed(State),
-    /// Nothing changed (the session stays in this state).
+    /// Nothing changed.
     Unchanged(State),
-    /// The event belongs to an older prompt than the session's current one: ignored, counted.
+    /// The event belongs to an older prompt than the current one: ignored, counted.
     Stale,
-    /// `SessionEnd`: the session is closed.
+    /// `SessionEnd`: the process's session is closed.
     Closed,
     /// `SessionEnd` for a session that was not open.
     Ignored,
-    /// `SessionEnd` from a process that does not hold the session while the one that does still
-    /// runs (the same session resumed in a second terminal; v0.2 review L1): ignored.
+    /// `SessionEnd` from a process that does not hold the session while one that does still runs
+    /// (the same session resumed in a second terminal; v0.2 review L1): ignored.
     OtherProcess,
 }
 
@@ -223,29 +345,29 @@ impl Outcome {
 /// What a recorded fact did (§21.2a).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactOutcome {
-    /// The session was in `working`, `needs_approval` or `unknown`: it waits now.
+    /// A process of the session was in `working`, `needs_approval` or `unknown`: it waits now.
     Applied,
     /// The fact belongs to an older turn (another prompt id, or older than the state).
     OlderTurn,
-    /// The session waits already, or is not open: nothing to do.
+    /// Waiting already, or the session is not open: nothing to do.
     Nothing,
 }
 
 /// What the database must do after a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Persist {
-    Put(String, Open),
-    Delete(Vec<String>),
+    Put(Box<Open>),
+    Delete(Vec<Identity>),
 }
 
 /// An applied event: its outcome, the persistence it needs, the projects whose aggregate may
-/// have changed (to publish), and the sessions it closed because their process started this one
-/// (`SessionStart`: one process holds one session; v0.2 review L2). Their projects are in
-/// `projects`; their rows are still to be deleted.
+/// have changed (to publish), and the sessions it ended because their process holds another
+/// one now (`SessionStart`, or an event of another session from the same process: one process
+/// holds one session; v0.2 review L2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Applied {
     pub outcome: Outcome,
-    pub persist: Option<Persist>,
+    pub persist: Vec<Persist>,
     pub projects: Vec<String>,
     pub replaced: Vec<String>,
 }
@@ -257,8 +379,8 @@ pub struct LogEntry {
     pub seq: u64,
     /// Milliseconds since the Unix epoch.
     pub at_ms: i64,
-    /// The hook event; `None` for what the daemon did on its own (a session whose process was
-    /// gone, a restore at start, a fact from a session file, "Clear session index").
+    /// The hook event; `None` for what the daemon did on its own (a process gone, a restore at
+    /// start, a fact from a session file, the registry, "Clear session index").
     pub event: Option<&'static str>,
     /// `SessionStart`'s source or `Notification`'s type.
     pub detail: Option<&'static str>,
@@ -268,7 +390,7 @@ pub struct LogEntry {
     pub outcome: String,
 }
 
-/// The counters of §21.10.
+/// The counters of §21.10 and §22.6.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Counters {
     pub received: u64,
@@ -277,6 +399,13 @@ pub struct Counters {
     /// Recorded facts from session files that ended a turn (§21.2a).
     pub session_file_facts: u64,
     pub refused: Refused,
+    /// Processes not tracked because their kind's limit was reached (hook events and the
+    /// registry alike; §22.6).
+    pub limit_interactive: u64,
+    pub limit_noninteractive: u64,
+    /// Hook events that changed a process's hook state while its registry state was shown and
+    /// differed (debugging the two sources; §22.5).
+    pub disagreements: u64,
     pub last_event_at: Option<i64>,
 }
 
@@ -301,32 +430,40 @@ impl Refused {
     }
 }
 
-/// A project's open sessions as cards and rows show them (REQUIREMENTS.md §21.8): no path, pid,
-/// id or text — states, counts and times only, so privacy mode shows it unchanged.
+/// A project's open processes as cards and rows show them (REQUIREMENTS.md §21.8, §22.10): no
+/// path, pid, id or text — states, counts, times and provenance only, so privacy mode shows it
+/// unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LiveView {
-    /// `needs_approval` if any session needs it, else `working`, else `waiting`, else `unknown`.
+    /// The most urgent state of its shown processes.
     pub state: State,
+    /// Shown open processes.
     pub sessions: u32,
     pub needs_approval: u32,
+    pub needs_input: u32,
     pub working: u32,
+    pub working_background: u32,
     pub waiting: u32,
     pub unknown: u32,
-    /// When the one session entered its state (only with one session).
+    /// When the one process entered its state (only with one).
     pub since: Option<i64>,
-    /// The earliest `permission_prompt` of the sessions that need approval ("· N min").
+    /// The earliest entry into "needs approval" / "needs input" ("· N min").
     pub needs_approval_since: Option<i64>,
+    pub needs_input_since: Option<i64>,
+    /// Where `state` comes from (the most urgent process's source).
+    pub provenance: Provenance,
 }
 
-/// One session's state for the detail panel.
+/// One session's state for the detail panel: the most urgent of its processes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SessionLive {
     pub state: State,
     pub since: i64,
+    pub provenance: Provenance,
 }
 
-/// The toolbar filters (§21.8): "Waiting for me" (waiting or needs approval), "Working",
-/// "Open" (any state).
+/// The toolbar filters (§21.8, §22.6): "Waiting for me" (waiting, needs approval, needs input),
+/// "Working" (working, also on a background task), "Open" (any state).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveFilter {
     WaitingForMe,
@@ -349,29 +486,78 @@ impl LiveFilter {
 
     pub fn matches(self, state: State) -> bool {
         match self {
-            Self::WaitingForMe => matches!(state, State::Waiting | State::NeedsApproval),
-            Self::Working => state == State::Working,
+            Self::WaitingForMe => matches!(
+                state,
+                State::Waiting | State::NeedsApproval | State::NeedsInput
+            ),
+            Self::Working => matches!(state, State::Working | State::WorkingBackground),
             Self::Open => true,
         }
     }
 }
 
-/// Open sessions by state for `ccwm status` (shown ones only), the hidden non-interactive ones,
+/// Open processes by state for `ccwm status` (shown ones only), the hidden non-interactive ones,
 /// and the unassigned ones by reason.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct OpenCounts {
     pub open: u32,
     pub needs_approval: u32,
+    pub needs_input: u32,
     pub working: u32,
+    pub working_background: u32,
     pub waiting: u32,
     pub unknown: u32,
     pub hidden_noninteractive: u32,
     pub unassigned: BTreeMap<&'static str, u32>,
 }
 
+impl OpenCounts {
+    fn count(&mut self, state: State) {
+        *match state {
+            State::NeedsApproval => &mut self.needs_approval,
+            State::NeedsInput => &mut self.needs_input,
+            State::Working => &mut self.working,
+            State::WorkingBackground => &mut self.working_background,
+            State::Waiting => &mut self.waiting,
+            State::Unknown => &mut self.unknown,
+        } += 1;
+    }
+}
+
+/// A valid registry file of a recognized process, as [`Store::apply_registry`] takes it.
+#[derive(Debug, Clone)]
+pub struct RegItem {
+    pub found: Found,
+    pub session_id: String,
+    pub cwd: String,
+    pub state: Option<State>,
+}
+
+impl RegItem {
+    pub fn new(found: Found, entry: &Entry) -> Self {
+        Self {
+            found,
+            session_id: entry.session_id.clone(),
+            cwd: entry.cwd.clone(),
+            state: registry_state(entry.status, entry.waiting_for),
+        }
+    }
+}
+
+/// What a registry pass changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RegApplied {
+    pub projects: Vec<String>,
+    /// A process opened or took another session: projects are to be resolved.
+    pub resolve: bool,
+    pub persist: Vec<Persist>,
+    pub opened: usize,
+    pub closed: usize,
+}
+
 #[derive(Debug, Default)]
 pub struct Store {
-    sessions: HashMap<String, Open>,
+    processes: HashMap<Identity, Open>,
     log: VecDeque<LogEntry>,
     seq: u64,
     counters: Counters,
@@ -383,13 +569,31 @@ pub struct Store {
 }
 
 impl Store {
+    /// Room for one more process of this kind (§22.6)? Counts the overflow when there is none.
+    fn has_room(&mut self, interactive: bool) -> bool {
+        let used = self
+            .processes
+            .values()
+            .filter(|o| o.interactive == interactive)
+            .count();
+        let room = used
+            < if interactive {
+                MAX_INTERACTIVE
+            } else {
+                MAX_NONINTERACTIVE
+            };
+        if !room {
+            if interactive {
+                self.counters.limit_interactive += 1;
+            } else {
+                self.counters.limit_noninteractive += 1;
+            }
+        }
+        room
+    }
+
     /// An event that passed validation and the process walk, at `now_ms`. `alive` says whether
-    /// the process a tracked session is in still runs; it is asked only when another process
-    /// reports for it.
-    ///
-    /// A `SessionStart` first closes every other session its process holds: a process holds one
-    /// session at a time (`/clear` and `/resume` end one and start the next in the same process),
-    /// so they are what a lost `SessionEnd` left behind (v0.2 review L2).
+    /// another process holding the same session still runs.
     pub fn apply(
         &mut self,
         report: &Report,
@@ -397,168 +601,360 @@ impl Store {
         now_ms: i64,
         alive: impl Fn(&Identity) -> bool,
     ) -> Result<Applied, Refusal> {
-        let replaced: Vec<String> = if matches!(report.event, Event::SessionStart(_)) {
-            let mut ids: Vec<String> = self
-                .sessions
-                .iter()
-                .filter(|(sid, o)| **sid != report.session_id && o.identity == found.identity)
-                .map(|(sid, _)| sid.clone())
-                .collect();
-            ids.sort();
-            ids
-        } else {
-            Vec::new()
-        };
-        let mut projects: Vec<String> = replaced
-            .iter()
-            .filter_map(|sid| self.sessions.remove(sid)?.project)
-            .collect();
-        // With a session closed above there is room for this one: the limit cannot refuse it.
-        let mut applied = self.apply_event(report, found, now_ms, alive)?;
-        projects.append(&mut applied.projects);
-        projects.sort();
-        projects.dedup();
-        applied.projects = projects;
-        applied.replaced = replaced;
-        Ok(applied)
-    }
-
-    fn apply_event(
-        &mut self,
-        report: &Report,
-        found: &Found,
-        now_ms: i64,
-        alive: impl Fn(&Identity) -> bool,
-    ) -> Result<Applied, Refusal> {
-        let id = &report.session_id;
-        let applied = |outcome, persist, project: Option<&String>| Applied {
+        let sid = &report.session_id;
+        let key = &found.identity;
+        let applied = |outcome, persist, projects: Vec<String>, replaced| Applied {
             outcome,
             persist,
-            projects: project.into_iter().cloned().collect(),
-            replaced: Vec::new(),
+            projects,
+            replaced,
         };
         if report.event == Event::SessionEnd {
-            // Only the session's own process ends it — or, once that one is gone, the process
-            // that reports for it (the rule `moved` follows below). A second terminal that
-            // resumed the same session and then left must not close it for the first (L1).
-            let owner = self
-                .sessions
-                .get(id)
-                .map(|o| o.identity == found.identity || !alive(&o.identity));
-            return Ok(match owner {
-                None => applied(Outcome::Ignored, None, None),
-                Some(false) => applied(Outcome::OtherProcess, None, None),
-                Some(true) => {
-                    let project = self.sessions.remove(id).and_then(|o| o.project);
-                    applied(
-                        Outcome::Closed,
-                        Some(Persist::Delete(vec![id.clone()])),
-                        project.as_ref(),
-                    )
-                }
-            });
-        }
-        let Some(open) = self.sessions.get_mut(id) else {
-            if self.sessions.len() >= MAX_SESSIONS {
-                return Err(Refusal::Limit);
+            if self
+                .processes
+                .get(key)
+                .is_some_and(|o| &o.session_id == sid)
+            {
+                let o = self.processes.remove(key).expect("checked above");
+                return Ok(applied(
+                    Outcome::Closed,
+                    vec![Persist::Delete(vec![key.clone()])],
+                    o.project.into_iter().collect(),
+                    vec![],
+                ));
             }
-            let state = next_state(None, report.event);
-            let mut open = Open::new(
-                found.identity.clone(),
-                found.interactive,
-                report.cwd.clone(),
-                now_ms,
-                state,
-            );
-            if !matches!(report.event, Event::SessionStart(_)) {
-                open.prompt_id.clone_from(&report.prompt_id); // hooks added during a turn
+            // Not this process's session. Processes that hold it and are gone may be ended by
+            // the one that reports for it; while one that holds it runs, nothing (L1).
+            let holders: Vec<Identity> = self
+                .processes
+                .iter()
+                .filter(|(_, o)| &o.session_id == sid)
+                .map(|(k, _)| k.clone())
+                .collect();
+            if holders.is_empty() {
+                return Ok(applied(Outcome::Ignored, vec![], vec![], vec![]));
             }
-            self.sessions.insert(id.clone(), open.clone());
+            if holders.iter().any(&alive) {
+                return Ok(applied(Outcome::OtherProcess, vec![], vec![], vec![]));
+            }
+            let projects = holders
+                .iter()
+                .filter_map(|k| self.processes.remove(k)?.project)
+                .collect();
             return Ok(applied(
-                Outcome::Opened(state),
-                Some(Persist::Put(id.clone(), open)),
-                None,
+                Outcome::Closed,
+                vec![Persist::Delete(holders)],
+                projects,
+                vec![],
             ));
-        };
-        // Only SessionStart moves a session to another process while its process runs
-        // (§21.6); once that process is gone, the reporting one is the session's.
-        let mut persist = None;
-        let moved = open.identity != found.identity
-            && (matches!(report.event, Event::SessionStart(_)) || !alive(&open.identity));
-        if moved {
-            open.identity = found.identity.clone();
-            open.interactive = found.interactive;
-            persist = Some(Persist::Put(id.clone(), open.clone()));
         }
         let exempt = matches!(
             report.event,
             Event::SessionStart(_) | Event::UserPromptSubmit
         );
-        let stale =
-            !exempt && matches!((&report.prompt_id, &open.prompt_id), (Some(p), Some(c)) if p != c);
-        if stale {
-            self.counters.stale += 1;
-            let outcome = if moved {
-                Outcome::NewProcess(open.state)
+        if let Some(open) = self.processes.get_mut(key) {
+            if &open.session_id != sid {
+                // One process holds one session: this one moved on (`/clear`, `/resume`, or the
+                // first event after a lost `SessionStart`).
+                let old = open.session_id.clone();
+                let mut projects: Vec<String> = open.project.iter().cloned().collect();
+                let state = next_state(None, report.event);
+                open.switch_session(sid, &report.cwd, state, now_ms);
+                if !matches!(report.event, Event::SessionStart(_)) {
+                    open.hook.prompt_id.clone_from(&report.prompt_id);
+                }
+                open.hooked = true;
+                projects.sort();
+                return Ok(applied(
+                    Outcome::Opened(state),
+                    vec![Persist::Put(Box::new(open.clone()))],
+                    projects,
+                    vec![old],
+                ));
+            }
+            let mut persist = Vec::new();
+            if !open.hooked {
+                open.hooked = true;
+                persist.push(Persist::Put(Box::new(open.clone())));
+            }
+            let stale = !exempt
+                && matches!((&report.prompt_id, &open.hook.prompt_id), (Some(p), Some(c)) if p != c);
+            if stale {
+                self.counters.stale += 1;
+                return Ok(applied(Outcome::Stale, persist, vec![], vec![]));
+            }
+            match report.event {
+                Event::UserPromptSubmit => open.hook.prompt_id.clone_from(&report.prompt_id),
+                Event::SessionStart(Source::Compact) => {}
+                Event::SessionStart(_) => open.hook.prompt_id = None,
+                // Not known (restored, hooks added during a turn): the event tells the turn.
+                _ if open.hook.prompt_id.is_none() => {
+                    open.hook.prompt_id.clone_from(&report.prompt_id);
+                }
+                _ => {}
+            }
+            let to = next_state(Some(open.hook.state), report.event);
+            let changed = open.hook.enter(to, now_ms, Provenance::Hook);
+            if changed && matches!(open.registry, Some(RegPart { state: Some(r), .. }) if r != to) {
+                self.counters.disagreements += 1;
+            }
+            let outcome = if changed {
+                Outcome::Changed(to)
             } else {
-                Outcome::Stale
+                Outcome::Unchanged(to)
             };
-            return Ok(applied(outcome, persist, None));
+            let projects = if changed {
+                open.project.iter().cloned().collect()
+            } else {
+                Vec::new()
+            };
+            return Ok(applied(outcome, persist, projects, vec![]));
         }
-        match report.event {
-            Event::UserPromptSubmit => open.prompt_id.clone_from(&report.prompt_id),
-            Event::SessionStart(Source::Compact) => {}
-            Event::SessionStart(_) => open.prompt_id = None,
-            // Not known (restored, hooks added during a turn): the event tells the turn.
-            _ if open.prompt_id.is_none() => open.prompt_id.clone_from(&report.prompt_id),
-            _ => {}
+        // A new process. If the session was in processes that are gone, it moved here.
+        let gone: Vec<Identity> = self
+            .processes
+            .iter()
+            .filter(|(k, o)| &o.session_id == sid && !alive(k))
+            .map(|(k, _)| k.clone())
+            .collect();
+        // A session moving from a gone process frees that process's place.
+        if gone.is_empty() && !self.has_room(found.interactive) {
+            return Err(Refusal::Limit);
         }
-        let changed = open.enter(next_state(Some(open.state), report.event), now_ms);
-        let state = open.state;
-        let outcome = match (moved, changed) {
-            (true, _) => Outcome::NewProcess(state),
-            (false, true) => Outcome::Changed(state),
-            (false, false) => Outcome::Unchanged(state),
-        };
-        let projects = if changed || moved {
-            open.project.iter().cloned().collect()
-        } else {
-            Vec::new()
-        };
-        Ok(Applied {
-            outcome,
-            persist,
-            projects,
-            replaced: Vec::new(),
-        })
+        let mut open = Open::new(
+            key.clone(),
+            sid.clone(),
+            found.interactive,
+            report.cwd.clone(),
+            now_ms,
+            next_state(None, report.event),
+        );
+        open.hooked = true;
+        let mut persist = Vec::new();
+        let mut projects = Vec::new();
+        let mut outcome = Outcome::Opened(open.hook.state);
+        if let Some(prev) = gone.first().and_then(|k| self.processes.get(k)).cloned() {
+            // Carry the session over: its cwd, opening time and current turn.
+            open.first_cwd = prev.first_cwd;
+            open.opened_at = prev.opened_at;
+            open.hook = prev.hook;
+            open.project = prev.project;
+            open.unassigned = prev.unassigned;
+            if !exempt
+                && matches!((&report.prompt_id, &open.hook.prompt_id), (Some(p), Some(c)) if p != c)
+            {
+                self.counters.stale += 1;
+            } else {
+                if open.hook.prompt_id.is_none() || report.event == Event::UserPromptSubmit {
+                    open.hook.prompt_id.clone_from(&report.prompt_id);
+                }
+                if matches!(report.event, Event::SessionStart(s) if s != Source::Compact) {
+                    open.hook.prompt_id = None;
+                }
+                let to = next_state(Some(open.hook.state), report.event);
+                open.hook.enter(to, now_ms, Provenance::Hook);
+            }
+            outcome = Outcome::NewProcess(open.hook.state);
+            for k in &gone {
+                projects.extend(self.processes.remove(k).and_then(|o| o.project));
+            }
+            persist.push(Persist::Delete(gone));
+        } else if !matches!(report.event, Event::SessionStart(_)) {
+            open.hook.prompt_id.clone_from(&report.prompt_id); // hooks added during a turn
+        }
+        persist.push(Persist::Put(Box::new(open.clone())));
+        projects.extend(open.project.clone());
+        projects.sort();
+        projects.dedup();
+        self.processes.insert(key.clone(), open);
+        Ok(applied(outcome, persist, projects, vec![]))
     }
 
-    /// A recorded end of a turn from session `id`'s file (§21.2a): `working`, `needs_approval`
-    /// or `unknown` → `waiting`, for the current turn only — the fact's prompt id equals the
-    /// session's current one, or (without either) the record is not older than the state.
-    /// Returns what it did and the session's project when the state changed.
+    /// A recorded end of a turn from session `id`'s file (§21.2a): for each process holding
+    /// it, `working`, `needs_approval` or `unknown` → `waiting`, for the current turn only — the
+    /// fact's prompt id equals the hook state's, or (without either) the record is not older than
+    /// that state. Returns what it did and the projects whose aggregate changed.
     pub fn apply_fact(
         &mut self,
         id: &str,
         fact: &TurnFact,
         now_ms: i64,
-    ) -> (FactOutcome, Option<String>) {
-        let Some(open) = self.sessions.get_mut(id) else {
-            return (FactOutcome::Nothing, None);
-        };
-        if open.state == State::Waiting {
-            return (FactOutcome::Nothing, None);
+    ) -> (FactOutcome, Vec<String>) {
+        let mut outcome = FactOutcome::Nothing;
+        let mut projects = Vec::new();
+        for open in self.processes.values_mut().filter(|o| o.session_id == id) {
+            if open.hook.state == State::Waiting {
+                continue;
+            }
+            let current_turn = match (&fact.prompt_id, &open.hook.prompt_id) {
+                (Some(p), Some(c)) => p == c,
+                _ => fact.at_ms >= open.hook.since_ms,
+            };
+            if !current_turn {
+                if outcome == FactOutcome::Nothing {
+                    outcome = FactOutcome::OlderTurn;
+                }
+                continue;
+            }
+            open.hook
+                .enter(State::Waiting, now_ms, Provenance::Recorded);
+            outcome = FactOutcome::Applied;
+            projects.extend(open.project.clone());
         }
-        let current_turn = match (&fact.prompt_id, &open.prompt_id) {
-            (Some(p), Some(c)) => p == c,
-            _ => fact.at_ms >= open.since_ms,
-        };
-        if !current_turn {
-            return (FactOutcome::OlderTurn, None);
+        if outcome == FactOutcome::Applied {
+            self.counters.session_file_facts += 1;
         }
-        open.enter(State::Waiting, now_ms);
-        self.counters.session_file_facts += 1;
-        (FactOutcome::Applied, open.project.clone())
+        projects.sort();
+        projects.dedup();
+        (outcome, projects)
+    }
+
+    /// One pass of the session registry (§22.5–§22.7) at `now_ms`: `items` are the valid files
+    /// whose process was recognized. A process seen for the first time opens (within its kind's
+    /// limit); a changed state or session is applied; a process whose file is gone keeps its
+    /// hook state while it runs (`alive`) and closes when it does not.
+    pub fn apply_registry(
+        &mut self,
+        items: Vec<RegItem>,
+        now_ms: i64,
+        alive: impl Fn(&Identity) -> bool,
+    ) -> RegApplied {
+        let mut out = RegApplied::default();
+        let since = now_ms.div_euclid(1000);
+        let mut seen: HashSet<Identity> = HashSet::new();
+        for item in items {
+            let key = item.found.identity.clone();
+            seen.insert(key.clone());
+            if !self.processes.contains_key(&key) {
+                if !self.has_room(item.found.interactive) {
+                    self.log(
+                        now_ms,
+                        None,
+                        None,
+                        Some(item.session_id.clone()),
+                        None,
+                        "registry: refused (limit)".into(),
+                    );
+                    continue;
+                }
+                let mut open = Open::new(
+                    key.clone(),
+                    item.session_id.clone(),
+                    item.found.interactive,
+                    item.cwd.clone(),
+                    now_ms,
+                    State::Unknown,
+                );
+                open.hook.source = Provenance::Process;
+                open.registry = Some(RegPart {
+                    state: item.state,
+                    since,
+                    file_session: item.session_id.clone(),
+                });
+                let shown = open.shown().0;
+                let suffix = if item.found.interactive {
+                    ""
+                } else {
+                    " (non-interactive)"
+                };
+                self.log(
+                    now_ms,
+                    None,
+                    None,
+                    Some(item.session_id.clone()),
+                    None,
+                    format!("registry: opened: {}{suffix}", shown.as_str()),
+                );
+                self.processes.insert(key, open);
+                out.opened += 1;
+                out.resolve = true;
+                continue;
+            }
+            let open = self.processes.get_mut(&key).expect("checked above");
+            let file_changed_session = open
+                .registry
+                .as_ref()
+                .is_none_or(|r| r.file_session != item.session_id);
+            let mut log = Vec::new();
+            if file_changed_session && open.session_id != item.session_id {
+                // A new session in this process (`/clear`, `/resume`), named by the file.
+                log.push((
+                    Some(open.session_id.clone()),
+                    "closed: its process started another session".to_string(),
+                ));
+                out.projects.extend(open.project.clone());
+                open.switch_session(&item.session_id, &item.cwd, State::Unknown, now_ms);
+                open.hook.source = Provenance::Process;
+                if open.hooked {
+                    out.persist.push(Persist::Put(Box::new(open.clone())));
+                }
+                out.resolve = true;
+                log.push((
+                    Some(item.session_id.clone()),
+                    "registry: session changed".to_string(),
+                ));
+            }
+            let part = open.registry.get_or_insert_with(|| RegPart {
+                state: None,
+                since,
+                file_session: item.session_id.clone(),
+            });
+            part.file_session = item.session_id.clone();
+            if part.state != item.state {
+                part.state = item.state;
+                part.since = since;
+                out.projects.extend(open.project.clone());
+                if let Some(s) = item.state {
+                    log.push((
+                        Some(open.session_id.clone()),
+                        format!("registry: → {}", s.as_str()),
+                    ));
+                }
+            }
+            for (sid, text) in log {
+                self.log(now_ms, None, None, sid, None, text);
+            }
+        }
+        // Processes whose file is gone: the hook state applies while they run.
+        let lost: Vec<Identity> = self
+            .processes
+            .iter()
+            .filter(|(k, o)| o.registry.is_some() && !seen.contains(*k))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in lost {
+            if alive(&key) {
+                let open = self.processes.get_mut(&key).expect("listed above");
+                open.registry = None;
+                out.projects.extend(open.project.clone());
+                let sid = open.session_id.clone();
+                self.log(
+                    now_ms,
+                    None,
+                    None,
+                    Some(sid),
+                    None,
+                    "registry: file gone".into(),
+                );
+            } else if let Some(open) = self.processes.remove(&key) {
+                out.projects.extend(open.project.clone());
+                if open.hooked {
+                    out.persist.push(Persist::Delete(vec![key.clone()]));
+                }
+                out.closed += 1;
+                self.log(
+                    now_ms,
+                    None,
+                    None,
+                    Some(open.session_id),
+                    None,
+                    "closed: process gone".into(),
+                );
+            }
+        }
+        out.projects.sort();
+        out.projects.dedup();
+        out
     }
 
     /// Count a received event (accepted or not).
@@ -571,47 +967,44 @@ impl Store {
         *self.counters.refused.slot(r) += 1;
     }
 
-    /// The tracked sessions and their processes (for the liveness sweep).
-    pub fn identities(&self) -> Vec<(String, Identity)> {
-        self.sessions
-            .iter()
-            .map(|(id, o)| (id.clone(), o.identity.clone()))
-            .collect()
+    /// The tracked processes (for the liveness sweep).
+    pub fn identities(&self) -> Vec<Identity> {
+        self.processes.keys().cloned().collect()
     }
 
-    /// Close `id` if it is still in the process `identity` (it may have moved since the sweep
-    /// looked). Returns whether it was closed, and its project.
-    pub fn close_if(&mut self, id: &str, identity: &Identity) -> Option<Option<String>> {
-        if self
-            .sessions
-            .get(id)
-            .is_some_and(|o| &o.identity == identity)
-        {
-            return self.sessions.remove(id).map(|o| o.project);
-        }
-        None
+    /// Close the process `identity`. Returns its session id and project when it was tracked,
+    /// and whether it was persisted.
+    pub fn close(&mut self, identity: &Identity) -> Option<(String, Option<String>, bool)> {
+        self.processes
+            .remove(identity)
+            .map(|o| (o.session_id, o.project, o.hooked))
     }
 
-    /// Put back a persisted session at start (§21.7), in the state `unknown` since `now_ms`.
-    /// Refused beyond the limit.
-    pub fn restore(&mut self, id: String, mut open: Open, now_ms: i64) -> bool {
-        if self.sessions.len() >= MAX_SESSIONS || self.sessions.contains_key(&id) {
+    /// Put back a persisted process at start (§21.7), its hook state `unknown` since `now_ms`.
+    /// Refused beyond its kind's limit, or when the process is tracked already (the registry
+    /// knows it).
+    pub fn restore(&mut self, mut open: Open, now_ms: i64) -> bool {
+        if self.processes.contains_key(&open.identity) || !self.has_room(open.interactive) {
             return false;
         }
-        open.state = State::Unknown;
-        open.since = now_ms.div_euclid(1000);
-        open.since_ms = now_ms;
-        open.prompt_id = None;
-        self.sessions.insert(id, open);
+        open.hook = HookState::new(State::Unknown, now_ms, Provenance::Process);
+        open.registry = None;
+        open.hooked = true;
+        self.processes.insert(open.identity.clone(), open);
         true
     }
 
-    /// "Clear session index" (§21.7, O16): no session is tracked any more. Returns how many
+    /// Whether `identity` is tracked (with or without a registry file).
+    pub fn is_tracked(&self, identity: &Identity) -> bool {
+        self.processes.contains_key(identity)
+    }
+
+    /// "Clear session index" (§21.7, O16): no process is tracked any more. Returns how many
     /// were, and the projects they were in.
     pub fn clear(&mut self) -> (usize, Vec<String>) {
-        let n = self.sessions.len();
+        let n = self.processes.len();
         let projects = self
-            .sessions
+            .processes
             .drain()
             .filter_map(|(_, o)| o.project)
             .collect();
@@ -619,37 +1012,37 @@ impl Store {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.sessions.is_empty()
+        self.processes.is_empty()
     }
 
-    /// Start a project resolution: its sequence number, and the sessions to resolve (id and
-    /// first cwd).
-    pub fn cwds(&mut self) -> (u64, Vec<(String, String)>) {
+    /// Start a project resolution: its sequence number, and the processes to resolve (identity
+    /// and first cwd).
+    pub fn cwds(&mut self) -> (u64, Vec<(Identity, String)>) {
         self.resolutions_started += 1;
         let cwds = self
-            .sessions
+            .processes
             .iter()
-            .map(|(id, o)| (id.clone(), o.first_cwd.clone()))
+            .map(|(k, o)| (k.clone(), o.first_cwd.clone()))
             .collect();
         (self.resolutions_started, cwds)
     }
 
-    /// The result of resolution `seq`: set each listed session's project (`Ok`) or unassigned
+    /// The result of resolution `seq`: set each listed process's project (`Ok`) or unassigned
     /// reason (`Err`). A resolution older than one already applied changes nothing — it may
     /// have looked at the projects before one was registered (v0.2 review L8). Returns the
-    /// projects whose aggregate changed (a session joined or left them).
+    /// projects whose aggregate changed (a process joined or left them).
     pub fn assign(
         &mut self,
         seq: u64,
-        results: Vec<(String, Result<String, &'static str>)>,
+        results: Vec<(Identity, Result<String, &'static str>)>,
     ) -> Vec<String> {
         if seq < self.resolution_applied {
             return Vec::new();
         }
         self.resolution_applied = seq;
         let mut changed = Vec::new();
-        for (id, r) in results {
-            let Some(open) = self.sessions.get_mut(&id) else {
+        for (key, r) in results {
+            let Some(open) = self.processes.get_mut(&key) else {
                 continue; // closed meanwhile
             };
             let (project, unassigned) = match r {
@@ -668,38 +1061,51 @@ impl Store {
         changed
     }
 
-    fn shown(o: &Open, show_noninteractive: bool) -> bool {
-        o.interactive || show_noninteractive
-    }
-
-    /// The aggregate of `project`'s shown sessions (§21.8), or `None` without any.
+    /// The aggregate of `project`'s shown processes (§21.8, §22.6), or `None` without any.
     pub fn live(&self, project: &str, show_noninteractive: bool) -> Option<LiveView> {
         let mut v = LiveView {
             state: State::Unknown,
             sessions: 0,
             needs_approval: 0,
+            needs_input: 0,
             working: 0,
+            working_background: 0,
             waiting: 0,
             unknown: 0,
             since: None,
             needs_approval_since: None,
+            needs_input_since: None,
+            provenance: Provenance::Process,
         };
         let mut only_since = None;
-        for o in self.sessions.values().filter(|o| {
-            o.project.as_deref() == Some(project) && Self::shown(o, show_noninteractive)
-        }) {
+        let mut first = true;
+        let earliest = |slot: &mut Option<i64>, since: i64| {
+            *slot = Some(slot.map_or(since, |s| s.min(since)));
+        };
+        for o in self
+            .processes
+            .values()
+            .filter(|o| o.project.as_deref() == Some(project) && o.visible(show_noninteractive))
+        {
+            let (state, since, provenance) = o.shown();
             v.sessions += 1;
-            v.state = v.state.min(o.state);
-            only_since = Some(o.since);
-            match o.state {
+            if first || state < v.state {
+                v.state = state;
+                v.provenance = provenance;
+                first = false;
+            }
+            only_since = Some(since);
+            match state {
                 State::NeedsApproval => {
                     v.needs_approval += 1;
-                    v.needs_approval_since = Some(
-                        v.needs_approval_since
-                            .map_or(o.since, |s: i64| s.min(o.since)),
-                    );
+                    earliest(&mut v.needs_approval_since, since);
+                }
+                State::NeedsInput => {
+                    v.needs_input += 1;
+                    earliest(&mut v.needs_input_since, since);
                 }
                 State::Working => v.working += 1,
+                State::WorkingBackground => v.working_background += 1,
                 State::Waiting => v.waiting += 1,
                 State::Unknown => v.unknown += 1,
             }
@@ -711,23 +1117,26 @@ impl Store {
         Some(v)
     }
 
-    /// One session's state (the detail panel), unless hidden.
+    /// One session's state (the detail panel): the most urgent of its shown processes.
     pub fn session_live(&self, id: &str, show_noninteractive: bool) -> Option<SessionLive> {
-        self.sessions
-            .get(id)
-            .filter(|o| Self::shown(o, show_noninteractive))
-            .map(|o| SessionLive {
-                state: o.state,
-                since: o.since,
+        self.processes
+            .values()
+            .filter(|o| o.session_id == id && o.visible(show_noninteractive))
+            .map(Open::shown)
+            .min_by_key(|(state, since, _)| (*state, *since))
+            .map(|(state, since, provenance)| SessionLive {
+                state,
+                since,
+                provenance,
             })
     }
 
-    /// The projects with at least one shown session that `filter` matches, sorted.
+    /// The projects with at least one shown process that `filter` matches, sorted.
     pub fn projects_matching(&self, filter: LiveFilter, show_noninteractive: bool) -> Vec<String> {
         let mut out: Vec<String> = self
-            .sessions
+            .processes
             .values()
-            .filter(|o| Self::shown(o, show_noninteractive) && filter.matches(o.state))
+            .filter(|o| o.visible(show_noninteractive) && filter.matches(o.shown().0))
             .filter_map(|o| o.project.clone())
             .collect();
         out.sort();
@@ -735,27 +1144,28 @@ impl Store {
         out
     }
 
-    /// Each project with a shown session, and its aggregate state (the order of [`Self::live`]).
+    /// Each project with a shown process, and its aggregate state (the order of [`Self::live`]).
     pub fn live_ranks(&self, show_noninteractive: bool) -> BTreeMap<String, State> {
         let mut out: BTreeMap<String, State> = BTreeMap::new();
         for o in self
-            .sessions
+            .processes
             .values()
-            .filter(|o| Self::shown(o, show_noninteractive))
+            .filter(|o| o.visible(show_noninteractive))
         {
             if let Some(p) = &o.project {
+                let state = o.shown().0;
                 out.entry(p.clone())
-                    .and_modify(|s| *s = (*s).min(o.state))
-                    .or_insert(o.state);
+                    .and_modify(|s| *s = (*s).min(state))
+                    .or_insert(state);
             }
         }
         out
     }
 
-    /// The projects of the non-interactive sessions (republished when the toggle changes).
+    /// The projects of the non-interactive processes (republished when the toggle changes).
     pub fn noninteractive_projects(&self) -> Vec<String> {
         let mut out: Vec<String> = self
-            .sessions
+            .processes
             .values()
             .filter(|o| !o.interactive)
             .filter_map(|o| o.project.clone())
@@ -767,18 +1177,13 @@ impl Store {
 
     pub fn open_counts(&self, show_noninteractive: bool) -> OpenCounts {
         let mut c = OpenCounts::default();
-        for o in self.sessions.values() {
-            if !Self::shown(o, show_noninteractive) {
+        for o in self.processes.values() {
+            if !o.visible(show_noninteractive) {
                 c.hidden_noninteractive += 1;
                 continue;
             }
             c.open += 1;
-            *match o.state {
-                State::NeedsApproval => &mut c.needs_approval,
-                State::Working => &mut c.working,
-                State::Waiting => &mut c.waiting,
-                State::Unknown => &mut c.unknown,
-            } += 1;
+            c.count(o.shown().0);
             if let Some(reason) = o.unassigned {
                 *c.unassigned.entry(reason).or_default() += 1;
             }
@@ -786,10 +1191,10 @@ impl Store {
         c
     }
 
-    /// All tracked sessions, and how many of them are non-interactive (whatever the toggle).
+    /// All tracked processes, and how many of them are non-interactive (whatever the toggle).
     pub fn totals(&self) -> (usize, usize) {
-        let hidden = self.sessions.values().filter(|o| !o.interactive).count();
-        (self.sessions.len(), hidden)
+        let hidden = self.processes.values().filter(|o| !o.interactive).count();
+        (self.processes.len(), hidden)
     }
 
     pub fn counters(&self) -> &Counters {
@@ -840,1003 +1245,4 @@ pub fn fact_text(fact: &TurnFact, outcome: FactOutcome) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const A: &str = "0b7c1f6e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
-    const B: &str = "1b7c1f6e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
-    const P1: &str = "9a8b7c6d-5e4f-4a3b-8c2d-000000000001";
-    const P2: &str = "9a8b7c6d-5e4f-4a3b-8c2d-000000000002";
-
-    fn report(event: Event, sid: &str) -> Report {
-        Report {
-            event,
-            session_id: sid.into(),
-            cwd: "/home/u/dev/p".into(),
-            prompt_id: None,
-            claude_pid: None,
-        }
-    }
-
-    fn with_prompt(event: Event, sid: &str, p: &str) -> Report {
-        Report {
-            prompt_id: Some(p.into()),
-            ..report(event, sid)
-        }
-    }
-
-    fn found(pid: u32, start: u64) -> Found {
-        Found {
-            identity: Identity {
-                pid,
-                start,
-                boot_id: "b".into(),
-            },
-            interactive: true,
-        }
-    }
-
-    /// Apply a resolution started now (the latest, so it is never dropped as older).
-    fn assign(s: &mut Store, results: Vec<(String, Result<String, &'static str>)>) -> Vec<String> {
-        let (seq, _) = s.cwds();
-        s.assign(seq, results)
-    }
-
-    const ALIVE: fn(&Identity) -> bool = |_| true;
-    const GONE: fn(&Identity) -> bool = |_| false;
-
-    const ALL_EVENTS: [Event; 11] = [
-        Event::SessionStart(Source::Startup),
-        Event::SessionStart(Source::Resume),
-        Event::SessionStart(Source::Compact),
-        Event::UserPromptSubmit,
-        Event::Notification(Notice::PermissionPrompt),
-        Event::Notification(Notice::IdlePrompt),
-        Event::PostToolUse,
-        Event::PostToolUseFailure,
-        Event::PostToolBatch,
-        Event::Stop,
-        Event::StopFailure,
-    ];
-
-    /// A store with session A in `state` (and project `p`).
-    fn store_in(state: State) -> Store {
-        let mut s = Store::default();
-        let open = Open::new(
-            found(10, 1).identity,
-            true,
-            "/home/u/dev/p".into(),
-            1_000,
-            state,
-        );
-        s.sessions.insert(A.into(), open);
-        assign(&mut s, vec![(A.into(), Ok("p".into()))]);
-        s
-    }
-
-    /// The table of ARCHITECTURE.md §15: every event in every state, and from "not tracked".
-    #[test]
-    fn every_event_in_every_state() {
-        use State::*;
-        let expect = |event: Event, from: Option<State>| -> State {
-            match (event, from) {
-                (Event::SessionStart(Source::Compact), None) => Unknown,
-                (Event::SessionStart(Source::Compact), Some(s)) => s,
-                (Event::SessionStart(_), _) => Waiting,
-                (Event::UserPromptSubmit, _) => Working,
-                (Event::Notification(Notice::PermissionPrompt), _) => NeedsApproval,
-                (
-                    Event::PostToolUse | Event::PostToolUseFailure | Event::PostToolBatch,
-                    Some(Waiting),
-                ) => Waiting,
-                (Event::PostToolUse | Event::PostToolUseFailure | Event::PostToolBatch, _) => {
-                    Working
-                }
-                (_, _) => Waiting, // Stop, StopFailure, idle_prompt
-            }
-        };
-        for event in ALL_EVENTS {
-            let mut s = Store::default();
-            let a = s
-                .apply(&report(event, A), &found(10, 1), 5_000, ALIVE)
-                .unwrap();
-            assert_eq!(
-                a.outcome,
-                Outcome::Opened(expect(event, None)),
-                "{event:?} opens"
-            );
-            for from in State::ALL {
-                let mut s = store_in(from);
-                let a = s
-                    .apply(&report(event, A), &found(10, 1), 9_000, ALIVE)
-                    .unwrap();
-                let to = expect(event, Some(from));
-                let want = if to == from {
-                    Outcome::Unchanged(to)
-                } else {
-                    Outcome::Changed(to)
-                };
-                assert_eq!(a.outcome, want, "{event:?} in {from:?}");
-                assert_eq!(
-                    a.projects,
-                    if to == from {
-                        vec![]
-                    } else {
-                        vec!["p".to_string()]
-                    },
-                    "{event:?} in {from:?}"
-                );
-                let o = &s.sessions[A];
-                assert_eq!(o.state, to);
-                assert_eq!(
-                    o.since,
-                    if to == from { 1 } else { 9 },
-                    "since moves only with the state"
-                );
-            }
-        }
-        // SessionEnd closes from every state.
-        for from in State::ALL {
-            let mut s = store_in(from);
-            let a = s
-                .apply(&report(Event::SessionEnd, A), &found(10, 1), 9_000, ALIVE)
-                .unwrap();
-            assert_eq!(
-                (a.outcome, a.projects),
-                (Outcome::Closed, vec!["p".to_string()])
-            );
-            assert!(s.is_empty());
-        }
-    }
-
-    #[test]
-    fn events_of_an_older_prompt_change_nothing_and_are_counted() {
-        let mut s = Store::default();
-        s.apply(
-            &with_prompt(Event::UserPromptSubmit, A, P1),
-            &found(10, 1),
-            1_000,
-            ALIVE,
-        )
-        .unwrap();
-        assert_eq!(s.sessions[A].prompt_id.as_deref(), Some(P1));
-        // A late idle notification of P1 after the prompt P2.
-        s.apply(
-            &with_prompt(Event::Stop, A, P1),
-            &found(10, 1),
-            2_000,
-            ALIVE,
-        )
-        .unwrap();
-        s.apply(
-            &with_prompt(Event::UserPromptSubmit, A, P2),
-            &found(10, 1),
-            3_000,
-            ALIVE,
-        )
-        .unwrap();
-        let late = with_prompt(Event::Notification(Notice::IdlePrompt), A, P1);
-        assert_eq!(
-            s.apply(&late, &found(10, 1), 4_000, ALIVE).unwrap().outcome,
-            Outcome::Stale
-        );
-        assert_eq!((s.sessions[A].state, s.counters.stale), (State::Working, 1));
-        // An event without a prompt id, or of the current one, is not stale.
-        assert_eq!(
-            s.apply(&report(Event::PostToolUse, A), &found(10, 1), 5_000, ALIVE)
-                .unwrap()
-                .outcome,
-            Outcome::Unchanged(State::Working)
-        );
-        assert_eq!(
-            s.apply(
-                &with_prompt(Event::Stop, A, P2),
-                &found(10, 1),
-                6_000,
-                ALIVE
-            )
-            .unwrap()
-            .outcome,
-            Outcome::Changed(State::Waiting)
-        );
-        // SessionStart is never stale and forgets the prompt id; compact keeps it.
-        s.apply(
-            &with_prompt(Event::SessionStart(Source::Compact), A, P1),
-            &found(10, 1),
-            7_000,
-            ALIVE,
-        )
-        .unwrap();
-        assert_eq!(s.sessions[A].prompt_id.as_deref(), Some(P2));
-        s.apply(
-            &with_prompt(Event::SessionStart(Source::Resume), A, P1),
-            &found(10, 1),
-            8_000,
-            ALIVE,
-        )
-        .unwrap();
-        assert_eq!(s.sessions[A].prompt_id, None);
-        // SessionEnd of an older prompt still closes.
-        s.apply(
-            &with_prompt(Event::UserPromptSubmit, A, P2),
-            &found(10, 1),
-            9_000,
-            ALIVE,
-        )
-        .unwrap();
-        assert_eq!(
-            s.apply(
-                &with_prompt(Event::SessionEnd, A, P1),
-                &found(10, 1),
-                9_500,
-                ALIVE
-            )
-            .unwrap()
-            .outcome,
-            Outcome::Closed
-        );
-    }
-
-    #[test]
-    fn an_unknown_current_prompt_is_learned_from_the_next_event() {
-        let mut s = Store::default();
-        // Hooks added during a turn: the first event opens the session with its prompt id.
-        s.apply(
-            &with_prompt(Event::PostToolUse, A, P1),
-            &found(10, 1),
-            1_000,
-            ALIVE,
-        )
-        .unwrap();
-        assert_eq!(s.sessions[A].prompt_id.as_deref(), Some(P1));
-        // Restored (no prompt id): a Stop of P2 is not stale and tells the turn.
-        let mut s = Store::default();
-        s.restore(
-            A.into(),
-            Open::new(found(10, 1).identity, true, "/c".into(), 0, State::Working),
-            1_000,
-        );
-        s.apply(
-            &with_prompt(Event::Stop, A, P2),
-            &found(10, 1),
-            2_000,
-            ALIVE,
-        )
-        .unwrap();
-        assert_eq!(
-            (s.sessions[A].state, s.sessions[A].prompt_id.as_deref()),
-            (State::Waiting, Some(P2))
-        );
-        assert_eq!(s.counters.stale, 0);
-    }
-
-    fn fact(end: TurnEnd, prompt: Option<&str>, at_ms: i64) -> TurnFact {
-        TurnFact {
-            end,
-            prompt_id: prompt.map(str::to_string),
-            at_ms,
-        }
-    }
-
-    #[test]
-    fn a_recorded_end_of_the_current_turn_makes_the_session_wait() {
-        for from in [State::Working, State::NeedsApproval] {
-            for end in [TurnEnd::Interrupted, TurnEnd::Ended] {
-                let mut s = Store::default();
-                s.apply(
-                    &with_prompt(Event::UserPromptSubmit, A, P1),
-                    &found(10, 1),
-                    1_000,
-                    ALIVE,
-                )
-                .unwrap();
-                if from == State::NeedsApproval {
-                    s.apply(
-                        &with_prompt(Event::Notification(Notice::PermissionPrompt), A, P1),
-                        &found(10, 1),
-                        2_000,
-                        ALIVE,
-                    )
-                    .unwrap();
-                }
-                assign(&mut s, vec![(A.into(), Ok("p".into()))]);
-                // Of the current prompt: applied.
-                assert_eq!(
-                    s.apply_fact(A, &fact(end, Some(P1), 2_500), 3_000),
-                    (FactOutcome::Applied, Some("p".into()))
-                );
-                assert_eq!(
-                    (s.sessions[A].state, s.sessions[A].since),
-                    (State::Waiting, 3)
-                );
-                assert_eq!(s.counters.session_file_facts, 1);
-                // Waiting already: nothing.
-                assert_eq!(
-                    s.apply_fact(A, &fact(end, Some(P1), 2_600), 3_100).0,
-                    FactOutcome::Nothing
-                );
-            }
-        }
-        // Not open: nothing.
-        assert_eq!(
-            Store::default()
-                .apply_fact(A, &fact(TurnEnd::Ended, None, 1), 2)
-                .0,
-            FactOutcome::Nothing
-        );
-    }
-
-    #[test]
-    fn a_recorded_end_of_an_older_turn_changes_nothing() {
-        let mut s = Store::default();
-        s.apply(
-            &with_prompt(Event::UserPromptSubmit, A, P2),
-            &found(10, 1),
-            10_000,
-            ALIVE,
-        )
-        .unwrap();
-        // Another prompt id: an older turn, however new the record.
-        assert_eq!(
-            s.apply_fact(A, &fact(TurnEnd::Interrupted, Some(P1), 20_000), 21_000)
-                .0,
-            FactOutcome::OlderTurn
-        );
-        // Without a prompt id (assistant, system records): older than the state, ignored ...
-        assert_eq!(
-            s.apply_fact(A, &fact(TurnEnd::Ended, None, 9_999), 21_000)
-                .0,
-            FactOutcome::OlderTurn
-        );
-        assert_eq!(s.sessions[A].state, State::Working);
-        // ... not older: applied (a lost Stop, an Esc during a reply).
-        assert_eq!(
-            s.apply_fact(A, &fact(TurnEnd::Ended, None, 10_000), 21_000)
-                .0,
-            FactOutcome::Applied
-        );
-    }
-
-    /// After a restart the current prompt id is not known: the timestamp decides, against the
-    /// restore time (`unknown` since then).
-    #[test]
-    fn after_a_restart_the_record_time_decides() {
-        let mut s = Store::default();
-        let open = Open::new(
-            found(10, 1).identity,
-            true,
-            "/c".into(),
-            1_000,
-            State::Working,
-        );
-        assert!(s.restore(A.into(), open, 50_000));
-        assert_eq!(
-            (s.sessions[A].state, s.sessions[A].since),
-            (State::Unknown, 50)
-        );
-        assert_eq!(
-            s.apply_fact(A, &fact(TurnEnd::Interrupted, Some(P1), 49_000), 51_000)
-                .0,
-            FactOutcome::OlderTurn
-        );
-        assert_eq!(s.sessions[A].state, State::Unknown, "unknown stays unknown");
-        assert_eq!(
-            s.apply_fact(A, &fact(TurnEnd::Interrupted, Some(P1), 50_500), 51_000)
-                .0,
-            FactOutcome::Applied
-        );
-        assert_eq!(s.sessions[A].state, State::Waiting);
-    }
-
-    #[test]
-    fn any_event_opens_an_untracked_session_except_session_end() {
-        for event in ALL_EVENTS {
-            let mut s = Store::default();
-            let a = s
-                .apply(&report(event, A), &found(10, 1), 5_000, ALIVE)
-                .unwrap();
-            assert!(matches!(a.outcome, Outcome::Opened(_)), "{event:?}");
-            let Some(Persist::Put(id, open)) = a.persist else {
-                panic!("{event:?} persists the session")
-            };
-            assert_eq!(
-                (id.as_str(), open.opened_at, open.first_cwd.as_str()),
-                (A, 5, "/home/u/dev/p")
-            );
-            assert_eq!(s.open_counts(false).open, 1);
-        }
-        let mut s = Store::default();
-        assert_eq!(
-            s.apply(&report(Event::SessionEnd, A), &found(10, 1), 5_000, ALIVE)
-                .unwrap()
-                .outcome,
-            Outcome::Ignored
-        );
-        assert!(s.is_empty());
-    }
-
-    #[test]
-    fn session_start_moves_a_session_to_its_new_process() {
-        let mut s = Store::default();
-        s.apply(&report(Event::Stop, A), &found(10, 1), 5_000, ALIVE)
-            .unwrap();
-        // Another live process reports for it without SessionStart: the session stays put.
-        let a = s
-            .apply(
-                &report(Event::UserPromptSubmit, A),
-                &found(20, 2),
-                6_000,
-                ALIVE,
-            )
-            .unwrap();
-        assert_eq!(
-            (a.outcome, a.persist),
-            (Outcome::Changed(State::Working), None)
-        );
-        assert_eq!(s.identities()[0].1.pid, 10);
-        // SessionStart (resume, a respawn) takes the new identity; the first cwd stays.
-        let mut resumed = report(Event::SessionStart(Source::Resume), A);
-        resumed.cwd = "/other".into();
-        let mut f = found(20, 2);
-        f.interactive = false;
-        let a = s.apply(&resumed, &f, 7_000, ALIVE).unwrap();
-        assert_eq!(a.outcome, Outcome::NewProcess(State::Waiting));
-        let Some(Persist::Put(_, open)) = a.persist else {
-            panic!()
-        };
-        assert_eq!(
-            (
-                open.identity.pid,
-                open.interactive,
-                open.first_cwd.as_str(),
-                open.opened_at
-            ),
-            (20, false, "/home/u/dev/p", 5)
-        );
-        assert_eq!(s.open_counts(false).hidden_noninteractive, 1);
-        // Once the session's process is gone, any event from the new one moves it.
-        let a = s
-            .apply(&report(Event::Stop, A), &found(30, 3), 8_000, GONE)
-            .unwrap();
-        assert_eq!(a.outcome, Outcome::NewProcess(State::Waiting));
-        assert_eq!(s.identities()[0].1.pid, 30);
-    }
-
-    /// v0.2 review L1 (E1): the same session resumed in a second terminal while the first still
-    /// runs; the first one's `SessionEnd` must not close it for the second.
-    #[test]
-    fn session_end_closes_a_session_only_from_its_own_process() {
-        let mut s = Store::default();
-        s.apply(
-            &report(Event::SessionStart(Source::Startup), A),
-            &found(10, 1),
-            5_000,
-            ALIVE,
-        )
-        .unwrap();
-        s.apply(
-            &report(Event::SessionStart(Source::Resume), A),
-            &found(20, 2),
-            6_000,
-            ALIVE,
-        )
-        .unwrap();
-        s.apply(
-            &with_prompt(Event::UserPromptSubmit, A, P1),
-            &found(20, 2),
-            7_000,
-            ALIVE,
-        )
-        .unwrap();
-        let a = s
-            .apply(&report(Event::SessionEnd, A), &found(10, 1), 8_000, ALIVE)
-            .unwrap();
-        assert_eq!(
-            a,
-            Applied {
-                outcome: Outcome::OtherProcess,
-                persist: None,
-                projects: vec![],
-                replaced: vec![],
-            }
-        );
-        assert_eq!(s.open_counts(false).working, 1, "still open, still working");
-        assert_eq!(Outcome::OtherProcess.text(), "ignored (another process)");
-        // A process that never held it, the same.
-        let a = s
-            .apply(&report(Event::SessionEnd, A), &found(30, 3), 8_000, ALIVE)
-            .unwrap();
-        assert_eq!(a.outcome, Outcome::OtherProcess);
-        // Its own process ends it.
-        let a = s
-            .apply(&report(Event::SessionEnd, A), &found(20, 2), 9_000, ALIVE)
-            .unwrap();
-        assert_eq!(
-            (a.outcome, a.persist),
-            (Outcome::Closed, Some(Persist::Delete(vec![A.to_string()])))
-        );
-        assert!(s.is_empty());
-        // Once its process is gone, the process that reports for it may end it (as any other
-        // event moves it there).
-        s.apply(&report(Event::Stop, A), &found(10, 1), 10_000, ALIVE)
-            .unwrap();
-        let a = s
-            .apply(&report(Event::SessionEnd, A), &found(20, 2), 11_000, GONE)
-            .unwrap();
-        assert_eq!(a.outcome, Outcome::Closed);
-        assert!(s.is_empty());
-    }
-
-    /// v0.2 review L2 (E2): `/clear` (or `/resume` inside a session) ends one session and starts
-    /// the next in the same process; when the `SessionEnd` was lost, the `SessionStart` closes
-    /// the old session — and only the sessions of that process.
-    #[test]
-    fn session_start_closes_the_other_sessions_of_its_process() {
-        let mut s = Store::default();
-        for (sid, pid) in [(A, 10), (B, 20)] {
-            s.apply(&report(Event::Stop, sid), &found(pid, 1), 5_000, ALIVE)
-                .unwrap();
-        }
-        assign(
-            &mut s,
-            vec![(A.into(), Ok("p".into())), (B.into(), Ok("q".into()))],
-        );
-        let x = "2b7c1f6e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
-        let a = s
-            .apply(
-                &report(Event::SessionStart(Source::Clear), x),
-                &found(10, 1),
-                6_000,
-                ALIVE,
-            )
-            .unwrap();
-        assert_eq!(a.outcome, Outcome::Opened(State::Waiting));
-        assert_eq!(a.replaced, [A]);
-        assert_eq!(a.projects, ["p"], "A's project lost a session");
-        let mut ids: Vec<String> = s.identities().into_iter().map(|(id, _)| id).collect();
-        ids.sort();
-        assert_eq!(ids, [B, x], "B is another process's");
-        // A pid that was reused (another start time) is another process.
-        let a = s
-            .apply(
-                &report(Event::SessionStart(Source::Startup), A),
-                &found(20, 9),
-                7_000,
-                ALIVE,
-            )
-            .unwrap();
-        assert!(a.replaced.is_empty());
-        // compact, and a SessionStart for the session the process already holds, close nothing.
-        for source in [Source::Compact, Source::Resume] {
-            let a = s
-                .apply(
-                    &report(Event::SessionStart(source), x),
-                    &found(10, 1),
-                    8_000,
-                    ALIVE,
-                )
-                .unwrap();
-            assert!(a.replaced.is_empty(), "{source:?}");
-        }
-        // A session moved to the process by `/resume`: the session it held before goes.
-        let a = s
-            .apply(
-                &report(Event::SessionStart(Source::Resume), B),
-                &found(10, 1),
-                9_000,
-                ALIVE,
-            )
-            .unwrap();
-        assert_eq!(
-            (a.outcome, a.replaced),
-            (Outcome::NewProcess(State::Waiting), vec![x.to_string()])
-        );
-        assert_eq!(a.projects, ["q"]);
-        // Other events never close another session.
-        let a = s
-            .apply(&report(Event::Stop, x), &found(10, 1), 10_000, ALIVE)
-            .unwrap();
-        assert_eq!(
-            (a.outcome, a.replaced.len()),
-            (Outcome::Opened(State::Waiting), 0)
-        );
-        assert_eq!(s.totals().0, 3);
-    }
-
-    /// At the limit, a `SessionStart` that replaces its process's sessions has room.
-    #[test]
-    fn a_session_start_that_replaces_sessions_is_not_refused_at_the_limit() {
-        let mut s = Store::default();
-        let sid = |i: usize| format!("{i:08x}-3d2a-4c5b-9e8f-1a2b3c4d5e6f");
-        for i in 0..MAX_SESSIONS {
-            s.apply(&report(Event::Stop, &sid(i)), &found(10, 1), 5_000, ALIVE)
-                .unwrap();
-        }
-        let new = report(Event::SessionStart(Source::Clear), &sid(MAX_SESSIONS));
-        assert_eq!(
-            s.apply(&new, &found(11, 1), 6_000, ALIVE),
-            Err(Refusal::Limit),
-            "another process: still refused"
-        );
-        let a = s.apply(&new, &found(10, 1), 6_000, ALIVE).unwrap();
-        assert_eq!(a.outcome, Outcome::Opened(State::Waiting));
-        assert_eq!(a.replaced.len(), MAX_SESSIONS);
-        assert_eq!(s.totals().0, 1);
-    }
-
-    /// v0.2 review L8 at the store: results apply in the order their resolutions started.
-    #[test]
-    fn resolution_results_apply_only_when_not_older_than_the_last_applied() {
-        let mut s = Store::default();
-        s.apply(&report(Event::Stop, A), &found(10, 1), 1_000, ALIVE)
-            .unwrap();
-        let (first, _) = s.cwds();
-        let (second, _) = s.cwds();
-        assert_eq!(second, first + 1);
-        assert_eq!(s.assign(second, vec![(A.into(), Ok("p".into()))]), ["p"]);
-        assert!(
-            s.assign(first, vec![(A.into(), Err(NOT_REGISTERED))])
-                .is_empty(),
-            "older: dropped"
-        );
-        assert_eq!(s.live_ranks(false).len(), 1);
-        // The same resolution may not be applied twice out of order either way; a newer one is.
-        let (third, _) = s.cwds();
-        assert_eq!(
-            s.assign(third, vec![(A.into(), Ok("q".into()))]),
-            ["p", "q"]
-        );
-    }
-
-    #[test]
-    fn live_ranks_are_each_projects_aggregate_and_lead_in_the_aggregate_order() {
-        assert_eq!(
-            State::ALL.map(State::rank),
-            [0, 1, 2, 3],
-            "needs approval first"
-        );
-        assert!(State::ALL
-            .iter()
-            .all(|s| s.rank() < crate::db::queries::NOT_LIVE));
-        let mut s = Store::default();
-        let x = "2b7c1f6e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
-        for (sid, pid, event) in [
-            (A, 10, Event::Stop),
-            (B, 11, Event::Notification(Notice::PermissionPrompt)),
-            (x, 12, Event::UserPromptSubmit),
-        ] {
-            s.apply(&report(event, sid), &found(pid, 1), 1_000, ALIVE)
-                .unwrap();
-        }
-        assign(
-            &mut s,
-            vec![
-                (A.into(), Ok("p".into())),
-                (B.into(), Ok("p".into())),
-                (x.into(), Ok("q".into())),
-            ],
-        );
-        assert_eq!(
-            s.live_ranks(false).into_iter().collect::<Vec<_>>(),
-            [
-                ("p".to_string(), State::NeedsApproval),
-                ("q".to_string(), State::Working)
-            ]
-        );
-    }
-
-    #[test]
-    fn one_process_may_hold_several_sessions_each_on_its_own() {
-        let mut s = Store::default();
-        s.apply(
-            &report(Event::SessionStart(Source::Startup), A),
-            &found(10, 1),
-            5_000,
-            ALIVE,
-        )
-        .unwrap();
-        s.apply(&report(Event::SessionEnd, A), &found(10, 1), 6_000, ALIVE)
-            .unwrap();
-        s.apply(
-            &report(Event::SessionStart(Source::Clear), B),
-            &found(10, 1),
-            6_000,
-            ALIVE,
-        )
-        .unwrap();
-        s.apply(
-            &report(Event::UserPromptSubmit, A),
-            &found(10, 1),
-            7_000,
-            ALIVE,
-        )
-        .unwrap();
-        assert_eq!(s.open_counts(false).open, 2);
-        let id = found(10, 1).identity;
-        assert!(s.close_if(A, &id).is_some());
-        assert!(s.close_if(A, &id).is_none(), "already closed");
-        assert!(
-            s.close_if(B, &found(10, 2).identity).is_none(),
-            "another process now"
-        );
-        assert_eq!(s.open_counts(false).open, 1);
-    }
-
-    #[test]
-    fn the_limit_refuses_new_sessions_but_not_tracked_ones() {
-        let mut s = Store::default();
-        let sid = |i: usize| format!("{i:08x}-3d2a-4c5b-9e8f-1a2b3c4d5e6f");
-        for i in 0..MAX_SESSIONS {
-            s.apply(&report(Event::Stop, &sid(i)), &found(10, 1), 5_000, ALIVE)
-                .unwrap();
-        }
-        assert_eq!(
-            s.apply(
-                &report(Event::Stop, &sid(MAX_SESSIONS)),
-                &found(10, 1),
-                5_000,
-                ALIVE
-            ),
-            Err(Refusal::Limit)
-        );
-        assert_eq!(
-            s.apply(&report(Event::Stop, &sid(0)), &found(10, 1), 5_000, ALIVE)
-                .unwrap()
-                .outcome,
-            Outcome::Unchanged(State::Waiting)
-        );
-        s.apply(
-            &report(Event::SessionEnd, &sid(0)),
-            &found(10, 1),
-            5_000,
-            ALIVE,
-        )
-        .unwrap();
-        assert!(matches!(
-            s.apply(
-                &report(Event::Stop, &sid(MAX_SESSIONS)),
-                &found(10, 1),
-                5_000,
-                ALIVE
-            )
-            .unwrap()
-            .outcome,
-            Outcome::Opened(_)
-        ));
-        let any = s.sessions.values().next().unwrap().clone();
-        assert!(!s.restore(sid(999), any, 1), "full");
-        assert_eq!(s.clear().0, MAX_SESSIONS);
-        assert!(s.is_empty());
-    }
-
-    /// Several sessions in one project; hidden non-interactive ones; the three filters.
-    #[test]
-    fn the_aggregate_counts_and_filters_shown_sessions() {
-        let sid = |i: u32| format!("{i:08x}-3d2a-4c5b-9e8f-1a2b3c4d5e6f");
-        let mut s = Store::default();
-        let add = |s: &mut Store,
-                   i: u32,
-                   state: State,
-                   since_ms: i64,
-                   project: &str,
-                   interactive: bool| {
-            let mut f = found(i + 10, 1);
-            f.interactive = interactive;
-            s.sessions.insert(
-                sid(i),
-                Open::new(f.identity, interactive, "/c".into(), since_ms, state),
-            );
-            assign(s, vec![(sid(i), Ok(project.into()))]);
-        };
-        add(&mut s, 1, State::Working, 10_000, "p", true);
-        add(&mut s, 2, State::NeedsApproval, 30_000, "p", true);
-        add(&mut s, 3, State::NeedsApproval, 20_000, "p", true);
-        add(&mut s, 4, State::Waiting, 40_000, "q", true);
-        add(&mut s, 5, State::Unknown, 50_000, "r", true);
-        add(&mut s, 6, State::Working, 60_000, "s", false); // `-p`: hidden
-        add(&mut s, 7, State::Waiting, 70_000, "q", true);
-        let p = s.live("p", false).unwrap();
-        assert_eq!(
-            (
-                p.state,
-                p.sessions,
-                p.needs_approval,
-                p.working,
-                p.since,
-                p.needs_approval_since
-            ),
-            (State::NeedsApproval, 3, 2, 1, None, Some(20))
-        );
-        let q = s.live("q", false).unwrap();
-        assert_eq!((q.state, q.waiting, q.since), (State::Waiting, 2, None));
-        let r = s.live("r", false).unwrap();
-        assert_eq!(
-            (r.state, r.unknown, r.since),
-            (State::Unknown, 1, Some(50)),
-            "one session: since"
-        );
-        assert_eq!(s.live("s", false), None, "hidden");
-        assert_eq!(
-            s.live("s", true).unwrap().state,
-            State::Working,
-            "shown with the toggle"
-        );
-        assert_eq!(s.live("nothing", true), None);
-        assert_eq!(
-            s.projects_matching(LiveFilter::WaitingForMe, false),
-            ["p", "q"]
-        );
-        assert_eq!(s.projects_matching(LiveFilter::Working, false), ["p"]);
-        assert_eq!(s.projects_matching(LiveFilter::Working, true), ["p", "s"]);
-        assert_eq!(
-            s.projects_matching(LiveFilter::Open, false),
-            ["p", "q", "r"]
-        );
-        assert_eq!(s.noninteractive_projects(), ["s"]);
-        let c = s.open_counts(false);
-        assert_eq!(
-            (
-                c.open,
-                c.needs_approval,
-                c.working,
-                c.waiting,
-                c.unknown,
-                c.hidden_noninteractive
-            ),
-            (6, 2, 1, 2, 1, 1)
-        );
-        assert_eq!(s.session_live(&sid(6), false), None);
-        assert_eq!(
-            s.session_live(&sid(2), false),
-            Some(SessionLive {
-                state: State::NeedsApproval,
-                since: 30
-            })
-        );
-        for f in LiveFilter::ALL {
-            assert!(
-                LiveFilter::parse(match f {
-                    LiveFilter::WaitingForMe => "waiting",
-                    LiveFilter::Working => "working",
-                    LiveFilter::Open => "open",
-                }) == Some(f)
-            );
-        }
-        assert_eq!(LiveFilter::parse("needs_approval"), None);
-    }
-
-    #[test]
-    fn assignment_moves_sessions_between_projects_and_counts_the_unassigned() {
-        let mut s = Store::default();
-        s.apply(&report(Event::Stop, A), &found(10, 1), 1_000, ALIVE)
-            .unwrap();
-        s.apply(&report(Event::Stop, B), &found(11, 1), 1_000, ALIVE)
-            .unwrap();
-        let (_, mut cwds) = s.cwds();
-        cwds.sort();
-        assert_eq!(cwds.len(), 2);
-        assert_eq!(
-            assign(
-                &mut s,
-                vec![(A.into(), Ok("p".into())), (B.into(), Err(NOT_REGISTERED))]
-            ),
-            ["p"]
-        );
-        assert_eq!(
-            s.open_counts(false).unassigned.get(NOT_REGISTERED),
-            Some(&1)
-        );
-        // B's project appears (the session file registered it); A's moved.
-        assert_eq!(
-            assign(
-                &mut s,
-                vec![(A.into(), Ok("q".into())), (B.into(), Ok("q".into()))]
-            ),
-            ["p", "q"]
-        );
-        assert!(s.open_counts(false).unassigned.is_empty());
-        assert_eq!(
-            assign(&mut s, vec![(A.into(), Ok("q".into()))]),
-            Vec::<String>::new(),
-            "no change"
-        );
-        assert_eq!(
-            assign(
-                &mut s,
-                vec![(
-                    "ffffffff-3d2a-4c5b-9e8f-1a2b3c4d5e6f".into(),
-                    Ok("x".into())
-                )]
-            ),
-            Vec::<String>::new(),
-            "closed meanwhile"
-        );
-        // A state change publishes the project; closing does too.
-        let a = s
-            .apply(
-                &report(Event::UserPromptSubmit, A),
-                &found(10, 1),
-                2_000,
-                ALIVE,
-            )
-            .unwrap();
-        assert_eq!(a.projects, ["q"]);
-        let (n, projects) = s.clear();
-        assert_eq!((n, projects.len()), (2, 2));
-    }
-
-    #[test]
-    fn counters_and_the_log_keep_the_newest_entries() {
-        let mut s = Store::default();
-        s.received(10);
-        s.received(12);
-        s.refused(Refusal::PidMismatch);
-        s.refused(Refusal::Malformed);
-        s.refused(Refusal::Malformed);
-        s.refused(Refusal::ClientGone);
-        let c = s.counters();
-        assert_eq!((c.received, c.last_event_at), (2, Some(12)));
-        // Every reason is counted under its own name (what `ccwm status`, `ccwm hooks events`
-        // and `ccwm doctor` read through `Refusal::ALL`).
-        let json = serde_json::to_value(&c.refused).unwrap();
-        assert_eq!(
-            Refusal::ALL.map(|r| json[r.as_str()].as_u64()),
-            [Some(2), Some(0), Some(1), Some(0), Some(1)]
-        );
-        assert_eq!(json.as_object().unwrap().len(), Refusal::ALL.len());
-        for i in 0..(LOG_SIZE + 3) {
-            s.log(
-                i as i64,
-                Some(Event::Notification(Notice::IdlePrompt)),
-                None,
-                Some(A.into()),
-                Some(true),
-                "x".into(),
-            );
-        }
-        s.log(1, None, None, None, None, "closed: process gone".into());
-        let log = s.log_entries();
-        assert_eq!(log.len(), LOG_SIZE);
-        assert_eq!(log[0].seq, 5, "the oldest four dropped");
-        assert_eq!(
-            (log[0].event, log[0].detail),
-            (Some("Notification"), Some("idle_prompt"))
-        );
-        assert_eq!(log.last().unwrap().event, None);
-    }
-
-    #[test]
-    fn outcome_and_fact_texts() {
-        assert_eq!(Outcome::Opened(State::Waiting).text(), "opened: waiting");
-        assert_eq!(
-            Outcome::Changed(State::NeedsApproval).text(),
-            "→ needs_approval"
-        );
-        assert_eq!(
-            Outcome::Unchanged(State::Working).text(),
-            "unchanged: working"
-        );
-        assert_eq!(
-            fact_text(&fact(TurnEnd::Interrupted, None, 1), FactOutcome::Applied),
-            "interrupted (session file): → waiting"
-        );
-        assert_eq!(
-            fact_text(&fact(TurnEnd::Ended, None, 1), FactOutcome::OlderTurn),
-            "turn ended (session file): an older turn, ignored"
-        );
-    }
-
-    #[test]
-    fn debug_output_never_shows_the_cwd() {
-        let open = Open::new(
-            found(10, 1).identity,
-            true,
-            "/home/u/SECRET-PROJECT".into(),
-            1_000,
-            State::Working,
-        );
-        let shown = format!("{open:?} {:?}", Persist::Put(A.into(), open.clone()));
-        assert!(!shown.contains("SECRET"), "{shown}");
-        assert!(shown.contains("<22 bytes>"), "{shown}");
-    }
-}
+mod tests;

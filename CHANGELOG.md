@@ -3,6 +3,21 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — in progress
+
+The live session indicator reads Claude Code's own session registry first (REQUIREMENTS.md §22). The full
+entry comes with the release; what users must know before upgrading:
+
+### Upgrading and going back
+- **The database schema changes** (migrations 7 and 8: a hash in each session checkpoint; open sessions kept
+  per Claude Code process). A 0.2.x ccwm started on a database that 0.3.0 has opened **refuses to start**:
+  it exits with status 1 and `database schema version 8 is newer than this ccwm supports (6); refusing to
+  open it`, and changes nothing in the database (verified with a 0.2.2 build). As a systemd service it is
+  restarted until the start limit (10 starts in 10 minutes) and then shows as `failed` in
+  `ccwm status` and `systemctl --user status ccwm`. To go back to 0.2.x, restore a copy of
+  `~/.local/share/ccwm/ccwm.db` taken before the upgrade, or move that file away and let 0.2.x start with a
+  fresh database (projects are found again; hidden projects and settings in `config.toml` are kept).
+
 ## [0.2.2] — unreleased
 
 Fixes found testing 0.2.1 on a second machine with an older Git (Ubuntu 22.04, Git 2.34.1), where every

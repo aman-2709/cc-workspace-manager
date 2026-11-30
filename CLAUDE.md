@@ -12,7 +12,8 @@ Independent, unofficial tool to discover, track and resume Claude Code projects.
 ## Session handoff (2026-11-30, v0.3.0 step 1 — the spec)
 - **Done:** step 0 on the real home (inspector only, clean `screen` server; ARCHITECTURE.md §16): live `status`/`waitingFor` writes confirmed. Maintainer decisions D1–D12 and additions A1–A5 recorded in REQUIREMENTS.md §22.13. Step 1 (docs only): REQUIREMENTS.md §4.1/§21.1/§21.7 first, then §7.2, §8, §11.5, §13, §18, §21.5–§21.11, §22, Appendix A; SECURITY.md; ARCHITECTURE.md §16; ROADMAP.md "v0.3.0".
 - **Step 1 review (2026-11-30):** accepted with three amendments (amended into the step 1 commit): "Needs your answer", separate limits 256 interactive + 64 non-interactive, the registry debounce capped at 500 ms; the exact `procStart` check accepted; A4 by `strace` with a fake HOME only (never read the install dir).
-- **Next step:** step 2 (G7), then 3–5; review stop after step 5.
+- **Steps 2–5 built and committed** on `v0.3-registry` (ARCHITECTURE.md §16 "As built: steps 2–5"); 634 tests green with Landlock/inotify required; A2 downgrade verified with a v0.2.2 build.
+- **Next step:** the maintainer's review of step 5 (per-process presence, migration 8); then step 6 (watch on `sessions/` + sweep).
 - **Reminders:** reading anything outside the repo needs the maintainer's permission first (A4 needs it at step 8); the review report of 2026-11-29 stays out of the repo; ARCHITECTURE gets no Claude Code internal names and no named comparisons.
 
 ## Session handoff (2026-11-29, v0.2.2 built; since committed and tagged)

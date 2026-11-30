@@ -385,17 +385,28 @@ async fn run(p: Prepared) -> Result<()> {
     );
 
     // v0.2: the activity indicator's open sessions, restored before the socket accepts events.
-    let presence = Arc::new(crate::presence::Presence::new(
-        crate::presence::proc::ProcFs::default(),
-        uid,
-        std::process::id(),
-        Arc::clone(&writer),
-        Arc::clone(&clock),
-        notifier.clone(),
-    ));
+    // v0.3: Claude Code's session registry is read first (REQUIREMENTS.md §21.7, §22.7): what
+    // it reports is known at once, and only processes it does not know are restored as unknown.
+    let presence = Arc::new(
+        crate::presence::Presence::new(
+            crate::presence::proc::ProcFs::default(),
+            uid,
+            std::process::id(),
+            Arc::clone(&writer),
+            Arc::clone(&clock),
+            notifier.clone(),
+        )
+        .with_registry(&canonical_session_dir),
+    );
     presence.set_show_noninteractive(file_config.indicator.show_noninteractive);
     presence.set_live_first(file_config.indicator.live_first);
     tracker.set_presence(Arc::clone(&presence));
+    {
+        let p = Arc::clone(&presence);
+        if let Err(e) = tokio::task::spawn_blocking(move || p.refresh_registry()).await {
+            tracing::warn!(error = %e, "cannot read Claude Code's session registry");
+        }
+    }
     match presence.restore(&reader).await {
         Ok((0, 0)) => {}
         Ok((restored, dropped)) => {

@@ -439,9 +439,13 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   `/proc/stat` `btime` = `StartCheck::Fallback`; `RegistryReject` gone/other_user/not_claude/reused/unverified);
   non-interactive by command line or `sdk-cli`; tests for suspend/resume, clock steps back and forward, slewing,
   spare processes (days), `USER_HZ` against `getconf CLK_TCK`; a mutation accepting any `procStart` fails them
-- [ ] **Step 5 — presence per process:** `Proc` records with registry and hook parts, `resolve` with provenance,
-  the new states, the limits (256 interactive + 64 non-interactive), migration 8 (open sessions keyed by process), the downgrade check against a v0.2.2 build (A2).
-  **→ Maintainer review.**
+- [x] **Step 5 — presence per process:** `store::Open` per process (`HookState` + `RegPart`, `Open::shown` with
+  `Provenance`), `State::{NeedsInput, WorkingBackground}`, `registry_state`, `Store::apply_registry`, the limits
+  (256 interactive + 64 non-interactive, overflow by kind), `Presence::{with_registry, refresh_registry,
+  registry_status}`, the registry read before `restore` at start; migration 8; the downgrade checked against a
+  v0.2.2 build (A2: exit 1, the message, the database unchanged); tests ported (`store/tests.rs`,
+  `presence/mod.rs`, `tests/live_api.rs` with one process per session) and new (the resolution table, G1–G6,
+  the step 0 replay, migration 8, `tests/process.rs` downgrade refusal). **→ Maintainer review.**
 - [ ] **Step 6 — intake:** the watch on `<config dir>/sessions` (100 ms of quiet, at most 500 ms), the sweep, restore order; process-level
   tests (`tests/registry.rs`); the registry benchmark (glibc and musl)
 - [ ] **Step 7 — API, UI, `ccwm status`:** new states and counts, `provenance`, `registry` status block; labels,

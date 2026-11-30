@@ -58,6 +58,18 @@ pub enum RegistryReject {
     Unverified,
 }
 
+impl RegistryReject {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gone => "gone",
+            Self::OtherUser => "other_user",
+            Self::NotClaude => "not_claude",
+            Self::Reused => "reused",
+            Self::Unverified => "unverified",
+        }
+    }
+}
+
 /// Which process is a session's: pid, start time (`/proc/<pid>/stat` field 22, clock ticks after
 /// boot) and the boot id. Together they survive pid reuse and a reboot.
 #[derive(Clone, PartialEq, Eq, Hash)]

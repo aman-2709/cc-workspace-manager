@@ -168,6 +168,23 @@ pub enum Reject {
     Limit,
 }
 
+impl Reject {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotRegular => "not_regular",
+            Self::OtherOwner => "other_owner",
+            Self::TooLarge => "too_large",
+            Self::Unreadable => "unreadable",
+            Self::Malformed => "malformed",
+            Self::PidMismatch => "pid_mismatch",
+            Self::BadSessionId => "bad_session_id",
+            Self::BadCwd => "bad_cwd",
+            Self::BadStart => "bad_start",
+            Self::Limit => "limit",
+        }
+    }
+}
+
 /// The registry directory itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -340,12 +357,18 @@ impl Reader {
         for _ in errors {
             pass.reject(Reject::Unreadable);
         }
-        let mut seen: Vec<OsString> = Vec::new();
+        // In pid order: directory order is not sorted (ext4 hash order), and the limit and the
+        // log must not depend on it.
+        let mut files: Vec<(u32, crate::discovery::dirfd::Entry)> = Vec::new();
         for entry in entries {
-            let Some(pid) = pid_of(&entry.name) else {
-                pass.other_entries += 1;
-                continue;
-            };
+            match pid_of(&entry.name) {
+                Some(pid) => files.push((pid, entry)),
+                None => pass.other_entries += 1,
+            }
+        }
+        files.sort_by_key(|(pid, _)| *pid);
+        let mut seen: Vec<OsString> = Vec::new();
+        for (pid, entry) in files {
             pass.files += 1;
             if pass.files as usize > MAX_FILES {
                 pass.reject(Reject::Limit);

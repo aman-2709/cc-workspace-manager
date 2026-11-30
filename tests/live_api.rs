@@ -15,16 +15,29 @@ const A: &str = "0b7c1f6e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
 const B: &str = "1b7c1f6e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
 const P1: &str = "9a8b7c6d-5e4f-4a3b-8c2d-000000000001";
 
-/// Apply a project resolution started now (the latest one, so it is never dropped as older).
+/// Apply a project resolution started now (the latest one, so it is never dropped as older),
+/// for the Claude Code processes `pid` (v0.3: the indicator tracks processes, REQUIREMENTS.md
+/// §22.6).
 fn assign(
     p: &cc_workspace_manager::presence::Presence,
-    results: Vec<(String, Result<String, &'static str>)>,
+    results: Vec<(u32, Result<String, &'static str>)>,
 ) {
-    let (seq, _) = p.cwds();
-    p.assign(seq, results);
+    let (seq, cwds) = p.cwds();
+    let key = |pid: u32| {
+        cwds.iter()
+            .find(|(k, _)| k.pid == pid)
+            .unwrap_or_else(|| panic!("process {pid} is not tracked"))
+            .0
+            .clone()
+    };
+    p.assign(
+        seq,
+        results.into_iter().map(|(pid, r)| (key(pid), r)).collect(),
+    );
 }
 
-/// An interactive claude (100 → sh 200 → hook 300) and a `-p` one (400 → sh 410 → hook 420).
+/// Two interactive claudes (100 → sh 200 → hook 300, and 500 → sh 510 → hook 520) and a `-p` one
+/// (400 → sh 410 → hook 420). One process holds one session (§22.6).
 fn fake_proc() -> FakeProc {
     let fake = FakeProc::new();
     fake.process(50, 1, 10, &["systemd", "--user"]);
@@ -34,6 +47,9 @@ fn fake_proc() -> FakeProc {
     fake.process(400, 50, 40, &["claude", "-p", "x"]);
     fake.process(410, 400, 41, &["sh", "-c", "x"]);
     fake.process(420, 410, 42, &["ccwm", "hook", "Stop"]);
+    fake.process(500, 50, 50, &["claude"]);
+    fake.process(510, 500, 51, &["sh", "-c", "x"]);
+    fake.process(520, 510, 52, &["ccwm", "hook", "Stop"]);
     fake
 }
 
@@ -144,11 +160,11 @@ async fn project_objects_carry_the_live_state_and_the_filters_select_by_it() {
 
     // A prompt: working.
     t.hook(300, report(Event::UserPromptSubmit, A));
-    assign(&t.e.presence, vec![(A.into(), Ok(alpha.clone()))]);
+    assign(&t.e.presence, vec![(100, Ok(alpha.clone()))]);
     assert_eq!(t.published(), std::slice::from_ref(&alpha));
     assert_eq!(
         t.live("alpha").await,
-        serde_json::json!({"state": "working", "sessions": 1, "needs_approval": 0, "working": 1, "waiting": 0, "unknown": 0, "since": START, "needs_approval_since": null})
+        serde_json::json!({"state": "working", "sessions": 1, "needs_approval": 0, "needs_input": 0, "working": 1, "working_background": 0, "waiting": 0, "unknown": 0, "since": START, "needs_approval_since": null, "needs_input_since": null, "provenance": "hook"})
     );
     assert_eq!(t.live("beta").await, Value::Null);
     assert_eq!(t.names("&live=working").await, ["alpha"]);
@@ -192,16 +208,16 @@ async fn project_objects_carry_the_live_state_and_the_filters_select_by_it() {
         serde_json::json!({"waiting_for_me": 1, "working": 0, "open": 1})
     );
 
-    // A second session in the same project, working: the aggregate says needs approval, with
-    // the counts and no single `since`.
+    // A second session in the same project (another process), working: the aggregate says
+    // needs approval, with the counts and no single `since`.
     t.hook(
-        300,
+        520,
         Report {
             prompt_id: None,
             ..report(Event::UserPromptSubmit, B)
         },
     );
-    assign(&t.e.presence, vec![(B.into(), Ok(alpha.clone()))]);
+    assign(&t.e.presence, vec![(500, Ok(alpha.clone()))]);
     let live = t.live("alpha").await;
     assert_eq!(live["state"], "needs_approval");
     assert_eq!(
@@ -222,7 +238,7 @@ async fn project_objects_carry_the_live_state_and_the_filters_select_by_it() {
     // The tool ran, the turn ended; B's session ended.
     t.hook(300, report(Event::PostToolUse, A));
     t.hook(300, report(Event::Stop, A));
-    t.hook(300, report(Event::SessionEnd, B));
+    t.hook(520, report(Event::SessionEnd, B));
     assert_eq!(t.live("alpha").await["state"], "waiting");
     t.published();
 
@@ -234,7 +250,7 @@ async fn project_objects_carry_the_live_state_and_the_filters_select_by_it() {
             ..report(Event::UserPromptSubmit, B)
         },
     );
-    assign(&t.e.presence, vec![(B.into(), Ok(beta.clone()))]);
+    assign(&t.e.presence, vec![(400, Ok(beta.clone()))]);
     assert_eq!(t.live("beta").await, Value::Null);
     assert!(t.names("&live=working").await.is_empty());
     let hooks = t.get("/api/v1/service/status").await["hooks"].clone();
@@ -311,7 +327,7 @@ async fn live_sessions_come_first_until_the_toggle_turns_it_off() {
     let settings = t.get("/api/v1/settings").await;
     assert_eq!(settings["config"]["indicator"]["live_first"], true);
     t.hook(300, report(Event::Stop, A));
-    assign(&t.e.presence, vec![(A.into(), Ok(beta.clone()))]);
+    assign(&t.e.presence, vec![(100, Ok(beta.clone()))]);
     t.published();
     assert_eq!(t.names("").await, ["beta", "alpha"]);
     assert_eq!(t.names("&order=desc").await, ["beta", "alpha"]);
@@ -371,7 +387,7 @@ async fn the_indicator_is_the_same_in_privacy_mode_and_holds_no_path_or_pid() {
             ..report(Event::UserPromptSubmit, A)
         },
     );
-    assign(&t.e.presence, vec![(A.into(), Ok(alpha))]);
+    assign(&t.e.presence, vec![(100, Ok(alpha))]);
     let plain = t.live("alpha").await;
     let private = t.get("/api/v1/projects?sort=name&privacy=1").await["items"]
         .as_array()
@@ -403,15 +419,15 @@ async fn service_status_counts_states_refusals_and_unassigned_sessions() {
     let t = T::new().await;
     let alpha = t.id("alpha").await;
     t.hook(300, report(Event::SessionStart(Source::Startup), A));
-    assign(&t.e.presence, vec![(A.into(), Ok(alpha))]);
+    assign(&t.e.presence, vec![(100, Ok(alpha))]);
     t.hook(
-        300,
+        520,
         Report {
             cwd: "/tmp/x".into(),
             ..report(Event::Stop, B)
         },
     );
-    assign(&t.e.presence, vec![(B.into(), Err("temporary"))]);
+    assign(&t.e.presence, vec![(500, Err("temporary"))]);
     // A stale event (an older prompt) and a refusal.
     t.hook(300, report(Event::UserPromptSubmit, A));
     t.hook(
@@ -487,7 +503,7 @@ async fn clear_session_index_forgets_open_sessions() {
     let mut t = T::new().await;
     let alpha = t.id("alpha").await;
     t.hook(300, report(Event::UserPromptSubmit, A));
-    assign(&t.e.presence, vec![(A.into(), Ok(alpha.clone()))]);
+    assign(&t.e.presence, vec![(100, Ok(alpha.clone()))]);
     t.published();
     let r =
         t.e.post("/api/v1/session-index/clear", Some(&t.token), "")
