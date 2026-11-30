@@ -434,11 +434,13 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   cache); fixtures `tests/fixtures/registry/2.1.332/` with canaries, the untested values marked, a replay of step 0
   (67 events); `record::ObjectOnly<T>` shared with `claude::hook`; `dirfd::Stamp` (an `fstatat` that opens nothing);
   mutations of the owner check and of the one-object rule fail their tests
-- [ ] **Step 4 — identity:** `ProcFs::validate_registered` (alive, UID, `argv[0]`; `procStart` equal to `/proc`
-  stat field 22, else start ≤ `startedAt` + 2 s, counted); suspend/resume and clock-step tests (A3); limits 256
-  interactive + 64 non-interactive
+- [x] **Step 4 — identity:** `ProcFs::validate_registered` (alive, not a zombie, real and effective UID,
+  `argv[0]`; `procStart` equal to `/proc` stat field 22 = `StartCheck::Exact`, else start ≤ `startedAt` + 2 s through
+  `/proc/stat` `btime` = `StartCheck::Fallback`; `RegistryReject` gone/other_user/not_claude/reused/unverified);
+  non-interactive by command line or `sdk-cli`; tests for suspend/resume, clock steps back and forward, slewing,
+  spare processes (days), `USER_HZ` against `getconf CLK_TCK`; a mutation accepting any `procStart` fails them
 - [ ] **Step 5 — presence per process:** `Proc` records with registry and hook parts, `resolve` with provenance,
-  the new states, migration 8 (open sessions keyed by process), the downgrade check against a v0.2.2 build (A2).
+  the new states, the limits (256 interactive + 64 non-interactive), migration 8 (open sessions keyed by process), the downgrade check against a v0.2.2 build (A2).
   **→ Maintainer review.**
 - [ ] **Step 6 — intake:** the watch on `<config dir>/sessions` (100 ms of quiet, at most 500 ms), the sweep, restore order; process-level
   tests (`tests/registry.rs`); the registry benchmark (glibc and musl)
