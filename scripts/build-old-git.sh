@@ -23,6 +23,8 @@ case "$version" in
   2.26.0) sha256=9ece0dcb07a5e0d7366a92b613b201cca11ae368ab7687041364b3e756e495d6 ;;
   2.34.1) sha256=3a0755dd1cfab71a24dd96df3498c29cd0acd13b04f3d08bf933e81286db802c ;;
   2.40.1) sha256=4893b8b98eefc9fdc4b0e7ca249e340004faa7804a433d17429e311e1fef21d2 ;;
+  # Not old: the first release that honors GIT_NO_LAZY_FETCH silently (as every later one does).
+  2.45.0) sha256=0aac200bd06476e7df1ff026eb123c6827bc10fe69d2823b4bf2ebebe5953429 ;;
   *)
     echo "no pinned checksum for Git $version" >&2
     exit 2

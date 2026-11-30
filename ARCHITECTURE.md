@@ -906,9 +906,14 @@ top-level and nested tracked files, not `x.gitattributes`, on both versions. The
 
 All 23 tests pass on each version. **`GIT_NO_LAZY_FETCH` (follow-up, 2026-11-29):** in the sources of each
 tag (`promisor-remote.c`, `environment.c`, `git.c`, read from github.com/git/git), the check is absent from
-2.39.3, 2.40.1, 2.41.0, 2.42.1, 2.43.0, 2.43.3 and 2.44.0, present in 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4,
-2.44.1 and 2.45.1 (`promisor-remote.c`, with the warning), and in 2.45.0 as `fetch_if_missing = 0` in
-`environment.c` (no warning, no attempt). The system 2.43.0 is Ubuntu `1:2.43.0-1ubuntu7.4`; its changelog
+2.39.3, 2.40.1, 2.41.0, 2.42.1, 2.43.0, 2.43.3 and 2.44.0, present in 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4
+and 2.44.1 (`promisor-remote.c`, with the warning), and from 2.45.0 as `fetch_if_missing = 0` in
+`environment.c`, which `object-file.c` checks before any lazy fetch (no attempt, no warning; 2.45.1 and later
+also carry the `promisor-remote.c` check, which that path never reaches, as in 2.47.0). **CI finding (first
+push of v0.2.2):** the runner's newer Git honors the variable silently, so the tests' first cross-check, which
+read the warning, disagreed with ccwm's probe (which was right); the cross-check now watches whether a real
+`ext::` transport helper runs (`Fx::ignores_no_lazy_fetch_probe`), and 2.45.0 is pinned in
+`scripts/build-old-git.sh` to run the suites against a silent Git locally. The system 2.43.0 is Ubuntu `1:2.43.0-1ubuntu7.4`; its changelog
 lists `debian/patches/CVE-2024-32465.patch` from `ubuntu7.1` (2024-05-20). Probed under `strace` (control
 without the variable, then with it): 2.43.0 tries then does not ("lazy fetching disabled"); 2.34.1 and 2.40.1
 try both times (`run_command: … fetch`, never executed: empty `PATH`/`GIT_EXEC_PATH`); 2.26.0 fetches

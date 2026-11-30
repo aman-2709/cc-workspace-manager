@@ -817,30 +817,42 @@ impl Fx {
 }
 
 impl Fx {
-    /// Whether the Git under test ignores `GIT_NO_LAZY_FETCH` (it says "lazy fetching disabled"
-    /// where it honors it). Builds a promisor repository of its own.
+    /// Whether the Git under test ignores `GIT_NO_LAZY_FETCH`, by behaviour, not by message (Git
+    /// 2.45.0 and later honor it silently; the May 2024 backports warn): on a real promisor
+    /// repository whose `ext::` transport is allowed, plain `git log -1` must run the transport
+    /// helper (the control, proving the fetch is live), and with `GIT_NO_LAZY_FETCH=1` it runs it
+    /// again exactly when the variable is ignored. Builds a promisor repository of its own.
     fn ignores_no_lazy_fetch_probe(&self) -> bool {
-        let (r, _) = self.promisor_repo(Promisor::Ext);
-        let out = Command::new(&self.git_bin)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", &self.home)
-            .env("LC_ALL", "C")
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_ALLOW_PROTOCOL", "")
-            .current_dir(&r)
-            .args(["log", "-1"])
-            .output()
-            .unwrap();
-        !String::from_utf8_lossy(&out.stderr).contains("lazy fetching disabled")
+        let (r, sentinel) = self.promisor_repo(Promisor::Ext);
+        let log = |extra: &[(&str, &str)]| {
+            Command::new(&self.git_bin)
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", &self.home)
+                .env("LC_ALL", "C")
+                .envs(extra.iter().copied())
+                .current_dir(&r)
+                .args(["log", "-1"])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+        };
+        log(&[]);
+        assert!(
+            sentinel.exists(),
+            "control: plain git log runs the promisor transport"
+        );
+        fs::remove_file(&sentinel).unwrap();
+        log(&[("GIT_NO_LAZY_FETCH", "1")]);
+        sentinel.exists()
     }
 }
 
 /// v0.2.2: ccwm's offline probe (a hand-written promisor repository, `GIT_TRACE`, an empty
-/// `PATH`) agrees with plain Git on a real promisor repository about whether the Git under test
-/// honors `GIT_NO_LAZY_FETCH`. (The plain check reads the "lazy fetching disabled" warning, which
-/// every honoring Git tested here prints; upstream 2.45.0 honors it without the warning, which the
-/// probe handles and this cross-check would not.)
+/// `PATH`) agrees with plain Git on a real promisor repository — whether its transport helper
+/// runs with `GIT_NO_LAZY_FETCH=1` — about whether the Git under test honors the variable. (The
+/// first version of this cross-check read the "lazy fetching disabled" warning and failed in CI:
+/// Git 2.45.0 and later honor the variable without it.)
 #[test]
 fn the_lazy_fetch_probe_agrees_with_a_real_promisor_repository() {
     let Some(f) = fx() else { return };
