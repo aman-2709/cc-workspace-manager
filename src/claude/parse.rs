@@ -7,6 +7,15 @@
 //! the same size resets the aggregate and parses from 0. Aggregates are minimum/maximum
 //! timestamps, first/last cwd and last-wins values, so reading a line twice changes nothing.
 //!
+//! **Rewrites in place (v0.3, REQUIREMENTS.md §7.2).** The checkpoint also keeps a hash of the up
+//! to [`TAIL_WINDOW`] bytes just before its offset — of the bytes this parser consumed, not of a
+//! later re-read. Before resuming, those bytes are read again: a different hash means the file was
+//! rewritten in place (also to a larger size, which size and inode alone cannot see), and it is
+//! parsed from 0. A checkpoint stored without a hash (before v0.3) takes one at its next parse.
+//! **After the read** the open file's size is checked once more: a file truncated while it was
+//! read gives [`Outcome::Raced`] and nothing is stored. (A file *replaced* during the read needs no
+//! check here: the descriptor still reads the old inode, and the next ingest sees the new one.)
+//!
 //! **Early stop.** The caller passes a predicate over the first recorded cwd. Once it says the
 //! session can never belong to a project (an excluded folder, outside the roots, home, a
 //! temporary directory), the rest of the file is not read: the checkpoint is marked `partial`
@@ -18,9 +27,10 @@ use super::record::{
 };
 use super::redact::redact;
 use super::resume::{is_lower_uuid, is_uuid};
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 
 /// Version of the session parsing rules. **Bump it** whenever a change to the parser, to the
 /// cleaning or capping of stored strings, or to which files count as sessions would store a
@@ -43,6 +53,8 @@ pub const MAX_CWD_BYTES: usize = 4096;
 /// this many characters.
 pub const MAX_META_CHARS: usize = 256;
 const READ_BUFFER: usize = 256 * 1024;
+/// A checkpoint keeps the hash of this many bytes before its offset (fewer near the start).
+pub const TAIL_WINDOW: u64 = 64;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Checkpoint {
@@ -56,6 +68,45 @@ pub struct Checkpoint {
     /// Reading stopped early because the first cwd names no project (see the module docs);
     /// `offset` is where it stopped.
     pub partial: bool,
+    /// [`tail_hash`] of the bytes before `offset`; `None` for a checkpoint stored before v0.3.
+    pub tail_hash: Option<i64>,
+}
+
+/// The hash a checkpoint keeps of the bytes before its offset: the first 8 bytes of their
+/// SHA-256, as a signed integer (SQLite's integer type).
+pub fn tail_hash(window: &[u8]) -> i64 {
+    let digest = Sha256::digest(window);
+    let mut first = [0u8; 8];
+    first.copy_from_slice(&digest[..8]);
+    i64::from_be_bytes(first)
+}
+
+/// The up to [`TAIL_WINDOW`] bytes of `file` just before `offset`.
+fn window_before(file: &File, offset: u64) -> io::Result<Vec<u8>> {
+    let start = offset.saturating_sub(TAIL_WINDOW);
+    let len = usize::try_from(offset - start).unwrap_or(0);
+    let mut buf = vec![0; len];
+    file.read_exact_at(&mut buf, start)?;
+    Ok(buf)
+}
+
+/// After a read that ended at `offset`, the open file is `len_after` bytes long: shorter means it
+/// was truncated while it was read.
+fn truncated_during_read(len_after: u64, offset: u64) -> bool {
+    len_after < offset
+}
+
+/// Append `bytes` to `recent`, keeping only its last [`TAIL_WINDOW`] bytes.
+fn push_recent(recent: &mut Vec<u8>, bytes: &[u8]) {
+    let keep = usize::try_from(TAIL_WINDOW).unwrap_or(usize::MAX);
+    if bytes.len() >= keep {
+        recent.clear();
+        recent.extend_from_slice(&bytes[bytes.len() - keep..]);
+    } else {
+        recent.extend_from_slice(bytes);
+        let excess = recent.len().saturating_sub(keep);
+        recent.drain(..excess);
+    }
 }
 
 /// Line counters of one file (cumulative since its last reset).
@@ -136,6 +187,9 @@ pub fn turn_end(kind: &str, head: &Head) -> Option<TurnEnd> {
 pub enum Outcome {
     /// Same identity, size and mtime as the checkpoint: nothing read.
     Unchanged,
+    /// The file was truncated while it was read: nothing may be stored; the next ingest reads it
+    /// again (v0.3).
+    Raced,
     Updated {
         checkpoint: Checkpoint,
         aggregate: Box<Aggregate>,
@@ -155,6 +209,7 @@ pub fn identity(md: &std::fs::Metadata) -> Checkpoint {
         offset: 0,
         mtime_ns: md.mtime().saturating_mul(1_000_000_000) + md.mtime_nsec(),
         partial: false,
+        tail_hash: None,
     }
 }
 
@@ -172,13 +227,14 @@ pub fn parse(
     stop: &dyn Fn(&str) -> bool,
 ) -> io::Result<Outcome> {
     let now = identity(&file.metadata()?);
-    let (start, mut agg, reset) = match prev {
+    // `recent` starts as the bytes before `start` (verified against the checkpoint's hash).
+    let (start, mut agg, reset, mut recent) = match prev {
         Some((c, a)) if c.dev == now.dev && c.ino == now.ino && now.size >= c.offset => {
             let stops = a.first_cwd.as_deref().is_some_and(stop);
             if c.partial && !stops {
                 // Stopped early before, but the session may belong to a project now (other
                 // roots after a restart): read it all, changed or not.
-                (0, Aggregate::default(), true)
+                (0, Aggregate::default(), true, Vec::new())
             } else if now.size == c.size && now.mtime_ns == c.mtime_ns {
                 return Ok(Outcome::Unchanged);
             } else if stops {
@@ -187,6 +243,7 @@ pub fn parse(
                     checkpoint: Checkpoint {
                         offset: c.offset,
                         partial: true,
+                        tail_hash: c.tail_hash,
                         ..now
                     },
                     aggregate: Box::new(a.clone()),
@@ -194,14 +251,22 @@ pub fn parse(
                     fact: None,
                 });
             } else if now.size == c.size {
-                (0, Aggregate::default(), true) // same size, new mtime: rewritten in place
+                (0, Aggregate::default(), true, Vec::new()) // same size, new mtime: rewritten in place
             } else {
-                (c.offset, a.clone(), false)
+                let window = window_before(file, c.offset)?;
+                if c.tail_hash.is_some_and(|h| h != tail_hash(&window)) {
+                    // The bytes before the offset changed: rewritten in place, perhaps larger.
+                    (0, Aggregate::default(), true, Vec::new())
+                } else {
+                    (c.offset, a.clone(), false, window)
+                }
             }
         }
-        Some(_) => (0, Aggregate::default(), true),
-        None => (0, Aggregate::default(), false),
+        Some(_) => (0, Aggregate::default(), true, Vec::new()),
+        None => (0, Aggregate::default(), false, Vec::new()),
     };
+    // The bytes before `offset` as consumed, kept for the checkpoint's hash.
+    let mut at_offset = recent.clone();
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::with_capacity(READ_BUFFER, &mut *file);
     let mut pos = start;
@@ -228,6 +293,7 @@ pub fn parse(
             }
         }
         let consumed = take + usize::from(complete);
+        push_recent(&mut recent, &buf[..consumed]);
         reader.consume(consumed);
         pos += consumed as u64;
         if complete {
@@ -244,16 +310,22 @@ pub fn parse(
             line.clear();
             oversized = false;
             offset = pos;
+            at_offset.clone_from(&recent);
             if partial {
                 break;
             }
         }
+    }
+    if truncated_during_read(file.metadata()?.len(), offset) {
+        // What was read may be gone, so nothing is kept.
+        return Ok(Outcome::Raced);
     }
     Ok(Outcome::Updated {
         checkpoint: Checkpoint {
             offset,
             size: now.size.max(offset),
             partial,
+            tail_hash: Some(tail_hash(&at_offset)),
             ..now
         },
         aggregate: Box::new(agg),
@@ -377,14 +449,14 @@ mod tests {
                 reset,
                 ..
             } => (checkpoint, *aggregate, reset),
-            Outcome::Unchanged => panic!("expected an update"),
+            Outcome::Unchanged | Outcome::Raced => panic!("expected an update"),
         }
     }
 
     fn fact_of(o: Outcome) -> Option<TurnFact> {
         match o {
             Outcome::Updated { fact, .. } => fact,
-            Outcome::Unchanged => panic!("expected an update"),
+            Outcome::Unchanged | Outcome::Raced => panic!("expected an update"),
         }
     }
 
@@ -853,6 +925,150 @@ mod tests {
         let (_, a4, reset) = updated(run(&p, Some((c3, a3))));
         assert!(reset);
         assert_eq!(a4.first_cwd.as_deref(), Some("/odd"));
+    }
+
+    // ---- v0.3: rewrites in place (REQUIREMENTS.md §7.2) ----------------------------------------
+
+    /// The hash a checkpoint should hold for `content` read up to `offset`.
+    fn expected_hash(content: &[u8], offset: u64) -> Option<i64> {
+        let off = usize::try_from(offset).unwrap();
+        let start = off.saturating_sub(usize::try_from(TAIL_WINDOW).unwrap());
+        Some(tail_hash(&content[start..off]))
+    }
+
+    #[test]
+    fn the_checkpoint_hashes_the_bytes_before_its_offset_not_a_trailing_partial_line() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("s.jsonl");
+        let content = format!(
+            "{}\n{}\n{{\"type\":\"user\",\"partial",
+            line("user", "2026-01-01T10:00:00.000Z", "/a"),
+            line("user", "2026-01-01T11:00:00.000Z", "/a")
+        );
+        std::fs::write(&p, &content).unwrap();
+        let (c, _, _) = updated(run(&p, None));
+        let complete = content.rfind('\n').unwrap() as u64 + 1;
+        assert_eq!(c.offset, complete);
+        assert_eq!(c.tail_hash, expected_hash(content.as_bytes(), complete));
+        assert!(
+            content.len() as u64 > complete,
+            "the partial line is not in the hash"
+        );
+    }
+
+    #[test]
+    fn appends_keep_the_prefix_and_never_reset() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("s.jsonl");
+        let first = line("user", "2026-01-01T10:00:00.000Z", "/a") + "\n";
+        std::fs::write(&p, &first).unwrap();
+        let (c, a, _) = updated(run(&p, None));
+        let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+        std::io::Write::write_all(
+            &mut f,
+            (line("user", "2026-01-01T11:00:00.000Z", "/b") + "\n").as_bytes(),
+        )
+        .unwrap();
+        let (c2, a2, reset) = updated(run(&p, Some((c, a))));
+        assert!(!reset);
+        assert_eq!(a2.counts.lines, 2);
+        assert_eq!(a2.first_cwd.as_deref(), Some("/a"));
+        let all = std::fs::read(&p).unwrap();
+        assert_eq!(c2.tail_hash, expected_hash(&all, c2.offset));
+    }
+
+    #[test]
+    fn a_rewrite_in_place_that_grows_the_file_reparses_from_zero() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("s.jsonl");
+        let two = format!(
+            "{}\n{}\n",
+            line("user", "2026-01-01T10:00:00.000Z", "/old"),
+            line("user", "2026-01-01T12:00:00.000Z", "/old")
+        );
+        std::fs::write(&p, &two).unwrap();
+        let (c, a, _) = updated(run(&p, None));
+        let ino = std::fs::metadata(&p).unwrap().ino();
+        // Same inode (truncate + write), larger, different bytes before the old offset.
+        let grown = format!(
+            "{}{}\n",
+            two.replace("/old", "/new"),
+            line("user", "2026-01-01T13:00:00.000Z", "/new")
+        );
+        std::fs::write(&p, &grown).unwrap();
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().ino(),
+            ino,
+            "rewritten in place"
+        );
+        let (c2, a2, reset) = updated(run(&p, Some((c, a.clone()))));
+        assert!(reset, "size and inode alone cannot see this rewrite");
+        assert_eq!(a2.first_cwd.as_deref(), Some("/new"));
+        assert_eq!(a2.counts.lines, 3);
+        assert_eq!(c2.tail_hash, expected_hash(grown.as_bytes(), c2.offset));
+
+        // A checkpoint stored before v0.3 (no hash) resumes as before and takes a hash now.
+        std::fs::write(&p, &two).unwrap();
+        let (c, a, _) = updated(run(&p, None));
+        let legacy = Checkpoint {
+            tail_hash: None,
+            ..c
+        };
+        std::fs::write(&p, &grown).unwrap();
+        let (c3, _, reset) = updated(run(&p, Some((legacy, a))));
+        assert!(!reset, "no hash, no reset");
+        assert_eq!(c3.tail_hash, expected_hash(grown.as_bytes(), c3.offset));
+    }
+
+    #[test]
+    fn short_files_hash_what_they_have() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("s.jsonl");
+        // A first line shorter than the window: the hash covers it whole.
+        let short = "{}\n";
+        assert!((short.len() as u64) < TAIL_WINDOW);
+        std::fs::write(&p, short).unwrap();
+        let (c, a, _) = updated(run(&p, None));
+        assert_eq!(c.offset, 3);
+        assert_eq!(c.tail_hash, expected_hash(short.as_bytes(), 3));
+        // An append after a short prefix is no rewrite.
+        let longer = format!(
+            "{short}{}\n",
+            line("user", "2026-01-01T10:00:00.000Z", "/a")
+        );
+        std::fs::write(&p, &longer).unwrap();
+        let (c2, a2, reset) = updated(run(&p, Some((c, a.clone()))));
+        assert!(!reset);
+        assert_eq!(a2.counts.lines, 2);
+        // The short prefix changed in place: a rewrite.
+        let changed = longer.replacen("{}", "[]", 1);
+        std::fs::write(&p, &changed).unwrap();
+        let (_, _, reset) = updated(run(&p, Some((c2, a2))));
+        assert!(reset);
+    }
+
+    #[test]
+    fn a_file_shorter_after_the_read_than_its_offset_was_truncated_during_it() {
+        assert!(truncated_during_read(9, 10));
+        assert!(!truncated_during_read(10, 10));
+        assert!(
+            !truncated_during_read(11, 10),
+            "appended during the read: normal"
+        );
+        assert!(!truncated_during_read(0, 0));
+    }
+
+    #[test]
+    fn the_recent_window_keeps_the_last_bytes_only() {
+        let mut r = Vec::new();
+        push_recent(&mut r, b"abc");
+        assert_eq!(r, b"abc");
+        let big = vec![7u8; 100];
+        push_recent(&mut r, &big);
+        assert_eq!(r.len(), 64);
+        push_recent(&mut r, b"xyz");
+        assert_eq!(r.len(), 64);
+        assert_eq!(&r[61..], b"xyz");
     }
 
     #[test]

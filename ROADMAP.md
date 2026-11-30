@@ -427,8 +427,9 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   ARCHITECTURE.md §16 and the module map; this section. **→ Maintainer review (done 2026-11-30):** the exact `procStart`
   check accepted, the §22.13 choices accepted, the label renamed "Needs your answer", separate limits for
   non-interactive processes, the debounce capped at 500 ms; A4 by `strace` only.
-- [ ] **Step 2 — G7:** the checkpoint hash of the bytes before the offset (migration 7) and the post-read check
-  (`Outcome::Raced`); tests for a rewrite in place that grows the file
+- [x] **Step 2 — G7:** the checkpoint hash of the bytes before the offset (migration 7) and the post-read check
+  (`Outcome::Raced`); tests for a rewrite in place that grows the file (caught; a mutation that skips the hash
+  comparison fails it), appends, short files, legacy checkpoints without a hash, the DB round trip
 - [ ] **Step 3 — reader:** `claude::registry` (allowlist, bounds, names, owner, validation, unknown values,
   cache); fixtures `tests/fixtures/registry/2.1.332/` with canaries, the untested values marked, a replay of step 0
 - [ ] **Step 4 — identity:** `ProcFs::validate_registered` (alive, UID, `argv[0]`; `procStart` equal to `/proc`

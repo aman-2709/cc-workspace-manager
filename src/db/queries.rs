@@ -532,7 +532,7 @@ pub fn session_states(conn: &Connection) -> rusqlite::Result<Vec<SessionState>> 
                 s.last_activity_at, s.title, s.git_branch, s.version, s.entrypoint, s.continued_in,
                 s.derived_from, s.is_sidechain,
                 c.dev, c.ino, c.size, c.offset, c.mtime_ns, c.lines, c.malformed, c.oversized,
-                c.unknown, c.foreign_id, c.partial
+                c.unknown, c.foreign_id, c.partial, c.tail_hash
          FROM sessions s JOIN session_file_checkpoints c ON c.session_id = s.id",
     )?
     .query_map([], |r| {
@@ -571,6 +571,7 @@ pub fn session_states(conn: &Connection) -> rusqlite::Result<Vec<SessionState>> 
                 offset: u(r.get(18)?),
                 mtime_ns: r.get(19)?,
                 partial: r.get(25)?,
+                tail_hash: r.get(26)?,
             },
         })
     })?

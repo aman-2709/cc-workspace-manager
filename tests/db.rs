@@ -1238,3 +1238,43 @@ async fn store_stale_session(w: &Writer, project: String) {
     .await
     .unwrap();
 }
+
+/// v0.3 (migration 7): a checkpoint's hash of the bytes before its offset is stored and read back
+/// exactly — negative values included (it is a SHA-256 prefix as a signed integer) — and a
+/// checkpoint without one (stored before v0.3) reads back as `None`.
+#[tokio::test]
+async fn the_checkpoint_hash_round_trips_and_may_be_absent() {
+    use cc_workspace_manager::claude::parse::{Aggregate, Checkpoint};
+    use cc_workspace_manager::db::writer::SessionStore;
+    let t = tempfile::tempdir().unwrap();
+    let (w, r) = open(t.path()).await;
+    let id = w
+        .upsert_projects(vec![up("/h/a", Source::Session)], 100)
+        .await
+        .unwrap()
+        .rows[0]
+        .id
+        .clone();
+    let sid = "bbbbbbbb-1111-4111-8111-111111111111";
+    for hash in [Some(i64::MIN + 7), Some(42), None] {
+        w.store_sessions(vec![SessionStore {
+            id: sid.into(),
+            file_path: format!("/h/.claude/projects/-h-a/{sid}.jsonl"),
+            project_id: Some(id.clone()),
+            unassigned: None,
+            aggregate: Aggregate::default(),
+            checkpoint: Checkpoint {
+                size: 10,
+                offset: 10,
+                tail_hash: hash,
+                ..Checkpoint::default()
+            },
+        }])
+        .await
+        .unwrap();
+        let states = r.with(queries::session_states).await.unwrap();
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].checkpoint.tail_hash, hash);
+    }
+    w.shutdown().await.unwrap();
+}

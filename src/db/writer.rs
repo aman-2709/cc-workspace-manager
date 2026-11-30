@@ -1036,13 +1036,13 @@ fn store_sessions(c: &Connection, sessions: &[SessionStore]) -> Result<Vec<Strin
         c.execute(
             "INSERT INTO session_file_checkpoints
                (session_id, dev, ino, size, offset, mtime_ns, lines, malformed, oversized, unknown,
-                foreign_id, partial)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                foreign_id, partial, tail_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(session_id) DO UPDATE SET dev = excluded.dev, ino = excluded.ino,
                size = excluded.size, offset = excluded.offset, mtime_ns = excluded.mtime_ns,
                lines = excluded.lines, malformed = excluded.malformed, oversized = excluded.oversized,
                unknown = excluded.unknown, foreign_id = excluded.foreign_id,
-               partial = excluded.partial",
+               partial = excluded.partial, tail_hash = excluded.tail_hash",
             params![
                 s.id,
                 int(k.dev),
@@ -1055,7 +1055,8 @@ fn store_sessions(c: &Connection, sessions: &[SessionStore]) -> Result<Vec<Strin
                 int(n.oversized),
                 int(n.unknown),
                 int(n.foreign),
-                k.partial
+                k.partial,
+                k.tail_hash
             ],
         )
         .map_err(|e| db_err("store checkpoint", &e))?;

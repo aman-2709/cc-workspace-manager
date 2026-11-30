@@ -256,6 +256,15 @@ after every later batch until it succeeds (`truncate_wal`). `session_counts` add
 (`try_send`, no reply) when a session opens, moves to another process or closes; `ClearSessionIndex` deletes it
 too (a reindex after a parser change does not).
 
+### Migration 7 (v0.3 step 2)
+`session_file_checkpoints.tail_hash` (nullable integer): `claude::parse::tail_hash` — the first 8 bytes of the
+SHA-256 of the up to 64 bytes before `offset`, as consumed by the parser (REQUIREMENTS.md §7.2). On resume
+those bytes are read again (`pread`); a different hash resets the file to byte 0 (a rewrite in place, also one
+that grew the file). `NULL` (rows from before v0.3) never resets; the next parse stores a hash. After the read
+loop the open file's size is checked once more: shorter than the new offset ⇒ `Outcome::Raced`, nothing stored
+(`tracker::sessions::scan` skips it; the next ingest reads again). No parser-version bump: stored aggregates
+are unchanged.
+
 ### Parser version (M4)
 `claude::parse::PARSER_VERSION` (2 = M3.1 rules; an M3 database has no entry) is compared with
 `meta.session_parser_version` by `db::writer::reindex_if_parser_changed` when the writer opens the database:
