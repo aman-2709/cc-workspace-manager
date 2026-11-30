@@ -70,8 +70,9 @@ src/
                   #     prompt.rs (genuine-prompt classifier, bounded on-demand reads), redact.rs, resume.rs (UUID, POSIX quoting),
                   #     cli.rs (`claude --version/--help`, cached by path+size+mtime);
                   #     v0.2: hook.rs (hook stdin allowlist parser, the `hook.event` report and its validation, the `hooks print` snippet)
-                  #     v0.3 (planned, §16): registry.rs (the session registry's allowlist reader), agents.rs (CLI-side only:
-                  #     `ccwm doctor --cross-check`, the one `claude` call outside the daemon)
+                  #     v0.3 (§16): registry.rs (the session registry's allowlist reader: names, owner, bounds, cache by
+                  #     `dirfd::Stamp`, validation, unknown values); planned: agents.rs (CLI-side only: `ccwm doctor
+                  #     --cross-check`, the one `claude` call outside the daemon)
   presence/       # v0.2: mod.rs (Presence: hook events -> walk -> store, persistence, restore, 5 s sweep, debug log view),
                   #     store.rs (open sessions without I/O: apply, limit, counters, debug log ring), proc.rs (ProcFs: bounded
                   #     status/stat/cmdline/boot_id reads, the walk to the nearest `claude`, liveness; injectable root)

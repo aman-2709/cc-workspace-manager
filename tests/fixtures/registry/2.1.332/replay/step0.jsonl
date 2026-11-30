@@ -1,0 +1,68 @@
+{"sessions": {"S1": "5e55a0b1-2c3d-4e5f-8a9b-0c1d2e3f4ab0", "S2": "5e55a0b1-2c3d-4e5f-8a9b-0c1d2e3f4ab1", "S3": "5e55a0b1-2c3d-4e5f-8a9b-0c1d2e3f4ab2", "S4": "5e55a0b1-2c3d-4e5f-8a9b-0c1d2e3f4ab3", "S5": "5e55a0b1-2c3d-4e5f-8a9b-0c1d2e3f4ab4", "S6": "5e55a0b1-2c3d-4e5f-8a9b-0c1d2e3f4ab5", "S7": "5e55a0b1-2c3d-4e5f-8a9b-0c1d2e3f4ab6"}}
+{"t": 34.308, "proc": "B", "op": "write", "session": "S1", "expect": "unknown"}
+{"t": 34.359, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 53.581, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 54.538, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 139.587, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 142.455, "proc": "B", "op": "write", "status": "waiting", "waitingFor": "permission prompt", "session": "S1", "expect": "needs_approval"}
+{"t": 161.445, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 162.502, "proc": "B", "op": "write", "status": "shell", "session": "S1", "expect": "working_background"}
+{"t": 191.554, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 192.511, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 209.368, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 210.684, "proc": "B", "op": "write", "status": "waiting", "waitingFor": "permission prompt", "session": "S1", "expect": "needs_approval"}
+{"t": 228.492, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 254.193, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 266.772, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 267.628, "proc": "B", "op": "write", "status": "waiting", "waitingFor": "permission prompt", "session": "S1", "expect": "needs_approval"}
+{"t": 268.232, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 277.947, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 279.053, "proc": "B", "op": "write", "status": "waiting", "waitingFor": "permission prompt", "session": "S1", "expect": "needs_approval"}
+{"t": 280.06, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 290.325, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 291.231, "proc": "B", "op": "write", "status": "waiting", "waitingFor": "permission prompt", "session": "S1", "expect": "needs_approval"}
+{"t": 291.332, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 296.418, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 308.548, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 311.616, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 322.185, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 323.192, "proc": "B", "op": "write", "status": "waiting", "waitingFor": "input needed", "session": "S1", "expect": "needs_input"}
+{"t": 329.278, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 330.639, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 341.916, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 344.734, "proc": "B", "op": "write", "status": "waiting", "waitingFor": "permission prompt", "session": "S1", "expect": "needs_approval"}
+{"t": 356.264, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 376.899, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 378.912, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 429.001, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 433.58, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 443.796, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 444.804, "proc": "B", "op": "write", "status": "waiting", "waitingFor": "permission prompt", "session": "S1", "expect": "needs_approval"}
+{"t": 446.917, "proc": "B", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 452.706, "proc": "B", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 471.275, "proc": "C", "op": "write", "session": "S2", "expect": "unknown"}
+{"t": 471.628, "proc": "C", "op": "write", "session": "S1", "expect": "unknown"}
+{"t": 471.679, "proc": "C", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 472.384, "proc": "C", "op": "write", "status": "busy", "session": "S1", "expect": "working"}
+{"t": 473.293, "proc": "C", "op": "write", "status": "idle", "session": "S1", "expect": "waiting"}
+{"t": 473.847, "proc": "C", "op": "remove", "expect": "closed"}
+{"t": 486.726, "proc": "B", "op": "write", "status": "idle", "session": "S3", "expect": "waiting"}
+{"t": 497.946, "proc": "P", "op": "write", "session": "S4", "entrypoint": "sdk-cli", "expect": "unknown"}
+{"t": 498.249, "proc": "P", "op": "write", "status": "idle", "session": "S4", "entrypoint": "sdk-cli", "expect": "waiting"}
+{"t": 498.3, "proc": "P", "op": "write", "status": "busy", "session": "S4", "entrypoint": "sdk-cli", "expect": "working"}
+{"t": 499.257, "proc": "P", "op": "write", "status": "idle", "session": "S4", "entrypoint": "sdk-cli", "expect": "waiting"}
+{"t": 499.308, "proc": "P", "op": "remove", "expect": "closed"}
+{"t": 526.346, "proc": "G", "op": "write", "session": "S5", "kind": "bg", "expect": "unknown"}
+{"t": 526.396, "proc": "G", "op": "write", "status": "idle", "session": "S5", "kind": "bg", "expect": "waiting"}
+{"t": 526.498, "proc": "G", "op": "write", "status": "busy", "session": "S5", "kind": "bg", "expect": "working"}
+{"t": 529.073, "proc": "G", "op": "write", "status": "idle", "session": "S5", "kind": "bg", "expect": "waiting"}
+{"t": 574.145, "proc": "K", "op": "write", "session": "S6", "expect": "unknown"}
+{"t": 574.198, "proc": "K", "op": "write", "status": "idle", "session": "S6", "expect": "waiting"}
+{"t": 575.063, "proc": "K", "op": "write", "status": "busy", "session": "S6", "expect": "working"}
+{"t": 575.921, "proc": "K", "op": "write", "status": "idle", "session": "S6", "expect": "waiting"}
+{"t": 576.88, "proc": "K", "op": "kill", "expect": "closed"}
+{"t": 592.853, "proc": "N", "op": "write", "session": "S7", "expect": "unknown"}
+{"t": 592.904, "proc": "K", "op": "remove", "expect": "closed"}
+{"t": 592.904, "proc": "N", "op": "write", "status": "idle", "session": "S7", "expect": "waiting"}
+{"t": 596.693, "proc": "N", "op": "remove", "expect": "closed"}
+{"t": 610.711, "proc": "B", "op": "remove", "expect": "closed"}

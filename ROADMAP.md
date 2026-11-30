@@ -430,8 +430,10 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
 - [x] **Step 2 — G7:** the checkpoint hash of the bytes before the offset (migration 7) and the post-read check
   (`Outcome::Raced`); tests for a rewrite in place that grows the file (caught; a mutation that skips the hash
   comparison fails it), appends, short files, legacy checkpoints without a hash, the DB round trip
-- [ ] **Step 3 — reader:** `claude::registry` (allowlist, bounds, names, owner, validation, unknown values,
+- [x] **Step 3 — reader:** `claude::registry` (allowlist, bounds, names, owner, validation, unknown values,
   cache); fixtures `tests/fixtures/registry/2.1.332/` with canaries, the untested values marked, a replay of step 0
+  (67 events); `record::ObjectOnly<T>` shared with `claude::hook`; `dirfd::Stamp` (an `fstatat` that opens nothing);
+  mutations of the owner check and of the one-object rule fail their tests
 - [ ] **Step 4 — identity:** `ProcFs::validate_registered` (alive, UID, `argv[0]`; `procStart` equal to `/proc`
   stat field 22, else start ≤ `startedAt` + 2 s, counted); suspend/resume and clock-step tests (A3); limits 256
   interactive + 64 non-interactive
