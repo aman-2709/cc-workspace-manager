@@ -5,7 +5,7 @@ ends with `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D 
 ROADMAP.md + CLAUDE.md updated; one local commit; a report; then **wait for go-ahead** (M1 was pre-approved to
 start immediately; later milestones are not).
 
-Current position: **v0.2.0 is released** (tag `v0.2.0`, annotated, at `9f997b8`; the GitHub release "ccwm v0.2.0" published 2026-11-28; the repository is public; `origin/main` at `405d105`, all seen 2026-11-28 with `gh` and `git ls-remote`). **v0.2.1** is committed and tagged (`v0.2.1`). **v0.2.2** (older Git, user folders, below) is built and **uncommitted**, for the maintainer's review.
+Current position: **v0.2.0 is released** (tag `v0.2.0`, annotated, at `9f997b8`; the GitHub release "ccwm v0.2.0" published 2026-11-28; the repository is public; `origin/main` at `405d105`, all seen 2026-11-28 with `gh` and `git ls-remote`). **v0.2.1** is committed and tagged (`v0.2.1`). **v0.2.2** (older Git, user folders) is committed and tagged (`v0.2.2`, annotated, at `516dc9e`). The registry inspector is committed on `main` (`f720aa5`). **v0.3.0** (Claude Code's session registry as the indicator's first source, below) is in progress on the branch `v0.3-registry`: step 1 (the spec) is written, for the maintainer's review.
 
 ---
 
@@ -383,7 +383,7 @@ After v0.1.1:
   daemon (ARCHITECTURE.md §13o)
 - [x] **Maintainer:** committed (`1f59740`), tagged `v0.2.1`
 
-## v0.2.2 — older Git, user folders (maintainer request 2026-11-29; built, uncommitted)
+## v0.2.2 — older Git, user folders (maintainer request 2026-11-29; committed, tagged `v0.2.2` at `516dc9e`)
 
 Found testing v0.2.1 on a second machine (Ubuntu 22.04, Git 2.34.1).
 
@@ -415,6 +415,43 @@ Found testing v0.2.1 on a second machine (Ubuntu 22.04, Git 2.34.1).
 
 ---
 
+## v0.3.0 — session registry (REQUIREMENTS.md §22, ARCHITECTURE.md §16; approved 2026-11-30; in progress)
+
+Branch `v0.3-registry` from `main` (`f720aa5`); one local commit per step, signed off, no AI attribution; never
+on `main`, never pushed by the agent (CI runs on every push). **Review stops** after steps 1, 5, 8 and 10.
+Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspect-session-registry.py`
+(ARCHITECTURE.md §16).
+
+- [x] **Step 1 — spec:** REQUIREMENTS.md §4.1, §21.1, §21.7 first, then §7.2, §8, §11.5, §13, §18, §21.5–§21.11,
+  the new §22 and Appendix A; SECURITY.md (the registry, the cross-check, the credentials residual risk);
+  ARCHITECTURE.md §16 and the module map; this section. **→ Maintainer review (done 2026-11-30):** the exact `procStart`
+  check accepted, the §22.13 choices accepted, the label renamed "Needs your answer", separate limits for
+  non-interactive processes, the debounce capped at 500 ms; A4 by `strace` only.
+- [ ] **Step 2 — G7:** the checkpoint hash of the bytes before the offset (migration 7) and the post-read check
+  (`Outcome::Raced`); tests for a rewrite in place that grows the file
+- [ ] **Step 3 — reader:** `claude::registry` (allowlist, bounds, names, owner, validation, unknown values,
+  cache); fixtures `tests/fixtures/registry/2.1.332/` with canaries, the untested values marked, a replay of step 0
+- [ ] **Step 4 — identity:** `ProcFs::validate_registered` (alive, UID, `argv[0]`; `procStart` equal to `/proc`
+  stat field 22, else start ≤ `startedAt` + 2 s, counted); suspend/resume and clock-step tests (A3); limits 256
+  interactive + 64 non-interactive
+- [ ] **Step 5 — presence per process:** `Proc` records with registry and hook parts, `resolve` with provenance,
+  the new states, migration 8 (open sessions keyed by process), the downgrade check against a v0.2.2 build (A2).
+  **→ Maintainer review.**
+- [ ] **Step 6 — intake:** the watch on `<config dir>/sessions` (100 ms of quiet, at most 500 ms), the sweep, restore order; process-level
+  tests (`tests/registry.rs`); the registry benchmark (glibc and musl)
+- [ ] **Step 7 — API, UI, `ccwm status`:** new states and counts, `provenance`, `registry` status block; labels,
+  classes, tooltips; node tests
+- [ ] **Step 8 — G8:** `covered` / `narrow` / `broad` read rule, reported; a recreated `sessions/` reported
+  "unreadable — restart ccwm" (A4); `tests/sandbox.rs`. **→ Maintainer review.**
+- [ ] **Step 9 — doctor:** the registry line; `--cross-check` (CLI-side `claude agents --json`, the `registry.view`
+  socket op); the strace check of its writes (A5)
+- [ ] **Step 10 — docs and release prep:** `docs/live-sessions.md` (was `session-hooks.md`), how-it-works, user
+  guide, troubleshooting, README, benchmarks; CHANGELOG 0.3.0 (with the downgrade note); version 0.3.0;
+  ARCHITECTURE.md §13 "what was run". **→ Maintainer review**, then the real-home check (the step 0 sequence
+  against ccwm, plus a suspend/resume)
+
+---
+
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 
 - [ ] Full session history, expandable conversations, resume for older sessions
@@ -430,6 +467,7 @@ Found testing v0.2.1 on a second machine (Ubuntu 22.04, Git 2.34.1).
 - [ ] ARM64 (aarch64-musl) release binaries on native runners
 - [ ] Additional AI coding assistants (introduce the provider abstraction then)
 - [ ] macOS and Windows support
+- [ ] Keep Claude Code's config directory out of the daemon's read set under a home root (v0.3 G8 option (c); REQUIREMENTS.md §18): a rule per child of home, or `READ_DIR` on home plus a `READ_FILE` per child file (`~/.gitconfig` still granted as a file)
 - [ ] Git `core.excludesFile` (the user's global ignore file) in the activity rules (maintainer request, post-v0.1)
 - [ ] Display of `pr-link` records (the session's pull request) in the detail panel (maintainer request, post-v0.1)
 - [ ] **Session activity indicator — the v0.2 headline** (extends the "Claude running" indicator deferred from M3.1; maintainer, 2026-11-25): opt-in Claude Code hooks `SessionStart`/`SessionEnd` and `UserPromptSubmit`/`Stop` call a `ccwm` subcommand that reports `session_id`, `cwd`, `pid` over the Unix socket. States: dim steady dot = session open, waiting for input; bright, gently pulsing dot = Claude working on a turn; no dot = no open session. Liveness from `/proc/<pid>/status` (+ `cmdline`); never inferred from file or session activity; a text label is always present; the pulse is off under `prefers-reduced-motion`; filters "Waiting for me" and "Working". ccwm documents the hook config and never edits `~/.claude`. First: verify the event names and input fields against the installed Claude Code version (ARCHITECTURE §14) — **done in v0.2 phase 1; see the v0.2 section above**

@@ -70,6 +70,8 @@ src/
                   #     prompt.rs (genuine-prompt classifier, bounded on-demand reads), redact.rs, resume.rs (UUID, POSIX quoting),
                   #     cli.rs (`claude --version/--help`, cached by path+size+mtime);
                   #     v0.2: hook.rs (hook stdin allowlist parser, the `hook.event` report and its validation, the `hooks print` snippet)
+                  #     v0.3 (planned, §16): registry.rs (the session registry's allowlist reader), agents.rs (CLI-side only:
+                  #     `ccwm doctor --cross-check`, the one `claude` call outside the daemon)
   presence/       # v0.2: mod.rs (Presence: hook events -> walk -> store, persistence, restore, 5 s sweep, debug log view),
                   #     store.rs (open sessions without I/O: apply, limit, counters, debug log ring), proc.rs (ProcFs: bounded
                   #     status/stat/cmdline/boot_id reads, the walk to the nearest `claude`, liveness; injectable root)
@@ -81,6 +83,7 @@ src/
 build.rs                       # M2-pre: CCWM_GIT_COMMIT = 12-hex HEAD (+ "-dirty"), or "unknown"; runs git on THIS repo at build time only
 web/ index.html app.css app.js # embedded with include_str!
 scripts/ inspect-session-schema.py   # §19: maintainer-run, structure-only
+scripts/ inspect-session-registry.py # §19: structure-only view of the session registry (v0.3 step 0); never prints values
 tests/ …                       # integration tests; tests/fixtures/** reviewed synthetic fixtures only
 deny.toml                      # bans HTTP-client/DNS crates (§11.5); CI in M4, runnable locally once cargo-deny is installed
 ```
@@ -2041,3 +2044,71 @@ toggle is on; privacy mode keeps the indicator; the pulse off with reduced motio
 with empty stdout on every path, with and without a daemon, within its budget; canaries absent from logs,
 database and socket; fmt, clippy, tests green. Then the maintainer adds the snippet on the real home and checks
 O11.
+
+## 16. v0.3 design — session evidence (approved 2026-11-30; in progress)
+
+The spec is REQUIREMENTS.md §22; the build plan and its steps are in ROADMAP.md "v0.3.0". This is the design
+in short.
+
+**Why.** The v0.2 indicator hears only *edges*: hook events and the ends of a turn recorded in transcripts.
+Whatever happens between two edges — an approval, a continuation forced by a Stop hook, a subagent's dialog,
+a lost event, a ccwm restart — is invisible until the next one. Claude Code keeps a *level* for each running
+process: a small file in `<config dir>/sessions/` with the process's current state, rewritten at each change
+(verified on 2.1.332 in step 0, below). A level answers "what is it doing now" at any moment; an edge only
+says what happened.
+
+**Evidence and its use.**
+```mermaid
+flowchart LR
+  REG[sessions/&lt;pid&gt;.json<br/>level: current state] -->|watch, 100 ms; sweep 5 s| RD[claude::registry<br/>allowlist, bounds, validation]
+  RD --> ID[presence::proc<br/>pid alive, same UID, argv0,<br/>start time vs the file]
+  HK[hook events<br/>edges] --> WK[presence::proc walk]
+  TR[transcripts<br/>recorded ends of a turn] --> ING[session ingest]
+  ID --> P[presence: one record per process<br/>registry part + hook part]
+  WK --> P
+  ING --> P
+  P -->|resolve: level over edge| S[state + provenance]
+  S --> API[API / WebSocket / UI]
+```
+- **One record per process** (identity: pid, start time, boot id). It holds an optional registry part and an
+  optional hook part. A session is a view: the processes holding a session id, most urgent first.
+- **Resolution, per process:** a valid registry state wins (provenance `reported`); otherwise the v0.2 hook
+  state machine, unchanged (`hook`, or `recorded` when a transcript fact set it); otherwise `unknown`
+  (`process`). Why "level wins" rather than "newest wins": Claude Code writes the file only when the state
+  changes, so a busy state written before ccwm's own `Stop` hook fired is still true after it; comparing
+  times would let the edge win wrongly.
+- **Identity stays `/proc`'s.** A file only names a pid; the daemon checks the process itself (alive, the
+  user's, Claude Code's `argv[0]`, and that it is the process that wrote the file: the file's own record of the
+  process start must equal `/proc`'s, exactly; only a file without it falls back to a wall-clock comparison,
+  which a clock step can mislead, and those uses are counted). No source is trusted for
+  identity, and no state is ever derived from a timeout.
+- **Intake:** one inotify watch on the directory (in the watch budget; 100 ms of quiet, at most 500 ms after the
+  first change), plus the existing 5 s
+  liveness sweep, which also covers a missing watch and a directory that appears later. Unchanged files are
+  only stat'ed. At start the registry is read before the API serves.
+- **Bounds:** only `<digits>.json` entries are opened (others are counted), regular files of the user, 64 KiB
+  each, 512 per pass; fields outside the allowlist are skipped undecoded.
+- **Persistence:** only processes known from hooks alone are persisted (keyed by process); the registry is
+  read again at every start.
+- **Sandbox:** the config directory's read rule is `covered` (a discovery root holds it: the default),
+  `narrow` (`projects/` and `sessions/`) or `broad`, and reported. No new socket, no new child process in the
+  daemon. The one new `claude` call is `ccwm doctor --cross-check`, made by the CLI on request.
+- **Dependencies:** none new (the checkpoint hash uses `sha2`, already a dependency).
+
+**Step 0 (2026-11-29, what was run).** At the maintainer's request, in a `screen` server started with a clean
+environment (`env -i HOME PATH TERM LANG`; no `CLAUDE*` variable, checked), a throwaway project under `/tmp`
+(project-local settings only: an `ask` rule for Bash and a Stop hook that blocks once), Claude Code 2.1.332
+driven through `screen -X stuff` and read with `hardcopy`, and `scripts/inspect-session-registry.py watch`
+filtered to that project — its output (structure, enum values, booleans, rounded times) and the test panes
+being the only things read. The sequence: trust dialog, a prompt and 70 s idle, a permission dialog approved
+after 10 s with a 25 s foreground tool, "No", Esc on the dialog, Esc during an approved tool, Esc during a
+reply, a question tool, a subagent's permission dialog, a Stop hook forcing a continuation, `claude agents
+--json` with a dialog open and idle, `--continue` in a second process, `/clear`, `-p`, `--bg`, SIGKILL and the
+next start, `/exit`. Every state change was in the file 3–95 ms after it happened, `claude agents --json`
+agreed with the files each time, and every gap listed under "Why" showed the right state. Findings beyond the
+design: a `shell` status (a background task after the turn), the file written only once the folder is trusted,
+`-p` runs registered as `interactive` with an `sdk-cli` entry point, background sessions in pre-started
+processes (start days before the session), a stale file removed by the next Claude Code start, and a
+`pidDomain` that matches no namespace identifier the daemon can read. Two deviations: Claude Code refused a
+foreground `sleep 30`, so the long tool was a 25-ping loopback run; a first `screen` command lost its `$VAR`s
+to screen's own expansion and started a plain `claude` that was ended at its trust dialog (never trusted).
