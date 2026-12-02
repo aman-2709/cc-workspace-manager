@@ -1505,6 +1505,37 @@ the background session (left to the maintainer: it changes Claude Code's state).
 
 ---
 
+## 13q. v0.3.0 step 10 — docs and release prep, what was actually run (2026-12-02)
+
+- **Gate:** `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`,
+  `CCWM_REQUIRE_LANDLOCK=1 CCWM_REQUIRE_LANDLOCK_ABI=8 CCWM_REQUIRE_INOTIFY=1 cargo test` ⇒ 666 passed, 0 failed
+  (plus the 6 of `tests/sandbox.rs`'s own harness); `node --test tests/ui/*.test.js` ⇒ 58 passed; `shellcheck
+  scripts/*.sh` clean.
+- **Release archive without `docs/plans/`:** `scripts/package-release.sh` lists `docs/` with
+  `git ls-files -- docs ':(exclude)docs/plans'`; `tests/service.rs::tracked_docs` uses the same pathspec, and the
+  archive test asserts that no `docs/plans` path is in the listing and that a plan is tracked (so the check means
+  something). Mutation: the exclusion removed from the script ⇒ the archive test fails. Every relative link of
+  every shipped Markdown file still resolves inside the extracted archive (the existing test, re-run after the
+  doc changes; `docs/live-sessions.md` included). Fragments are not checked by the test: the new anchors
+  (`#6-live-sessions`, `#optional-add-claude-code-hooks`, `#hooks-optional`, `#turn-them-on`,
+  `#live-sessions-show-nothing`) were checked by hand against their headings.
+- **Docs:** `docs/live-sessions.md` (was `docs/session-hooks.md`, which is now a stub that links there); the user
+  guide's step 6 ("Live sessions", hooks under "Optional"), its `ccwm status` sample taken from a real 0.3.0
+  daemon in a synthetic environment (`/tmp/ccwm-s10`, removed); troubleshooting ("Live sessions show nothing", by
+  the registry line first); how-it-works (the registry in the diagram, a registry walkthrough, the state table);
+  README, configuration, data retention, SECURITY.md (links and wording). CHANGELOG `[0.3.0]`. Version 0.3.0.
+- **Benchmark** (`scripts/bench.py --only registry`, release builds glibc and musl, 32 fake processes): idle
+  0.12 % / 0.17 % of one core, RSS 15.5 / 11.8 MiB, a change in the API after 114 / 111 ms median (128 ms at most),
+  31 files rewritten every second: 2.2 % / 2.1 %. The higher churn figure than step 6's (1.6 / 1.2 %) was checked:
+  the step 6 commit, built from `git archive` into `/tmp` (removed) and run right after, gave 2.0 % under the same
+  load, this tree 2.2 %, 2.1 % and 1.8 % — the host's load, not the code (docs/benchmarks.md).
+- **Inspector against the fixtures:** `scripts/inspect-session-registry.py snapshot --root <tmp>` on copies of
+  `tests/fixtures/registry/2.1.332/*.json` (synthetic, in `/tmp`, removed) to confirm what its output looks like
+  for the comparison the maintainer will make (docs/plans/v0.3.0.md, "The real-home check").
+- **Not run:** the structure-only snapshot on the real home with Claude Code 2.1.334 (needs the maintainer, or
+  their explicit request: §19), the real-home check, CI on steps 9–10, the A4 hand check (maintainer) and A5 (the
+  `strace` of the real `claude agents --json`, waiting for a go-ahead).
+
 ## 14. Decisions log and remaining open items
 
 Decided (2026-11-23): Git fix accepted (min 2.41.0, disabled-by-default fallback + opt-in); all schema findings

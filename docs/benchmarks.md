@@ -177,6 +177,27 @@ worst case (about 490 MiB at the peak). With the cache it can be lower; that is 
 500-project scenario with 0.1.1 gave 21.6 MiB after start and a 25.8 MiB peak in the 10,000-file burst
 (0.1.0: 21.4 and 25.0).
 
+### Session registry (v0.3.0)
+
+Measured on 2026-12-02 with release builds of the 0.3.0 tree (`scripts/bench.py --only registry`), on the
+same host. 32 fake Claude Code processes (`bash` started under the name `claude`, never the real binary), each
+with its `sessions/<pid>.json` written the way Claude Code writes it (a new file renamed over the old one), in
+a synthetic config folder.
+
+| | glibc build | musl binary (release) |
+|---|---|---|
+| idle CPU over 60 s (the 5 s sweep reads the folder; unchanged files are only stat'ed) | 0.12 % of one core | 0.17 % of one core |
+| RSS while idle | 15.5 MiB | 11.8 MiB |
+| one file rewritten → the new state in the HTTP API (40 changes, the API polled every 5 ms): median, p95, max | 114, 123, 125 ms | 111, 121, 128 ms |
+| all 31 other files rewritten every second for 30 s: CPU | 2.2 % of one core | 2.1 % of one core |
+| RSS after that | 15.9 MiB | 11.8 MiB (peak 12.2 MiB) |
+
+100 ms of each latency is the quiet window ccwm waits for before it reads (REQUIREMENTS.md §22.7). Rewriting
+every file every second is far more than Claude Code does (a file changes when its session changes state). The
+same scenario on the step 6 build gave 1.6 % (glibc) and 1.2 % (musl) in that last test on 2026-12-01. Run again
+on 2026-12-02 one after the other (load average about 2.5 from other programs), the step 6 build gave 2.0 % and
+this one 2.2 %, 2.1 % and 1.8 % in three runs: the difference is the host's load, not the code.
+
 ## Reproducing
 
 ```bash
@@ -184,6 +205,7 @@ cargo build --release --bins
 scripts/bench.py --bin target/release                        # ~15 minutes (10 of them idle)
 scripts/bench.py --bin target/release --idle 0 --only burst,exhaustion
 scripts/bench.py --bin target/release --only ignore          # the ignore-rule limits, about two minutes
+scripts/bench.py --bin target/release --only registry        # the session registry, about two minutes
 ```
 
 The directories-moved-in measurement is the procedure in the appendix of

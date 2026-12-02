@@ -156,14 +156,29 @@ Sign-in links are single-use and valid for 30 s. Run `ccwm open` again. Use the 
 ccwm refuses to use a configuration file or directory that another user could change, because they could
 redirect it. Run the `chmod` the message suggests. Group write is acceptable only by your own private group.
 
-## The session activity indicator shows nothing
+## Live sessions show nothing
 
-The indicator is opt-in ([docs/session-hooks.md](session-hooks.md)). Check, in this order:
+How live sessions work: [live-sessions.md](live-sessions.md). Check, in this order:
 
-1. `ccwm status` — "hooks: no hook event since the daemon started" means no hook reached the daemon. Add the
-   output of `ccwm hooks print` to `~/.claude/settings.json` (or a project's `.claude/settings.local.json`),
-   start a **new** Claude Code session, and accept the folder's trust dialog: hooks start only after it.
-2. `ccwm hooks events --follow` while you send a prompt: every event, and what the daemon did with it.
+1. `ccwm status`, the "registry:" line:
+   - `recognized, N file(s): N accepted` — the registry is read; go to step 3.
+   - `absent` — Claude Code has no `sessions` folder in its config folder yet: it creates it when a session
+     starts, once you accepted the folder's trust dialog. A Claude Code that keeps no registry needs the
+     optional hooks (step 2).
+   - `unreadable — restart ccwm` — the `sessions` folder was created again after ccwm started, and ccwm's
+     sandbox reads only the one that existed then ("claude config folder: narrow"): `ccwm restart`.
+   - `UNREADABLE` otherwise — check the folder's owner and permissions (it must be yours).
+   - files `refused`: `gone` (the process has exited; Claude Code removes its file at the next start), `reused`
+     (another process holds that pid now), `not_claude`, `other_owner`, `malformed`… — such a file shows
+     nothing, by design.
+   - "with a value this ccwm does not know" — a newer Claude Code reports a state ccwm does not know yet; that
+     session shows "Session open".
+   `ccwm doctor --cross-check` compares what ccwm read with your `claude agents --json`.
+2. Only with the optional hooks: the "hooks (fallback):" line — "no hook event since the daemon started" means
+   no hook reached the daemon. Add the output of `ccwm hooks print` to `~/.claude/settings.json` (or a
+   project's `.claude/settings.local.json`), start a **new** Claude Code session, and accept the folder's trust
+   dialog: hooks start only after it. Then `ccwm hooks events --follow` while you send a prompt: every event,
+   and what the daemon did with it.
    - `refused: no_claude_ancestor` — the hook was not run by a Claude Code process ccwm recognises (Claude Code
      in a container, or under another name).
    - `refused: pid_mismatch` — `CLAUDE_PID` names another process than the nearest Claude Code process. Report
@@ -174,10 +189,10 @@ The indicator is opt-in ([docs/session-hooks.md](session-hooks.md)). Check, in t
      resumed it in a second terminal); it stays open there.
    - Nothing at all — `claude --debug hooks` shows the hook's stderr line (for example "the ccwm daemon is not
      running"), or whether the hooks run at all (`--bare`, `--safe-mode`, `disableAllHooks`).
-3. The events arrive but no dot appears: the session's folder is no ccwm project yet (`ccwm status` counts it
-   under "not in a project"; the session file registers the project at the next scan), the project is ignored,
+3. Sessions are read but no dot appears: the session's folder is no ccwm project yet (`ccwm status` counts it
+   under "not in a project"; the session file registers the project at the next scan), the project is hidden,
    or the session is non-interactive (`-p`, an SDK host) and hidden — Settings → "Show non-interactive sessions".
 
-"Needs approval · N min" after you approved a tool is expected: Claude Code reports no approval, so the state
-changes when the tool finishes. After an interrupt the state changes about 2 seconds later (from the session
-file); if Claude Code's session folder has no watch (the watch budget), at the next scan.
+"Needs approval · N min" after you approved a tool, with the tooltip "From Claude Code hooks", is expected for
+a session known from hooks only: hooks report no approval, so the state changes when the tool finishes. With
+the registry ("Reported by Claude Code") the state changes at once.

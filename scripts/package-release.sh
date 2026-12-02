@@ -6,7 +6,8 @@
 # Produces <output dir>/ccwm-<version>-x86_64-unknown-linux-musl.tar.gz and <output dir>/SHA256SUMS.
 # The other packaged files are taken from the checkout that contains this script: the files below,
 # and every file Git tracks under docs/ (so the README's links resolve inside the extracted archive;
-# an untracked file there never ships). Needs a Git checkout.
+# an untracked file there never ships) except docs/plans/ (development plans, not for users).
+# Needs a Git checkout.
 #
 # Deterministic: sorted file list, owner/group 0, fixed modes, every mtime set to SOURCE_DATE_EPOCH
 # (default: the last commit's time), gzip without name or timestamp. Needs GNU tar (--sort=name).
@@ -46,9 +47,10 @@ fi
 for f in $DOCS $SCRIPTS; do
     [ -f "$root/$f" ] || missing="$missing $f"
 done
-# docs/: what Git tracks there. Names are plain (letters, digits, ". _ / -"): anything else, or a
-# tracked symbolic link, is refused rather than packaged.
-docs_tree=$(git -C "$root" ls-files -- docs) || die "cannot list docs/ with Git (not a Git checkout?)"
+# docs/: what Git tracks there, without docs/plans/. Names are plain (letters, digits, ". _ / -"):
+# anything else, or a tracked symbolic link, is refused rather than packaged.
+docs_tree=$(git -C "$root" ls-files -- docs ':(exclude)docs/plans') ||
+    die "cannot list docs/ with Git (not a Git checkout?)"
 [ -n "$docs_tree" ] || die "no file under docs/ is tracked by Git"
 for f in $docs_tree; do
     case $f in

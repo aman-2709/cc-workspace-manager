@@ -461,14 +461,15 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   the hook line labelled "hooks (fallback)"; node, unit and process-level tests
 - [x] **Step 8 — the config-dir read rule:** `covered` / `narrow` / `broad`, reported in `/service/status`,
   `ccwm status` and `ccwm doctor` (the root hidden in privacy mode); a recreated `sessions/` under the narrow rule
-  reported "unreadable — restart ccwm"; `tests/sandbox.rs` (real policy, real reader). Open: the A4 `strace` of the
-  real `claude` (synthetic HOME), waiting for permission. **→ Maintainer review.**
+  reported "unreadable — restart ccwm"; `tests/sandbox.rs` (real policy, real reader). A4: no `strace` of the real
+  `claude` (maintainer, 2026-12-01); the maintainer checks by hand whether `sessions/` survives. **Approved.**
 - [x] **Step 9 — doctor:** the registry line; `--cross-check` (CLI-side `claude agents --json`, the `registry.view`
   socket op, a fresh read before and after; counts and field names only); tests against a stand-in `claude`.
   Open: the strace check of its writes (A5) runs the real `claude` — waiting for the maintainer's go-ahead
-- [ ] **Step 10 — docs and release prep:** `docs/live-sessions.md` (was `session-hooks.md`), how-it-works, user
-  guide, troubleshooting, README, benchmarks; CHANGELOG 0.3.0 (with the downgrade note); version 0.3.0;
-  ARCHITECTURE.md §13 "what was run". **→ Maintainer review**, then a fresh structure-only snapshot
+- [x] **Step 10 — docs and release prep:** `docs/live-sessions.md` (was `session-hooks.md`, a stub stays),
+  how-it-works, user guide, troubleshooting, README, data retention, configuration, SECURITY.md, benchmarks;
+  CHANGELOG 0.3.0 (with the downgrade note); version 0.3.0; the release archive without `docs/plans/`;
+  ARCHITECTURE.md §13q "what was run"; the real-home checklist (docs/plans/v0.3.0.md). **→ Maintainer review**, then a fresh structure-only snapshot
   (`scripts/inspect-session-registry.py snapshot`; Claude Code is now 2.1.334) confirming the registry format is
   unchanged from step 0, then the real-home check (the step 0 sequence against ccwm, plus a suspend/resume)
 

@@ -17,7 +17,7 @@ If you use Claude Code across many projects, it gets hard to remember where each
 - **Finds projects automatically** from Claude Code sessions and `CLAUDE.md` files. Nothing to register.
 - **Sorts by real activity**: the latest meaningful file change, watched live with inotify, or the latest Claude Code session, whichever is newer. Gitignored files and `.git/` don't count.
 - **Git status at a glance**: branch, ahead/behind, uncommitted changes, latest commit. Read with hardened Git commands that never contact a remote.
-- **Live session states** (opt-in, through Claude Code hooks): **Needs approval**, **Working**, **Waiting for input**. Projects with an open session come first.
+- **Live session states**, read from Claude Code's own session registry (nothing to set up): **Needs approval**, **Needs your answer**, **Working**, **Waiting for input**. Projects with an open session come first. Claude Code hooks are an optional fallback.
 - **Resume where you left off**: the latest session's title and last prompt, plus a `claude --resume` command to copy. ccwm never runs it.
 - **Privacy mode**, enforced by the server: it hides paths, user names, remote URLs, session titles, prompts and resume commands, for screen sharing.
 - **Sandboxed and local**: read-only on your projects, loopback only, no telemetry. Landlock and a seccomp filter keep the daemon to what it needs.
@@ -39,7 +39,7 @@ cd ccwm-0.2.2-x86_64-unknown-linux-musl && scripts/install.sh
 ccwm open
 ```
 
-`install.sh` puts `ccwm` in `~/.local/bin` and starts it as a systemd user service. It needs no root. To turn on the live session states, see the [user guide](docs/user-guide.md#6-turn-on-the-live-session-indicator).
+`install.sh` puts `ccwm` in `~/.local/bin` and starts it as a systemd user service. It needs no root. Live session states need nothing to turn on: see the [user guide](docs/user-guide.md#6-live-sessions).
 
 > **Status: v0.2.2.** Tested on Ubuntu 24.04 (kernel 7.0, systemd 255, Git 2.43) with Claude Code 2.1.332; Git status with Git 2.26–2.40 (safe mode) tested against upstream Git 2.26.0, 2.34.1 and 2.40.1 built from source. See the [CHANGELOG](CHANGELOG.md) for what has not been run yet.
 
@@ -52,7 +52,7 @@ ccwm reads your projects and Claude Code's session files and never modifies eith
 - [User guide](docs/user-guide.md): install, run, sign in, the session indicator, everyday use, update, uninstall.
 - [How it works](docs/how-it-works.md): the architecture, a session step by step, the session states, and what ccwm reads, stores and never does.
 - [Configuration](docs/configuration.md): every setting and its default.
-- [Session hooks](docs/session-hooks.md): how the live session states work and what Claude Code does not report.
+- [Live sessions](docs/live-sessions.md): how the live session states work, where they come from, and the optional hooks.
 - [Troubleshooting](docs/troubleshooting.md)
 - [Contributing](CONTRIBUTING.md)
 - More: [discovery](docs/discovery.md), [service](docs/service.md), [benchmarks](docs/benchmarks.md), [specification](REQUIREMENTS.md), [architecture](ARCHITECTURE.md).

@@ -313,7 +313,7 @@ written into `config.toml` by hand; the sandbox report then lists it as a broad 
 Saves are serialized from merge to apply, and the page sends only the fields you changed, so a stale Settings tab
 cannot revert a change made elsewhere.
 
-**Session activity indicator (v0.2, opt-in; [docs/session-hooks.md](docs/session-hooks.md)).** `ccwm hook
+**Session activity indicator: hooks (v0.2; an optional fallback from v0.3; [docs/live-sessions.md](docs/live-sessions.md)).** `ccwm hook
 <Event>` runs as you, from the Claude Code hooks you add; it reads the event's JSON from stdin with an allowlist
 (event, session id, working folder, prompt id, `source`, `notification_type`; the prompt, Claude's reply and the
 tool fields are skipped unread), reads no environment variable but `CLAUDE_PID` and those that locate ccwm's
