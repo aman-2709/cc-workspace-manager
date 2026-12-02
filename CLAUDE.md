@@ -17,6 +17,7 @@ Independent, unofficial tool to discover, track and resume Claude Code projects.
 - **Open items:**
   - Until step 6 the registry is read only at daemon start; until step 7 the API can return `needs_input`, `working_background` and `provenance` that the UI does not render yet, and `/service/status` lacks the `registry` block (`Presence::registry_status()` exists).
   - Step 7 must add the UI tests for the "Needs your answer" label (step 1 review amendment 1).
+  - **Step 10, before the real-home check** (maintainer, 2026-12-01): Claude Code is now **2.1.334**. Re-run the structure-only inspector snapshot (`python3 -I scripts/inspect-session-registry.py snapshot`, as in step 0) and confirm the registry format is unchanged from step 0's 2.1.332; a difference stops the check and is reported with a proposal (plan, step 10).
   - A4 (step 8): find out whether Claude Code removes an empty `sessions/` **only** by `strace` of a `claude` with a synthetic HOME; never read the install directory. A5 (step 9): `strace` of `claude agents --json`'s writes, same way.
   - **Decided (2026-12-01), done in step 10:** `scripts/package-release.sh` leaves `docs/plans/` out of the release archive, and the archive test in `tests/service.rs` checks it (its expected listing, derived from `git ls-files -- docs`, excludes `docs/plans/` too).
   - CI passed on the branch after `a353d5b` (the registry's file owner passed explicitly).

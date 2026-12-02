@@ -456,8 +456,9 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   socket op); the strace check of its writes (A5)
 - [ ] **Step 10 — docs and release prep:** `docs/live-sessions.md` (was `session-hooks.md`), how-it-works, user
   guide, troubleshooting, README, benchmarks; CHANGELOG 0.3.0 (with the downgrade note); version 0.3.0;
-  ARCHITECTURE.md §13 "what was run". **→ Maintainer review**, then the real-home check (the step 0 sequence
-  against ccwm, plus a suspend/resume)
+  ARCHITECTURE.md §13 "what was run". **→ Maintainer review**, then a fresh structure-only snapshot
+  (`scripts/inspect-session-registry.py snapshot`; Claude Code is now 2.1.334) confirming the registry format is
+  unchanged from step 0, then the real-home check (the step 0 sequence against ccwm, plus a suspend/resume)
 
 ---
 
