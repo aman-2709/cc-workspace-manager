@@ -28,10 +28,13 @@ and measures, per scenario, from /proc and the daemon's own status over its Unix
              reads only stat unchanged files), the latency from a rewritten file to the state in the
              HTTP API (--registry-changes changes; the API is polled every 5 ms), and the CPU of
              every file rewritten once a second for --registry-churn seconds.
+  idle       (not in the default set) idle CPU over --idle seconds with --projects projects and
+             --idle-processes fake Claude Code processes with their registry files, the same steps
+             for any ccwm version; per thread name, how often it woke up and the CPU it used.
 
 Usage (build first: cargo build --release --bins):
   scripts/bench.py --bin target/release [--projects 500] [--idle 600] [--sessions-mb 500]
-                   [--only projects,burst,exhaustion,sessions,ignore,registry] [--keep]
+                   [--only projects,burst,exhaustion,sessions,ignore,registry,idle] [--keep]
 Prints a JSON document with every measurement and the host description. Standard library only.
 """
 
@@ -78,6 +81,59 @@ def memory_kib(pid):
             if k in ("VmRSS", "VmHWM", "Threads"):
                 out[k] = int(v.split()[0])
     return out
+
+
+def threads(pid):
+    """Per thread: (name, CPU ticks, context switches), keyed by thread id. Threads that exit in
+    between are gone from /proc; their CPU stays in the process total."""
+    out = {}
+    for tid in os.listdir(f"/proc/{pid}/task"):
+        try:
+            with open(f"/proc/{pid}/task/{tid}/stat") as f:
+                stat = f.read()
+            with open(f"/proc/{pid}/task/{tid}/status") as f:
+                # voluntary_ctxt_switches and nonvoluntary_ctxt_switches
+                switches = sum(int(line.split()[1]) for line in f if "ctxt_switches:" in line)
+        except OSError:
+            continue
+        name = stat[stat.index("(") + 1 : stat.rindex(")")]
+        fields = stat.rsplit(")", 1)[1].split()
+        out[tid] = (name, int(fields[11]) + int(fields[12]), switches)
+    return out
+
+
+def idle_window(pid, seconds, scans=None):
+    """CPU, and which threads woke how often, over `seconds` of idling (nothing is done to the
+    daemon meanwhile). The daemon's own CPU and its reaped children's (Git) apart; with `scans`
+    (a function returning `scans_finished`), how many scheduled scans finished in the window. Per
+    thread name: context switches (each a wake-up or a preemption) and CPU ticks of the threads
+    alive at both ends; threads started or ended in between are counted."""
+    s0 = scans() if scans else None
+    (own0, ch0), t0, th0 = cpu_seconds(pid), time.monotonic(), threads(pid)
+    c0 = own0 + ch0
+    time.sleep(seconds)
+    (own1, ch1), t1, th1 = cpu_seconds(pid), time.monotonic(), threads(pid)
+    c1 = own1 + ch1
+    by_name = {}
+    for tid, (name, ticks, sw) in th1.items():
+        if tid in th0:
+            e = by_name.setdefault(name, {"threads": 0, "switches": 0, "cpu_ticks": 0})
+            e["threads"] += 1
+            e["switches"] += sw - th0[tid][2]
+            e["cpu_ticks"] += ticks - th0[tid][1]
+    woke = {k: v for k, v in sorted(by_name.items()) if v["switches"] or v["cpu_ticks"]}
+    return {
+        "idle_window_s": round(t1 - t0, 1),
+        "idle_cpu_s": round(c1 - c0, 3),
+        "idle_cpu_percent_of_one_core": round(100.0 * (c1 - c0) / (t1 - t0), 4),
+        "idle_cpu_s_daemon": round(own1 - own0, 3),
+        "idle_cpu_s_children": round(ch1 - ch0, 3),
+        "idle_scans_finished": (scans() - s0) if scans else None,
+        "idle_wakeups_by_thread": woke,
+        "idle_threads_started": len(set(th1) - set(th0)),
+        "idle_threads_ended": len(set(th0) - set(th1)),
+        "rss_kib_after_idle": memory_kib(pid)["VmRSS"],
+    }
 
 
 def wait_quiet(pid, quiet_for=5.0, timeout=600.0, step=0.5):
@@ -177,6 +233,10 @@ def sock_call(env, op):
     return v["ok"]
 
 
+# Every daemon started, so that `main` stops those a failed scenario left running.
+STARTED = []
+
+
 class Daemon:
     def __init__(self, env, extra_env=None):
         self.env = env
@@ -187,6 +247,7 @@ class Daemon:
             stdout=subprocess.DEVNULL,
             stderr=open(os.path.join(env.root, "daemon.log"), "ab"),
         )
+        STARTED.append(self.proc)
         info = os.path.join(env.runtime, "instance.json")
         deadline = time.monotonic() + 30
         while True:
@@ -267,6 +328,28 @@ class Daemon:
 # ---- scenarios --------------------------------------------------------------------------------
 
 
+def fully_watched(d, registry=False):
+    """The daemon's status, after checking that every project (and, with `registry`, the session
+    registry, in a version that has one) is watched. When other programs hold the user's inotify
+    watches (`fs.inotify.max_user_watches`), the daemon polls instead: such a run measures polling,
+    not ccwm at rest, and is refused."""
+    st = d.status()
+    mon = st["monitoring"]
+    problems = []
+    if mon["polled_projects"] or mon["partial_projects"]:
+        problems.append(
+            f"{mon['polled_projects']} project(s) polled and {mon['partial_projects']} partly watched"
+        )
+    if registry and mon.get("registry_watch") is False:
+        problems.append("the session registry has no watch")
+    if problems:
+        raise RuntimeError(
+            f"{'; '.join(problems)} ({mon['watches']} watches): the user's inotify watches are "
+            "probably used up by other programs (fs.inotify.max_user_watches); free some and run again"
+        )
+    return st
+
+
 def scenario_projects_and_burst(args, base, results):
     n = args.projects
     env = Env(args.bin, os.path.join(base, f"projects-{n}"), n)
@@ -278,7 +361,7 @@ def scenario_projects_and_burst(args, base, results):
     t_scan = time.monotonic() - d.started
     quiet = wait_quiet(d.pid)
     t_quiet = time.monotonic() - d.started - 5.0  # minus the quiet window itself
-    st = d.status()
+    st = fully_watched(d)
     mem = memory_kib(d.pid)
     own, children = cpu_seconds(d.pid)
     r = {
@@ -301,13 +384,7 @@ def scenario_projects_and_burst(args, base, results):
     }
     log("projects:", r)
     if args.idle > 0:
-        c0 = sum(cpu_seconds(d.pid))
-        time.sleep(args.idle)
-        c1 = sum(cpu_seconds(d.pid))
-        r["idle_window_s"] = args.idle
-        r["idle_cpu_s"] = round(c1 - c0, 3)
-        r["idle_cpu_percent_of_one_core"] = round(100.0 * (c1 - c0) / args.idle, 4)
-        r["rss_kib_after_idle"] = memory_kib(d.pid)["VmRSS"]
+        r.update(idle_window(d.pid, args.idle, lambda: d.scans().get("scans_finished", 0)))
         log("idle:", r["idle_cpu_percent_of_one_core"], "% of one core")
     results["projects"] = r
 
@@ -604,6 +681,30 @@ class FakeClaude:
         self.proc.wait()
 
 
+def fake_session_id(k):
+    return f"{k:08x}-5e55-4000-8000-000000000000"
+
+
+def fake_claudes(env, n, cwd):
+    """`n` fake Claude Code processes, each with its registry file (state idle, in `cwd`); the
+    sessions folder is created (empty when n is 0)."""
+    sessions = os.path.join(env.claude, "sessions")
+    os.makedirs(sessions, mode=0o700)
+    script = os.path.join(env.root, "fake-claude.sh")
+    with open(script, "w") as f:
+        f.write("while :; do sleep 60; done\n")
+    fakes = []
+    try:
+        for k in range(n):
+            fakes.append(FakeClaude(script))
+            write_registry_file(sessions, fakes[-1], fake_session_id(k), cwd, "idle")
+    except BaseException:
+        for c in fakes:
+            c.kill()
+        raise
+    return sessions, fakes
+
+
 def write_registry_file(sessions, claude, sid, cwd, status):
     """A registry file as Claude Code writes it: a new file renamed over the old one."""
     rec = {
@@ -628,25 +729,18 @@ def write_registry_file(sessions, claude, sid, cwd, status):
 def scenario_registry(args, base, results):
     n = args.registry_processes
     env = Env(args.bin, os.path.join(base, "registry"), 0)
-    sessions = os.path.join(env.claude, "sessions")
-    os.makedirs(sessions, mode=0o700)
-    script = os.path.join(env.root, "fake-claude.sh")
-    with open(script, "w") as f:
-        f.write("while :; do sleep 60; done\n")
     alpha, beta = os.path.join(env.home, "dev", "alpha"), os.path.join(env.home, "dev", "beta")
-    fakes = [FakeClaude(script) for _ in range(n)]
-    sid = lambda k: f"{k:08x}-5e55-4000-8000-000000000000"
+    # Every process idle in alpha; the last one is the probe, in beta.
+    sessions, fakes = fake_claudes(env, n, alpha)
+    sid = fake_session_id
     try:
-        # Every process idle in alpha; the last one is the probe, in beta.
-        for k, c in enumerate(fakes[:-1]):
-            write_registry_file(sessions, c, sid(k), alpha, "idle")
         probe = fakes[-1]
         write_registry_file(sessions, probe, sid(n - 1), beta, "idle")
         d = Daemon(env)
         d.wait_scans(1)
         wait_quiet(d.pid, quiet_for=3.0)
         d.login()
-        r = {"processes": n, "registry_watch": d.status()["monitoring"]["registry_watch"]}
+        r = {"processes": n, "registry_watch": fully_watched(d, registry=True)["monitoring"]["registry_watch"]}
 
         def live_state(name):
             st, body = d.http("GET", "/api/v1/projects?limit=200&sort=name")
@@ -657,15 +751,8 @@ def scenario_registry(args, base, results):
         if live_state("beta") != "waiting":
             raise RuntimeError("the probe's registry file is not shown")
 
-        c0, t0 = sum(cpu_seconds(d.pid)), time.monotonic()
-        time.sleep(args.registry_idle)
-        c1, t1 = sum(cpu_seconds(d.pid)), time.monotonic()
-        mem = memory_kib(d.pid)
-        r["idle_window_s"] = round(t1 - t0, 1)
-        r["idle_cpu_s"] = round(c1 - c0, 3)
-        r["idle_cpu_percent_of_one_core"] = round(100.0 * (c1 - c0) / (t1 - t0), 4)
-        r["rss_kib"] = mem["VmRSS"]
-        r["peak_rss_kib"] = mem["VmHWM"]
+        r.update(idle_window(d.pid, args.registry_idle))
+        r["peak_rss_kib"] = memory_kib(d.pid)["VmHWM"]
 
         latencies = []
         for i in range(args.registry_changes):
@@ -705,6 +792,43 @@ def scenario_registry(args, base, results):
             c.kill()
     log("registry:", r)
     results["registry"] = r
+    if not args.keep:
+        shutil.rmtree(env.root, ignore_errors=True)
+
+
+def scenario_idle(args, base, results):
+    """Idle CPU with --projects projects (as the projects scenario) and --idle-processes fake Claude
+    Code processes with their registry files. Nothing in it needs the registry, so it measures any
+    ccwm version the same way (one without the registry ignores the files)."""
+    n, k = args.projects, args.idle_processes
+    env = Env(args.bin, os.path.join(base, f"idle-{n}-{k}"), n)
+    repos = env.flesh_out(n)
+    sessions, fakes = fake_claudes(env, k, os.path.join(env.home, "dev", "alpha"))
+    try:
+        d = Daemon(env)
+        first = d.wait_scans(1)
+        wait_quiet(d.pid)
+        st = fully_watched(d, registry=True)
+        r = {
+            "version": st.get("version"),
+            "commit": st.get("commit"),
+            "projects_created": n,
+            "git_repositories": repos,
+            "projects_found": first.get("projects_found"),
+            "claude_processes": k,
+            # null before v0.3.0
+            "registry": st.get("registry"),
+            "watches": st["monitoring"]["watches"],
+            "threads": memory_kib(d.pid)["Threads"],
+        }
+        r.update(idle_window(d.pid, args.idle, lambda: d.scans().get("scans_finished", 0)))
+        code, _ = d.stop()
+        r["exit_code"] = code
+    finally:
+        for c in fakes:
+            c.kill()
+    log(f"idle ({k} claude processes):", r)
+    results[f"idle_{k}"] = r
     if not args.keep:
         shutil.rmtree(env.root, ignore_errors=True)
 
@@ -751,6 +875,7 @@ def main():
     p.add_argument("--registry-idle", type=int, default=60, help="idle window in seconds (registry scenario)")
     p.add_argument("--registry-changes", type=int, default=40, help="changes timed (registry scenario)")
     p.add_argument("--registry-churn", type=int, default=30, help="seconds of every file rewritten each second")
+    p.add_argument("--idle-processes", type=int, default=0, help="fake Claude Code processes (idle scenario)")
     p.add_argument("--only", default="projects,burst,exhaustion,sessions,ignore,registry")
     p.add_argument("--keep", action="store_true", help="keep the synthetic environments")
     ARGS = p.parse_args()
@@ -760,16 +885,27 @@ def main():
     results = {"host": host(), "method": "real `ccwm serve --port 0` per scenario in a synthetic environment under /tmp; CPU from /proc/<pid>/stat (daemon + reaped Git children), memory from /proc/<pid>/status; daemon state over its Unix socket"}
     started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     results["started"] = started
-    if ARGS.only & {"projects", "burst"}:
-        scenario_projects_and_burst(ARGS, base, results)
-    if "exhaustion" in ARGS.only:
-        scenario_exhaustion(ARGS, base, results)
-    if "sessions" in ARGS.only:
-        scenario_sessions(ARGS, base, results)
-    if "ignore" in ARGS.only:
-        scenario_ignore(ARGS, base, results)
-    if "registry" in ARGS.only:
-        scenario_registry(ARGS, base, results)
+    try:
+        if ARGS.only & {"projects", "burst"}:
+            scenario_projects_and_burst(ARGS, base, results)
+        if "exhaustion" in ARGS.only:
+            scenario_exhaustion(ARGS, base, results)
+        if "sessions" in ARGS.only:
+            scenario_sessions(ARGS, base, results)
+        if "ignore" in ARGS.only:
+            scenario_ignore(ARGS, base, results)
+        if "registry" in ARGS.only:
+            scenario_registry(ARGS, base, results)
+        if "idle" in ARGS.only:
+            scenario_idle(ARGS, base, results)
+    except BaseException:
+        log(f"failed; the synthetic environments (daemon.log) are kept in {base}")
+        raise
+    finally:
+        for proc in STARTED:
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGTERM)
+                proc.wait(timeout=30)
     results["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     if not ARGS.keep:
         shutil.rmtree(base, ignore_errors=True)
