@@ -26,6 +26,9 @@ pub enum Request {
     HookEvent(HookRequest),
     /// The activity indicator's counters and debug log (`ccwm hooks events`).
     HooksEvents,
+    /// The session registry read now, with the processes it accepted (`ccwm doctor
+    /// --cross-check`, §22.8).
+    RegistryView,
 }
 
 impl Request {
@@ -40,6 +43,7 @@ impl Request {
             Self::DiscoveryStatus => "discovery.status",
             Self::HookEvent(_) => "hook.event",
             Self::HooksEvents => "hooks.events",
+            Self::RegistryView => "registry.view",
         }
     }
 }
@@ -65,6 +69,7 @@ pub fn parse_request(line: &str) -> Result<Request, ApiError> {
         "scan.refresh" => Ok(Request::ScanRefresh),
         "discovery.status" => Ok(Request::DiscoveryStatus),
         "hooks.events" => Ok(Request::HooksEvents),
+        "registry.view" => Ok(Request::RegistryView),
         _ => Err(bad()),
     }
 }
@@ -97,6 +102,9 @@ pub async fn dispatch(
         Request::HookEvent(request) => service.hook_event(peer_pid, request),
         Request::HooksEvents => {
             Ok(serde_json::to_value(service.hook_events()).map_err(ApiError::internal)?)
+        }
+        Request::RegistryView => {
+            Ok(serde_json::to_value(service.registry_view().await?).map_err(ApiError::internal)?)
         }
     }
 }
@@ -152,6 +160,14 @@ mod tests {
         assert_eq!(
             parse_request(r#"{"op":"hooks.events"}"#).unwrap(),
             Request::HooksEvents
+        );
+        assert_eq!(
+            parse_request(r#"{"op":"registry.view"}"#).unwrap(),
+            Request::RegistryView
+        );
+        assert!(
+            parse_request(r#"{"op":"registry.view","pid":1}"#).is_err(),
+            "no field but the op"
         );
     }
 

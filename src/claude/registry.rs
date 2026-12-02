@@ -41,7 +41,7 @@ pub const MAX_CWD_BYTES: usize = 4096;
 pub const MAX_START_AHEAD_MS: f64 = 5_000.0;
 
 /// `status`: what the process says it is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Busy,
@@ -66,7 +66,7 @@ impl Status {
 }
 
 /// `waitingFor`: what a `waiting` process waits for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitingFor {
     PermissionPrompt,
@@ -89,6 +89,41 @@ impl WaitingFor {
             "worker request" => Self::WorkerRequest,
             "sandbox request" => Self::SandboxRequest,
             _ => Self::Other,
+        }
+    }
+}
+
+/// `status` and `waitingFor` as this version understands them: `waitingFor` only of a `waiting`
+/// process. Shared by the registry and `claude agents --json` (`claude::agents`).
+pub(crate) fn state_of(
+    status: Option<&str>,
+    waiting_for: Option<&str>,
+) -> (Option<Status>, Option<WaitingFor>) {
+    let status = status.map(Status::parse);
+    let waiting_for = (status == Some(Status::Waiting))
+        .then(|| waiting_for.map(WaitingFor::parse))
+        .flatten();
+    (status, waiting_for)
+}
+
+/// What `ccwm doctor --cross-check` compares of one registered process (REQUIREMENTS.md §22.8):
+/// its pid, session id and state — never its cwd. A value this version does not know compares
+/// as `other`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Observed {
+    pub pid: u32,
+    pub session_id: String,
+    pub status: Option<Status>,
+    pub waiting_for: Option<WaitingFor>,
+}
+
+impl From<&Entry> for Observed {
+    fn from(e: &Entry) -> Self {
+        Self {
+            pid: e.pid,
+            session_id: e.session_id.clone(),
+            status: e.status,
+            waiting_for: e.waiting_for,
         }
     }
 }
@@ -282,10 +317,7 @@ fn validate(r: &Record, file_pid: u32, now_ms: f64) -> Result<Entry, Reject> {
         .started_at
         .filter(|t| *t > 0.0 && *t <= now_ms + MAX_START_AHEAD_MS)
         .ok_or(Reject::BadStart)?;
-    let status = r.status.as_deref().map(Status::parse);
-    let waiting_for = (status == Some(Status::Waiting))
-        .then(|| r.waiting_for.as_deref().map(WaitingFor::parse))
-        .flatten();
+    let (status, waiting_for) = state_of(r.status.as_deref(), r.waiting_for.as_deref());
     Ok(Entry {
         pid: file_pid,
         session_id: session_id.to_string(),

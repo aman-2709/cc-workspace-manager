@@ -1104,6 +1104,20 @@ impl Service {
         Ok(serde_json::json!({ "accepted": true }))
     }
 
+    /// `registry.view` for `ccwm doctor --cross-check` (REQUIREMENTS.md §22.8), Unix socket only:
+    /// the registry read **now** (a change in flight is not waited for by the watch's debounce),
+    /// and what it accepted. A process it opened is resolved to its project as after any read.
+    pub async fn registry_view(&self) -> Result<crate::presence::RegistryView, ApiError> {
+        let p = Arc::clone(&self.presence);
+        let resolve = tokio::task::spawn_blocking(move || p.refresh_registry())
+            .await
+            .map_err(ApiError::internal)?;
+        if resolve {
+            self.control(Control::ResolveSessions);
+        }
+        Ok(self.presence.registry_view())
+    }
+
     /// The counters and debug log of hook events (`ccwm hooks events`): names, times and session
     /// ids only.
     pub fn hook_events(&self) -> EventsView {

@@ -6,6 +6,11 @@
 //! verified Unix socket. Without a running daemon those checks say so instead of guessing; the
 //! local checks (permissions, limits, Git, the session directory, the port, systemd, lingering)
 //! run either way. Each evaluation is a pure function of what was gathered, so it is unit-tested.
+//!
+//! **The one exception to "`claude` runs only inside the daemon's sandbox"** (REQUIREMENTS.md §8,
+//! §22.8): `--cross-check`, opt-in, runs the user's own `claude agents --json` from this process,
+//! with the user's rights ([`crate::claude::agents`]), and compares it with the daemon's
+//! `registry.view`. It prints counts and per pid the names of differing fields only.
 
 use crate::client;
 use crate::config::Config;
@@ -139,6 +144,171 @@ pub fn hooks(status: Option<&Value>) -> Check {
             ),
         ),
     }
+}
+
+/// Claude Code's session registry (REQUIREMENTS.md §22.10): information only, never a failure.
+/// A narrow rule that misses a recreated folder is the "config folder" check's warning.
+pub fn registry(status: Option<&Value>) -> Check {
+    let detail = match status {
+        None => "the daemon is not running: the session registry cannot be checked".into(),
+        Some(st) => crate::cli::registry_text(&st["registry"], &Value::Null)
+            .unwrap_or_else(|| "this daemon does not report the session registry".into()),
+    };
+    check("registry", Level::Info, detail)
+}
+
+/// Why `--cross-check` compared nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CrossSkip {
+    NoDaemon,
+    /// `registry.view` failed (an older daemon, a socket error).
+    NoView(String),
+    /// The daemon has no Claude Code config directory to read a registry in.
+    NoRegistry,
+    /// The daemon reads another config directory than the `claude` of this shell would.
+    OtherConfigDir,
+    NoClaude,
+    Claude(crate::claude::agents::Failure),
+}
+
+/// What `--cross-check` found (§22.8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrossFound {
+    /// The registry's state in the daemon's last view.
+    pub state: Option<String>,
+    /// Processes in the daemon's view after `claude agents --json`.
+    pub ccwm: usize,
+    pub listing: crate::claude::agents::Listing,
+    pub result: crate::claude::agents::CrossCheck,
+}
+
+fn pids(v: &[u32]) -> String {
+    v.iter()
+        .map(|p| format!("pid {p}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `ccwm doctor --cross-check`: counts and, per pid, the names of the fields that differ —
+/// never a cwd, a name or a session id. A difference is a warning, never a failure.
+pub fn cross_check(outcome: &std::result::Result<CrossFound, CrossSkip>) -> Check {
+    const NAME: &str = "cross-check";
+    let f = match outcome {
+        Ok(f) => f,
+        Err(CrossSkip::NoDaemon) => {
+            return check(NAME, Level::Info, "the daemon is not running: nothing to compare with")
+        }
+        Err(CrossSkip::NoView(e)) => {
+            return check(NAME, Level::Warn, format!("the daemon's registry view is unavailable: {e}"))
+                .fix("a daemon older than this ccwm: `ccwm restart`")
+        }
+        Err(CrossSkip::NoRegistry) => {
+            return check(NAME, Level::Info, "the daemon reads no Claude Code config directory: nothing to compare")
+        }
+        Err(CrossSkip::OtherConfigDir) => {
+            return check(
+                NAME,
+                Level::Warn,
+                "the daemon reads another Claude Code config directory than `claude` in this shell would: not compared",
+            )
+            .fix("compare CLAUDE_CONFIG_DIR here with the service's (`systemctl --user show-environment`)")
+        }
+        Err(CrossSkip::NoClaude) => {
+            return check(NAME, Level::Warn, "no `claude` on this shell's PATH: `claude agents --json` was not run")
+        }
+        Err(CrossSkip::Claude(e)) => {
+            return check(NAME, Level::Warn, format!("`claude agents --json` gave nothing to compare: {e}"))
+        }
+    };
+    let r = &f.result;
+    let mut parts = vec![format!(
+        "`claude agents --json` lists {} session(s), ccwm's registry view {}: {} agree",
+        f.listing.sessions.len(),
+        f.ccwm,
+        r.agree
+    )];
+    if f.state.as_deref() != Some("recognized") {
+        parts.insert(
+            0,
+            format!("registry {}", f.state.as_deref().unwrap_or("not read")),
+        );
+    }
+    if !r.differ.is_empty() {
+        let each: Vec<String> = r
+            .differ
+            .iter()
+            .map(|(pid, fields)| format!("pid {pid} ({})", fields.join(", ")))
+            .collect();
+        parts.push(format!("differ: {}", each.join(", ")));
+    }
+    for (list, words) in [
+        (&r.only_in_claude, "only in claude agents"),
+        (&r.only_in_ccwm, "only in ccwm"),
+        (&r.changed_during, "changed during the check (not compared)"),
+        (
+            &f.listing.duplicates,
+            "listed twice by claude agents (not compared)",
+        ),
+    ] {
+        if !list.is_empty() {
+            parts.push(format!("{words}: {}", pids(list)));
+        }
+    }
+    if f.listing.without_pid > 0 {
+        parts.push(format!(
+            "{} without a pid (background jobs, not compared)",
+            f.listing.without_pid
+        ));
+    }
+    if f.listing.malformed > 0 {
+        parts.push(format!(
+            "{} malformed entr(ies) skipped",
+            f.listing.malformed
+        ));
+    }
+    let disagree =
+        !r.differ.is_empty() || !r.only_in_claude.is_empty() || !r.only_in_ccwm.is_empty();
+    let level = if disagree { Level::Warn } else { Level::Ok };
+    check(NAME, level, parts.join("; "))
+}
+
+/// Gather `--cross-check` (§22.8): the daemon's registry view (a fresh read), the user's own
+/// `claude agents --json` (this process, outside the daemon's sandbox), the view again.
+/// `config_dir` is the Claude Code config directory `claude` here would use.
+fn gather_cross_check(
+    call: &dyn Fn(&str) -> Result<Value>,
+    daemon_running: bool,
+    config_dir: &Path,
+) -> std::result::Result<CrossFound, CrossSkip> {
+    use crate::claude::agents;
+    use crate::claude::registry::Observed;
+    if !daemon_running {
+        return Err(CrossSkip::NoDaemon);
+    }
+    let view = || -> std::result::Result<(Value, Vec<Observed>), CrossSkip> {
+        let v = call("registry.view").map_err(|e| CrossSkip::NoView(e.to_string()))?;
+        let entries = serde_json::from_value(v["entries"].clone())
+            .map_err(|_| CrossSkip::NoView("unrecognised answer".into()))?;
+        Ok((v, entries))
+    };
+    let (first, before) = view()?;
+    let Some(daemon_dir) = first["config_dir"].as_str() else {
+        return Err(CrossSkip::NoRegistry);
+    };
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if canon(Path::new(daemon_dir)) != canon(config_dir) {
+        return Err(CrossSkip::OtherConfigDir);
+    }
+    let path = std::env::var_os("PATH");
+    let program = paths::find_executable("claude", path.as_deref()).ok_or(CrossSkip::NoClaude)?;
+    let listing = agents::list(&program).map_err(CrossSkip::Claude)?;
+    let (last, after) = view()?;
+    Ok(CrossFound {
+        state: last["status"]["state"].as_str().map(str::to_string),
+        ccwm: after.len(),
+        result: agents::compare(&before, &listing, &after),
+        listing,
+    })
 }
 
 /// How much of Claude Code's config directory the daemon may read (REQUIREMENTS.md §22.9), and
@@ -602,7 +772,7 @@ fn session_dir_state(dir: &Path) -> SessionDir {
 }
 
 /// Gather everything and evaluate it.
-pub fn checks() -> Result<Vec<Check>> {
+pub fn checks(cross: bool) -> Result<Vec<Check>> {
     let uid = nix::unistd::geteuid().as_raw();
     let home = current_home(uid)?;
     let env = EnvVars::from_process();
@@ -694,8 +864,17 @@ pub fn checks() -> Result<Vec<Check>> {
         &session_dir_state(&session_dir),
         discovery.as_ref(),
     ));
+    out.push(registry(status.as_ref()));
     out.push(hooks(status.as_ref().and_then(|s| s.get("hooks"))));
     out.push(config_dir(status.as_ref()));
+    if cross {
+        // `claude` uses its environment's config directory, never ccwm's `sessions.dir`.
+        out.push(cross_check(&gather_cross_check(
+            &call,
+            status.is_some(),
+            &paths::session_dir(&env, &home),
+        )));
+    }
 
     let mut entries: Vec<Entry> = dirs.all().iter().map(|d| entry(d, &owner)).collect();
     for f in [
@@ -716,8 +895,9 @@ pub fn checks() -> Result<Vec<Check>> {
     Ok(out)
 }
 
-pub fn run() -> Result<()> {
-    let checks = checks()?;
+/// `cross`: also run `--cross-check` (§22.8).
+pub fn run(cross: bool) -> Result<()> {
+    let checks = checks(cross)?;
     crate::cli::out!("{}", format(&checks));
     let failed = checks.iter().filter(|c| c.level == Level::Fail).count();
     if failed > 0 {
@@ -794,6 +974,179 @@ mod tests {
         assert_eq!(missed.level, Level::Warn);
         assert!(missed.detail.contains("restart ccwm"), "{}", missed.detail);
         assert_eq!(missed.fix.as_deref(), Some("`ccwm restart`"));
+    }
+
+    #[test]
+    fn the_registry_line_is_information_only() {
+        assert_eq!(registry(None).level, Level::Info);
+        assert!(registry(None).detail.contains("not running"));
+        let old = registry(Some(&json!({})));
+        assert_eq!(
+            (old.level, old.detail.as_str()),
+            (
+                Level::Info,
+                "this daemon does not report the session registry"
+            )
+        );
+        for (state, starts) in [
+            ("recognized", "recognized, 2 file(s): 2 accepted"),
+            ("absent", "absent (no sessions folder"),
+            (
+                "unreadable",
+                "UNREADABLE (Claude Code's sessions folder cannot be read",
+            ),
+        ] {
+            let c = registry(Some(&json!({
+                "registry": {"state": state, "files": 2, "accepted": 2, "rejected": {}},
+                "sandbox": {"config_dir": {"rule": "narrow"}},
+            })));
+            assert_eq!(
+                c.level,
+                Level::Info,
+                "{state}: never a failure, never a warning"
+            );
+            assert!(c.detail.starts_with(starts), "{state}: {}", c.detail);
+            assert!(
+                !c.detail.contains("restart"),
+                "the config folder check says that: {}",
+                c.detail
+            );
+        }
+    }
+
+    fn found(
+        state: &str,
+        ccwm: usize,
+        sessions: usize,
+        result: crate::claude::agents::CrossCheck,
+    ) -> CrossFound {
+        let observed = |pid| crate::claude::registry::Observed {
+            pid,
+            session_id: "0b7c1f6e-3d2a-4c5b-9e8f-1a2b3c4d5e6f".into(),
+            status: None,
+            waiting_for: None,
+        };
+        CrossFound {
+            state: Some(state.into()),
+            ccwm,
+            listing: crate::claude::agents::Listing {
+                sessions: (1..=u32::try_from(sessions).unwrap())
+                    .map(observed)
+                    .collect(),
+                ..Default::default()
+            },
+            result,
+        }
+    }
+
+    #[test]
+    fn the_cross_check_prints_counts_and_field_names_only() {
+        use crate::claude::agents::{CrossCheck, Failure, Listing};
+        let agree = cross_check(&Ok(found(
+            "recognized",
+            2,
+            2,
+            CrossCheck {
+                agree: 2,
+                ..Default::default()
+            },
+        )));
+        assert_eq!(agree.level, Level::Ok);
+        assert_eq!(
+            agree.detail,
+            "`claude agents --json` lists 2 session(s), ccwm's registry view 2: 2 agree"
+        );
+
+        let mut f = found(
+            "recognized",
+            3,
+            3,
+            CrossCheck {
+                agree: 1,
+                differ: vec![(42, vec!["status", "waitingFor"])],
+                only_in_claude: vec![5],
+                only_in_ccwm: vec![4, 7],
+                changed_during: vec![6],
+            },
+        );
+        f.listing = Listing {
+            duplicates: vec![9],
+            without_pid: 2,
+            malformed: 1,
+            ..f.listing
+        };
+        let c = cross_check(&Ok(f));
+        assert_eq!(
+            c.level,
+            Level::Warn,
+            "a difference is a warning, never a failure"
+        );
+        assert_eq!(
+            c.detail,
+            "`claude agents --json` lists 3 session(s), ccwm's registry view 3: 1 agree; differ: pid 42 (status, waitingFor); only in claude agents: pid 5; only in ccwm: pid 4, pid 7; changed during the check (not compared): pid 6; listed twice by claude agents (not compared): pid 9; 2 without a pid (background jobs, not compared); 1 malformed entr(ies) skipped"
+        );
+        assert!(!c.detail.contains("0b7c1f6e"), "never a session id");
+
+        // Only what changed during the check: no disagreement.
+        let moving = cross_check(&Ok(found(
+            "recognized",
+            1,
+            1,
+            CrossCheck {
+                changed_during: vec![3],
+                ..Default::default()
+            },
+        )));
+        assert_eq!(moving.level, Level::Ok);
+        let absent = cross_check(&Ok(found(
+            "absent",
+            0,
+            1,
+            CrossCheck {
+                only_in_claude: vec![1],
+                ..Default::default()
+            },
+        )));
+        assert!(
+            absent.detail.starts_with("registry absent; "),
+            "{}",
+            absent.detail
+        );
+        assert_eq!(absent.level, Level::Warn);
+
+        for (skip, level, part) in [
+            (CrossSkip::NoDaemon, Level::Info, "not running"),
+            (
+                CrossSkip::NoView("unknown or malformed request".into()),
+                Level::Warn,
+                "registry view is unavailable",
+            ),
+            (
+                CrossSkip::NoRegistry,
+                Level::Info,
+                "no Claude Code config directory",
+            ),
+            (
+                CrossSkip::OtherConfigDir,
+                Level::Warn,
+                "another Claude Code config directory",
+            ),
+            (
+                CrossSkip::NoClaude,
+                Level::Warn,
+                "no `claude` on this shell's PATH",
+            ),
+            (
+                CrossSkip::Claude(Failure::TimedOut),
+                Level::Warn,
+                "within 10 s",
+            ),
+        ] {
+            let c = cross_check(&Err(skip.clone()));
+            assert_eq!(c.level, level, "{skip:?}");
+            assert!(c.detail.contains(part), "{skip:?}: {}", c.detail);
+            assert_ne!(c.level, Level::Fail);
+        }
     }
 
     #[test]

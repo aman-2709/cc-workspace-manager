@@ -554,3 +554,197 @@ fn the_registry_wins_over_hooks_and_hooks_take_over_when_its_file_goes() {
     wait_live(&d, &token, "alpha", None, Duration::from_secs(8));
     assert_eq!(d.stop().0, Some(0));
 }
+
+/// A stand-in `claude` for `ccwm doctor --cross-check`, first on the CLI's `PATH` (never the real
+/// one): it records its arguments and prints `<dir>/agents.json`.
+struct FakeAgents {
+    dir: PathBuf,
+}
+
+impl FakeAgents {
+    fn new(env: &SynthEnv) -> Self {
+        let dir = env.root.join("agents-bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        common::write_executable(
+            &dir.join("claude"),
+            &format!(
+                "#!/bin/sh\nprintf '%s ' \"$@\" >> '{0}/calls'\necho >> '{0}/calls'\ncat '{0}/agents.json'\n",
+                dir.display()
+            ),
+        );
+        Self { dir }
+    }
+
+    fn lists(&self, json: &str) {
+        std::fs::write(self.dir.join("agents.json"), json).unwrap();
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.dir.join("calls")).unwrap_or_default()
+    }
+
+    /// `ccwm doctor [--cross-check]` with this `claude` first on `PATH`; the cross-check line.
+    fn doctor(
+        &self,
+        env: &SynthEnv,
+        cross: bool,
+        extra_env: &[(&str, &Path)],
+    ) -> (String, Option<String>) {
+        let mut c = common::daemon::command(env);
+        c.env("PATH", format!("{}:/usr/bin:/bin", self.dir.display()))
+            .arg("doctor");
+        if cross {
+            c.arg("--cross-check");
+        }
+        for (k, v) in extra_env {
+            c.env(k, v);
+        }
+        let out = c.output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let line = text
+            .lines()
+            .find(|l| l.contains("] cross-check: "))
+            .map(str::to_string);
+        (text, line)
+    }
+}
+
+/// `claude agents --json` lists the processes of a running Claude Code; its fields beyond pid,
+/// session id and state (cwd, name, …) carry canaries that must not be printed.
+fn agents_entry(pid: u32, sid: &str, status: &str, waiting_for: Option<&str>) -> String {
+    let wf = waiting_for.map_or(String::new(), |w| format!(r#","waitingFor":"{w}""#));
+    format!(
+        r#"{{"pid":{pid},"cwd":"/SYNTHETIC-CWD-CANARY","kind":"interactive","startedAt":1,"sessionId":"{sid}","name":"SYNTHETIC-NAME-CANARY","status":"{status}"{wf}}}"#
+    )
+}
+
+/// REQUIREMENTS.md §22.8: `ccwm doctor --cross-check` runs the user's own `claude agents --json`
+/// (here a stand-in, from the CLI, never the daemon) and compares it with the daemon's registry
+/// view: counts and, per pid, the names of the fields that differ — never a cwd, a name or a
+/// session id. Without the flag, `claude agents` never runs; with another config directory in
+/// the shell than the daemon's, nothing is compared.
+#[test]
+fn the_cross_check_compares_claude_agents_with_the_registry_and_prints_no_content() {
+    let t = common::tempdir();
+    let (env, reg, d, token) = start(&t, true);
+    let (alpha, beta) = (env.home.join("dev/alpha"), env.home.join("dev/beta"));
+    let a = StepClaude::start(&env, "a", &[]);
+    let b = StepClaude::start(&env, "b", &[]);
+    reg.write(&file(a.pid(), SID, &alpha, "busy"));
+    reg.write(&File {
+        waiting_for: Some("permission prompt"),
+        ..file(b.pid(), SID2, &beta, "waiting")
+    });
+    wait_live(
+        &d,
+        &token,
+        "beta",
+        Some(("needs_approval", "reported")),
+        LIVE_WITHIN,
+    );
+    let fake = FakeAgents::new(&env);
+    let background = r#"{"id":"SYNTHETIC-JOB-CANARY","cwd":"/SYNTHETIC-CWD-CANARY","kind":"background","state":"done"}"#;
+
+    // The doctor's registry line, and no cross-check without the flag (`claude` is not run).
+    let (text, line) = fake.doctor(&env, false, &[]);
+    assert!(line.is_none(), "{text}");
+    assert!(
+        text.contains("  [info] registry: recognized, 2 file(s): 2 accepted; read "),
+        "{text}"
+    );
+    assert_eq!(
+        fake.calls(),
+        "",
+        "claude agents runs only with --cross-check"
+    );
+
+    // Agreement.
+    fake.lists(&format!(
+        "[{},{},{background}]",
+        agents_entry(a.pid(), SID, "busy", None),
+        agents_entry(b.pid(), SID2, "waiting", Some("permission prompt")),
+    ));
+    let (text, line) = fake.doctor(&env, true, &[]);
+    assert_eq!(
+        line.as_deref(),
+        Some("  [  ok] cross-check: `claude agents --json` lists 2 session(s), ccwm's registry view 2: 2 agree; 1 without a pid (background jobs, not compared)"),
+        "{text}"
+    );
+    assert_eq!(
+        fake.calls(),
+        "agents --json \n",
+        "run once, with exactly these arguments"
+    );
+
+    // Disagreement: another state, another session, a process ccwm does not know.
+    fake.lists(&format!(
+        "[{},{},{}]",
+        agents_entry(a.pid(), SID3, "idle", None),
+        agents_entry(b.pid(), SID2, "waiting", Some("input needed")),
+        agents_entry(4_000_000, SID, "busy", None),
+    ));
+    let (text, line) = fake.doctor(&env, true, &[]);
+    // The differing pids in the order the doctor prints them (by pid).
+    let mut differ = [(a.pid(), "sessionId, status"), (b.pid(), "waitingFor")];
+    differ.sort_unstable();
+    let differ: Vec<String> = differ
+        .iter()
+        .map(|(pid, fields)| format!("pid {pid} ({fields})"))
+        .collect();
+    assert_eq!(
+        line.as_deref(),
+        Some(
+            format!(
+                "  [warn] cross-check: `claude agents --json` lists 3 session(s), ccwm's registry view 2: 0 agree; differ: {}; only in claude agents: pid 4000000",
+                differ.join(", ")
+            )
+            .as_str()
+        ),
+        "{text}"
+    );
+    for leak in [
+        SID,
+        SID2,
+        SID3,
+        "SYNTHETIC-CWD-CANARY",
+        alpha.to_str().unwrap(),
+    ]
+    .iter()
+    .chain(CANARIES.iter())
+    {
+        assert!(
+            !text.contains(leak),
+            "{leak} in the doctor's output:\n{text}"
+        );
+    }
+
+    // A shell whose `claude` uses another config directory than the daemon: not compared, and
+    // `claude agents` not run.
+    let calls = fake.calls();
+    let other = env.root.join("other-claude");
+    std::fs::create_dir_all(&other).unwrap();
+    let (text, line) = fake.doctor(&env, true, &[("CLAUDE_CONFIG_DIR", &other)]);
+    assert!(
+        line.as_deref().is_some_and(|l| l.starts_with(
+            "  [warn] cross-check: the daemon reads another Claude Code config directory"
+        )),
+        "{text}"
+    );
+    assert_eq!(fake.calls(), calls, "not run");
+
+    // A `claude` that fails: said, never a failure of the doctor.
+    std::fs::write(
+        fake.dir.join("agents.json"),
+        "SYNTHETIC-NAME-CANARY is not json",
+    )
+    .unwrap();
+    let (text, line) = fake.doctor(&env, true, &[]);
+    assert_eq!(
+        line.as_deref(),
+        Some("  [warn] cross-check: `claude agents --json` gave nothing to compare: its output is not JSON"),
+        "{text}"
+    );
+    assert!(!text.contains("SYNTHETIC-NAME-CANARY"), "{text}");
+    drop((a, b));
+    assert_eq!(d.stop().0, Some(0));
+}

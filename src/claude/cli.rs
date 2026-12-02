@@ -17,7 +17,7 @@ const MAX_OUTPUT: usize = 1024 * 1024;
 const MAX_VERSION_CHARS: usize = 100;
 /// Best-effort requests to Claude Code not to update itself or send anything while it only
 /// prints its version and help (any TCP connect is denied by the sandbox anyway).
-const QUIET_ENV: [(&str, &str); 4] = [
+pub(crate) const QUIET_ENV: [(&str, &str); 4] = [
     ("DISABLE_AUTOUPDATER", "1"),
     ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
     ("DISABLE_TELEMETRY", "1"),

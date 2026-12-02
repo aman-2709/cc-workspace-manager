@@ -82,6 +82,15 @@ pub struct RegistryStatus {
     pub last_read_at: Option<i64>,
 }
 
+/// `registry.view` (§22.8): the last read and the processes it accepted. Never over HTTP.
+#[derive(Debug, Clone, Serialize)]
+pub struct RegistryView {
+    pub status: RegistryStatus,
+    /// The Claude Code config directory the registry is read in; `None` without one.
+    pub config_dir: Option<std::path::PathBuf>,
+    pub entries: Vec<registry::Observed>,
+}
+
 /// What an accepted event asks of the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reported {
@@ -102,7 +111,10 @@ pub struct Presence {
     notifier: Notifier,
     /// Claude Code's session registry, when there is a config directory to read it in.
     registry: Option<Mutex<registry::Reader>>,
-    registry_status: Mutex<RegistryStatus>,
+    /// The config directory `registry` reads (for `registry.view`).
+    registry_config_dir: Option<std::path::PathBuf>,
+    /// The last read: its counts, and what it accepted (for `ccwm doctor --cross-check`).
+    registry_read: Mutex<(RegistryStatus, Vec<registry::Observed>)>,
     /// `indicator.show_noninteractive` (§21.8, O17), live.
     show_noninteractive: AtomicBool,
     /// `indicator.live_first` (§21.8): projects with an open session lead the listing. Live.
@@ -134,7 +146,8 @@ impl Presence {
             clock,
             notifier,
             registry: None,
-            registry_status: Mutex::new(RegistryStatus::default()),
+            registry_config_dir: None,
+            registry_read: Mutex::new((RegistryStatus::default(), Vec::new())),
             show_noninteractive: AtomicBool::new(false),
             live_first: AtomicBool::new(true),
         }
@@ -145,6 +158,7 @@ impl Presence {
     #[must_use]
     pub fn with_registry(mut self, config_dir: &std::path::Path, owner: u32) -> Self {
         self.registry = Some(Mutex::new(registry::Reader::new(config_dir, owner)));
+        self.registry_config_dir = Some(config_dir.to_path_buf());
         self
     }
 
@@ -395,6 +409,7 @@ impl Presence {
             *status.rejected.entry(reason.as_str()).or_default() += n;
         }
         let mut items = Vec::with_capacity(pass.entries.len());
+        let mut observed = Vec::with_capacity(pass.entries.len());
         for entry in &pass.entries {
             match self
                 .proc
@@ -405,15 +420,13 @@ impl Presence {
                         status.fallback_start_checks += 1;
                     }
                     items.push(RegItem::new(found, entry));
+                    observed.push(registry::Observed::from(entry));
                 }
                 Err(r) => *status.rejected.entry(r.as_str()).or_default() += 1,
             }
         }
         status.accepted = u32::try_from(items.len()).unwrap_or(u32::MAX);
-        *self
-            .registry_status
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = status;
+        *self.registry_read.lock().unwrap_or_else(|e| e.into_inner()) = (status, observed);
         let applied = self
             .store()
             .apply_registry(items, at_ms, |id| self.proc.alive(id));
@@ -426,10 +439,26 @@ impl Presence {
 
     /// The registry's last read, for `/service/status`, `ccwm status` and `ccwm doctor`.
     pub fn registry_status(&self) -> RegistryStatus {
-        self.registry_status
+        self.registry_read
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .0
             .clone()
+    }
+
+    /// The registry's last read with what it accepted, for `ccwm doctor --cross-check` over the
+    /// Unix socket only (§22.8): pids, session ids and states, and the config directory read.
+    pub fn registry_view(&self) -> RegistryView {
+        let (status, entries) = self
+            .registry_read
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        RegistryView {
+            status,
+            config_dir: self.registry_config_dir.clone(),
+            entries,
+        }
     }
 
     /// Start a project resolution: its sequence number and the open processes to resolve,
@@ -1346,6 +1375,26 @@ mod tests {
             e.rows().await.is_empty(),
             "registry-only processes are not persisted"
         );
+        // `registry.view` (§22.8): the accepted processes only, with the state as read, and
+        // the directory read; its counts are the status's.
+        let view = p.registry_view();
+        assert_eq!(view.status, p.registry_status());
+        assert_eq!(view.config_dir.as_deref(), Some(reg.0.path()));
+        let mut seen: Vec<(u32, &str, Option<registry::Status>)> = view
+            .entries
+            .iter()
+            .map(|o| (o.pid, o.session_id.as_str(), o.status))
+            .collect();
+        seen.sort_unstable_by_key(|v| v.0);
+        assert_eq!(
+            seen,
+            [
+                (100, A, Some(registry::Status::Busy)),
+                (110, B, Some(registry::Status::Idle))
+            ]
+        );
+        let json = serde_json::to_string(&view).unwrap();
+        assert!(!json.contains("CANARY"), "no cwd or name: {json}");
         assert_eq!(
             e.outcomes_of(&p),
             ["registry: opened: working", "registry: opened: waiting"]

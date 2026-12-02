@@ -93,7 +93,14 @@ pub enum Command {
     /// Restart the ccwm.service user unit (`systemctl --user restart`).
     Restart,
     /// Check the installation and the running daemon; suggests fixes, never applies them.
-    Doctor,
+    Doctor {
+        /// Also run your own `claude agents --json` once and compare it with the daemon's view of
+        /// Claude Code's session registry (pids, session ids, states; prints counts and field
+        /// names only). It runs here, with your rights, outside the daemon's sandbox; whether it
+        /// writes anything under Claude Code's config directory has not been verified.
+        #[arg(long)]
+        cross_check: bool,
+    },
     /// Install or remove the systemd user unit.
     Service {
         #[command(subcommand)]
@@ -167,7 +174,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Start => unit_command("start"),
         Command::Stop => unit_command("stop"),
         Command::Restart => unit_command("restart"),
-        Command::Doctor => crate::doctor::run(),
+        Command::Doctor { cross_check } => crate::doctor::run(cross_check),
         Command::Service {
             action: ServiceAction::Install,
         } => service_install(),
@@ -766,21 +773,27 @@ pub fn format_config_dir(c: &serde_json::Value) -> String {
 /// found, counts only; `config_dir` is the sandbox's `config_dir` (an unreadable registry under
 /// a narrow rule asks for a restart). Nothing from a daemon that does not report it.
 pub fn format_registry(r: &serde_json::Value, config_dir: &serde_json::Value) -> String {
+    registry_text(r, config_dir).map_or_else(String::new, |t| format!("  registry: {t}\n"))
+}
+
+/// The registry's state in words, shared by `ccwm status` and `ccwm doctor`; `None` from a
+/// daemon that does not report it.
+pub fn registry_text(r: &serde_json::Value, config_dir: &serde_json::Value) -> Option<String> {
     if !r.is_object() {
-        return String::new();
+        return None;
     }
     let n = |k: &str| count(r, k);
     let read = when(r, "/last_read_at");
     if registry_needs_restart(r, config_dir) {
-        return format!("  registry: {REGISTRY_RESTART} (tried {read})\n");
+        return Some(format!("{REGISTRY_RESTART} (tried {read})"));
     }
-    match r.get("state").and_then(serde_json::Value::as_str) {
-        None => "  registry: not read yet\n".into(),
+    Some(match r.get("state").and_then(serde_json::Value::as_str) {
+        None => "not read yet".into(),
         Some("absent") => format!(
-            "  registry: absent (no sessions folder in Claude Code's config directory: hooks and session files only; looked {read})\n"
+            "absent (no sessions folder in Claude Code's config directory: hooks and session files only; looked {read})"
         ),
         Some("unreadable") => format!(
-            "  registry: UNREADABLE (Claude Code's sessions folder cannot be read: hooks and session files only; tried {read})\n"
+            "UNREADABLE (Claude Code's sessions folder cannot be read: hooks and session files only; tried {read})"
         ),
         Some(state) => {
             let mut parts = vec![format!("{} accepted", n("accepted"))];
@@ -806,12 +819,12 @@ pub fn format_registry(r: &serde_json::Value, config_dir: &serde_json::Value) ->
                 }
             }
             format!(
-                "  registry: {state}, {} file(s): {}; read {read}\n",
+                "{state}, {} file(s): {}; read {read}",
                 n("files"),
                 parts.join(", ")
             )
         }
-    }
+    })
 }
 
 /// The hook line of `ccwm status` (§21.10): the fallback when the registry says nothing about a

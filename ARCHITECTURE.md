@@ -2217,10 +2217,31 @@ to screen's own expansion and started a plain `claude` that was ended at its tru
   decision, the report claim, the status and doctor texts, the privacy stripper (`tests/sessions_api.rs`), and
   `tests/registry.rs` (the synthetic config directory lies outside home: a daemon started without `sessions/` is
   broad and sees a recreated one; after a restart it is narrow, a recreated one shows the restart hint in
-  `ccwm status` and `ccwm doctor`, and the restart reads it). **A4 not yet run:** whether Claude Code itself
-  removes an empty `sessions/` needs an `strace` of the real `claude` with a synthetic HOME, which waits for the
-  maintainer's permission; if it does, a narrow daemon would need a restart after every such removal (see the
-  step 8 review).
+  `ccwm status` and `ccwm doctor`, and the restart reads it). **A4 (decided at the step 8 review):** no `strace`
+  of the real binary; the maintainer checks by hand whether `sessions/` survives with no Claude Code running. If
+  Claude Code removes it, a narrow daemon would need a restart after every removal, and the design is revisited.
+- **Step 9 (`ccwm doctor`, 2026-12-01):** `doctor::registry` (information only: `cli::registry_text`, the text of
+  `ccwm status`'s line, split out of `format_registry`; the narrow-rule restart stays the "config folder" check's
+  warning). `--cross-check` (`Command::Doctor { cross_check }`): `doctor::gather_cross_check` asks the daemon for
+  `registry.view`, compares the config directory it reads with the one `claude` here would use
+  (`paths::session_dir` of the CLI's environment, never ccwm's `sessions.dir`; canonical; another one ⇒
+  `CrossSkip::OtherConfigDir`, nothing run), finds `claude` on the CLI's own `PATH`, runs
+  `claude::agents::list`, asks for the view again and compares (`agents::compare`); `doctor::cross_check` formats
+  it (pure). The daemon: `Service::registry_view` runs `Presence::refresh_registry` on the blocking pool (then
+  `Control::ResolveSessions` when it opened a process, as after any read) and answers `Presence::registry_view`:
+  the last read's `RegistryStatus`, the config directory, and `registry::Observed` (pid, session id, status,
+  waitingFor) of every accepted file — stored with the status under one lock (`Presence::registry_read`), so the
+  counts and the entries are of the same read. `claude::agents`: `list`/`list_with` (`sandbox::child_command`,
+  `claude/cli.rs`'s `QUIET_ENV`, `current_dir("/")`, `git::run::run`: 10 s, 4 MiB, stdin closed, the process
+  group killed at the end); `parse` reads a top-level array of anything (`Item`: an object becomes the allowlisted
+  `Record` — `pid` (present or not), `sessionId`, `status`, `waitingFor` — anything else is consumed and counted
+  `malformed`); `state_of` (shared with the registry's `validate`) keeps `waitingFor` of a `waiting` process only.
+  Tests: unit (parse, the undecoded fields with invalid UTF-8, duplicates, every failure against stand-in programs,
+  compare, the doctor texts, `registry.view` in presence and the protocol) and
+  `tests/registry.rs::the_cross_check_compares_claude_agents_with_the_registry_and_prints_no_content` (real daemon,
+  fake processes and registry files, a stand-in `claude` first on the CLI's `PATH`: no run without the flag, agree,
+  differ, another config directory, output not JSON; no session id, cwd, name or canary printed). **A5 not run**
+  (the real `claude` under `strace`): `--help` and SECURITY.md say it is not verified.
 - **Downgrade (A2), what was run:** `ccwm-synth` environment under `/tmp`, this build's daemon started and
   stopped (database at schema 8), then a v0.2.2 build (from `git archive v0.2.2`, built under `/tmp`) started on
   it with `PATH=/usr/bin:/bin`: exit status 1, `ccwm: database schema version 8 is newer than this ccwm supports

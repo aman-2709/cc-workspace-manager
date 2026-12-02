@@ -463,8 +463,9 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   `ccwm status` and `ccwm doctor` (the root hidden in privacy mode); a recreated `sessions/` under the narrow rule
   reported "unreadable — restart ccwm"; `tests/sandbox.rs` (real policy, real reader). Open: the A4 `strace` of the
   real `claude` (synthetic HOME), waiting for permission. **→ Maintainer review.**
-- [ ] **Step 9 — doctor:** the registry line; `--cross-check` (CLI-side `claude agents --json`, the `registry.view`
-  socket op); the strace check of its writes (A5)
+- [x] **Step 9 — doctor:** the registry line; `--cross-check` (CLI-side `claude agents --json`, the `registry.view`
+  socket op, a fresh read before and after; counts and field names only); tests against a stand-in `claude`.
+  Open: the strace check of its writes (A5) runs the real `claude` — waiting for the maintainer's go-ahead
 - [ ] **Step 10 — docs and release prep:** `docs/live-sessions.md` (was `session-hooks.md`), how-it-works, user
   guide, troubleshooting, README, benchmarks; CHANGELOG 0.3.0 (with the downgrade note); version 0.3.0;
   ARCHITECTURE.md §13 "what was run". **→ Maintainer review**, then a fresh structure-only snapshot
