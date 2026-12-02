@@ -103,7 +103,8 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
         return Err(Error::new(format!(
             "database schema version {current} is newer than this ccwm supports ({}); refusing to open it",
             MIGRATIONS.len()
-        )));
+        ))
+        .with_exit_code(crate::error::EXIT_SCHEMA_NEWER));
     }
     for (idx, m) in MIGRATIONS.iter().enumerate().skip(current) {
         let tx = conn
@@ -241,8 +242,9 @@ mod tests {
         let conn = Connection::open(&path).unwrap();
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
-        let err = open_writer_connection(&path).unwrap_err().to_string();
-        assert!(err.contains("newer"), "{err}");
+        let err = open_writer_connection(&path).unwrap_err();
+        assert!(err.to_string().contains("newer"), "{err}");
+        assert_eq!(err.exit_code(), crate::error::EXIT_SCHEMA_NEWER);
     }
 
     #[test]

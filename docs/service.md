@@ -65,8 +65,9 @@ SIGTERM and SIGINT shut it down gracefully, flushing the database and closing th
 |---|---|---|
 | 0 | clean shutdown | — |
 | 1 | any other error (the message says which) | restarted after 5 s (`Restart=on-failure`) |
-| 10 | the port is used by another process | **not** restarted (`RestartPreventExitStatus=10 11`) |
+| 10 | the port is used by another process | **not** restarted (`RestartPreventExitStatus=10 11 12`) |
 | 11 | another ccwm daemon holds the instance lock | **not** restarted |
+| 12 | the database was written by a newer ccwm (a downgrade; v0.3.0 and later) | **not** restarted — see [troubleshooting.md](troubleshooting.md#database-from-a-newer-ccwm) |
 
 ccwm never picks another port on its own. See [troubleshooting.md](troubleshooting.md#port-already-in-use).
 
@@ -102,7 +103,7 @@ ExecStart=%h/.local/bin/ccwm serve
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
 RestartSec=5
-RestartPreventExitStatus=10 11
+RestartPreventExitStatus=10 11 12
 TimeoutStopSec=10
 MemoryMax=2G
 MemorySwapMax=0

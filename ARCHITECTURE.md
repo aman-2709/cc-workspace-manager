@@ -34,7 +34,7 @@ Modules appear in the milestone that needs them; none are pre-created empty.
 src/
   main.rs         # parse args; refuse root; apply Landlock BEFORE any thread is spawned; build runtime; map errors -> exit codes
   lib.rs
-  error.rs        # errors + exit codes (EXIT_OK 0, EXIT_ERROR 1; M4: EXIT_PORT_IN_USE 10, EXIT_ALREADY_RUNNING 11)
+  error.rs        # errors + exit codes (EXIT_OK 0, EXIT_ERROR 1; M4: EXIT_PORT_IN_USE 10, EXIT_ALREADY_RUNNING 11; v0.3: EXIT_SCHEMA_NEWER 12)
   cli.rs          # clap definitions (+ unofficial notice in --help)
   client.rs       # M1: `open` -> Unix-socket client (peer verification, JSON lines). No HTTP client.
   paths.rs        # M1: Dirs{config,data,state,runtime}; XDG + fallbacks; 0700 creation + owner/mode verification; home = owned `$HOME`, else passwd;
@@ -950,7 +950,7 @@ backports); the CVE-2022-23521 overflow itself (the guard refuses before Git rea
 ## 13. systemd user unit — verified (systemd 255)
 
 **M4 (real daemon, synthetic env, transient user units via `systemd-run --user`):** with `Type=exec`,
-`Restart=on-failure`, `RestartSec=5`, `RestartPreventExitStatus=10 11`, `TimeoutStopSec=10`, `UMask=0077`, `Nice=10`,
+`Restart=on-failure`, `RestartSec=5`, `RestartPreventExitStatus=10 11 12` (12 since v0.3), `TimeoutStopSec=10`, `UMask=0077`, `Nice=10`,
 `IOSchedulingClass=idle`, `NoNewPrivileges`, `LockPersonality`, `RestrictRealtime`, `RestrictSUIDSGID`,
 `RestrictNamespaces`, `SystemCallArchitectures=native` the daemon ran `fully_enforced` (Landlock ABI 8, seccomp
 `socket_denied` on top of systemd's own filters, TSYNC fine), `ccwm status` worked, SIGTERM stopped it in 0.02 s.

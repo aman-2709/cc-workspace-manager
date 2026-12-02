@@ -25,6 +25,18 @@ belong to that port.
 "another ccwm daemon is already running" (exit code **11**) means a daemon of yours holds the instance lock:
 use it (`ccwm open`), or stop it (`ccwm stop`, or Ctrl-C in the terminal that runs `ccwm serve`).
 
+## Database from a newer ccwm
+
+```
+ccwm: database schema version 8 is newer than this ccwm supports (6); refusing to open it
+```
+
+You started an older ccwm on a database a newer one has already opened (a downgrade). ccwm refuses to touch
+it; nothing in it is changed. From 0.3.0 on it exits with code **12**, and systemd does not restart it
+(`RestartPreventExitStatus`). To go back to the older version, restore a copy of `~/.local/share/ccwm/ccwm.db`
+taken before the upgrade, or move that file away so the older version starts with a fresh database (projects
+are found again; your `config.toml` is kept). Or install the newer version again.
+
 ## inotify limits
 
 ccwm uses one inotify **instance** and, by default, up to 25 % of `fs.inotify.max_user_watches` **watches**.

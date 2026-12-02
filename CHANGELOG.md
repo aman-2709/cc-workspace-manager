@@ -17,6 +17,9 @@ entry comes with the release; what users must know before upgrading:
   `ccwm status` and `systemctl --user status ccwm`. To go back to 0.2.x, restore a copy of
   `~/.local/share/ccwm/ccwm.db` taken before the upgrade, or move that file away and let 0.2.x start with a
   fresh database (projects are found again; hidden projects and settings in `config.toml` are kept).
+- **A future downgrade fails once.** From 0.3.0 on, ccwm exits with code **12** when its database comes from a
+  newer ccwm, and the systemd unit lists 12 in `RestartPreventExitStatus=` next to 10 and 11, so the service is
+  not restarted over and over. Run `ccwm service install` after upgrading to write the new unit.
 
 ## [0.2.2] — unreleased
 

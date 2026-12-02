@@ -2172,7 +2172,11 @@ fn a_database_from_a_newer_ccwm_is_refused_and_left_alone() {
         .args(["serve", "--port", "0"])
         .output()
         .unwrap();
-    assert!(!out.status.success(), "{:?}", out.status);
+    assert_eq!(
+        out.status.code(),
+        Some(cc_workspace_manager::error::EXIT_SCHEMA_NEWER),
+        "the dedicated code listed in RestartPreventExitStatus="
+    );
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         err.contains("database schema version 99 is newer than this ccwm supports"),
