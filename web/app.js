@@ -254,6 +254,28 @@ function liveFilterLabel(value, stats) {
   return typeof n === "number" ? `${f[1]} (${n})` : f[1];
 }
 
+// The "no open session" state of a live filter (REQUIREMENTS.md §22.10), from the service
+// status's `registry` and `sandbox.config_dir`: `{ text, hooks }`, where `hooks` asks for the
+// optional-hooks sentence. Registry recognized: there is simply none open. Absent or unreadable
+// (or not read): the indicator lacks its first source, so say so and offer hooks.
+function noOpenSessionsHint(registry, configDir) {
+  const state = registry && registry.state;
+  if (state === "recognized") return { text: "No open Claude Code sessions.", hooks: false };
+  if (state === "unreadable") {
+    const restart = configDir && configDir.rule === "narrow";
+    return {
+      text: restart
+        ? "Claude Code's sessions folder was created again after ccwm started and cannot be read until ccwm restarts (ccwm restart)."
+        : "Claude Code's sessions folder cannot be read (ccwm status says more).",
+      hooks: true,
+    };
+  }
+  if (state === "absent") {
+    return { text: "Claude Code's sessions folder does not exist yet: Claude Code creates it when a session starts.", hooks: true };
+  }
+  return { text: "ccwm has not read Claude Code's sessions folder.", hooks: true };
+}
+
 // `?privacy=1` for the detail and status endpoints.
 function privacySuffix(privacy, sep = "?") {
   return privacy ? `${sep}privacy=1` : "";
@@ -653,7 +675,7 @@ if (typeof module !== "undefined") {
     plural, describeUnreadable, degradedSummary, truncatePath, calendarDaysAgo,
     withServerDefaults, privacySuffix, sessionParts, sessionSummary, resumeWarningText, durationText, promptStateText,
     describeScope, settingsPatch, changedSettings, restartNote, commitText,
-    urgentLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
+    urgentLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, noOpenSessionsHint, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
     changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
@@ -695,6 +717,8 @@ function startApp() {
   let status = null;
   let monitoring = null;
   let gitStatus = null; // the service status's `git` (the Git notice)
+  let registryStatus = null; // the service status's `registry` (the "no open session" hint)
+  let configDirAccess = null; // the service status's `sandbox.config_dir` (same)
   let rotating = null;
   let ws = null;
   let wsAttempt = 0;
@@ -1300,14 +1324,23 @@ function startApp() {
     syncLiveFilters();
   }
 
+  // An empty list under a live filter with no session open: the "no open session" state.
+  function noOpenSessionsShown() {
+    return Boolean(state.live && stats && stats.live && stats.live.open === 0);
+  }
+
   function emptyState() {
     const scanning = status && status.phase === "scanning";
     const filtered = (state.q || "").trim() || state.activity !== "all" || state.dirty || state.sessions || state.live;
-    if (state.live && stats && stats.live && stats.live.open === 0) {
-      // Nothing reports yet: the indicator is opt-in (Claude Code hooks the user adds).
-      return h("section", { class: "state" }, h("h2", { text: "No open Claude Code session" }),
-        h("p", {}, "No session reports yet: ", h("code", { text: "ccwm hooks print" }),
-          " prints the Claude Code hooks that send them (you add them to your Claude Code settings)."));
+    if (noOpenSessionsShown()) {
+      const hint = noOpenSessionsHint(registryStatus, configDirAccess);
+      const section = h("section", { class: "state" }, h("h2", { text: "No open Claude Code session" }),
+        h("p", { text: hint.text }));
+      if (hint.hooks) {
+        section.append(h("p", {}, "Hooks are optional: ", h("code", { text: "ccwm hooks print" }),
+          " prints Claude Code hooks that report sessions too (you add them to your Claude Code settings)."));
+      }
+      return section;
     }
     if (filtered) {
       return h("section", { class: "state" }, h("h2", { text: "No projects match" }),
@@ -1402,7 +1435,10 @@ function startApp() {
       const svc = await api(`/service/status${privacySuffix(priv())}`);
       monitoring = svc.monitoring;
       gitStatus = svc.git;
+      registryStatus = svc.registry || null;
+      configDirAccess = (svc.sandbox && svc.sandbox.config_dir) || null;
       renderBanners();
+      if (page === "projects" && ui && items.length === 0 && noOpenSessionsShown()) renderContent(); // its hint
     } catch (_) { /* the socket or the next reload reports problems */ }
   }
 

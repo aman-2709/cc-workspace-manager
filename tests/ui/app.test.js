@@ -854,3 +854,34 @@ test("uncommitted changes show '—' while any status is unknown, never a mislea
   assert.strictEqual(some.text, "—");
   assert.strictEqual(some.title, "Not known exactly: at least 2; Git status is unavailable for 1 project.");
 });
+
+test("noOpenSessionsHint: none open with the registry read, else why not and the optional hooks", () => {
+  const { noOpenSessionsHint } = require("../../web/app.js");
+  const narrow = { rule: "narrow" };
+  assert.deepStrictEqual(noOpenSessionsHint({ state: "recognized" }, narrow),
+    { text: "No open Claude Code sessions.", hooks: false });
+  const absent = noOpenSessionsHint({ state: "absent" }, null);
+  assert.match(absent.text, /sessions folder does not exist yet/);
+  assert.strictEqual(absent.hooks, true);
+  // Unreadable: a restart only under the narrow rule (§22.9); otherwise `ccwm status`.
+  const missed = noOpenSessionsHint({ state: "unreadable" }, narrow);
+  assert.match(missed.text, /created again after ccwm started/);
+  assert.match(missed.text, /ccwm restart/);
+  assert.strictEqual(missed.hooks, true);
+  for (const other of [{ rule: "broad" }, { rule: "covered" }, null, undefined]) {
+    const u = noOpenSessionsHint({ state: "unreadable" }, other);
+    assert.match(u.text, /cannot be read \(ccwm status says more\)/, JSON.stringify(other));
+    assert.doesNotMatch(u.text, /restart/);
+    assert.strictEqual(u.hooks, true);
+  }
+  // Not read (no config directory, an older daemon, the status not loaded yet).
+  for (const r of [null, undefined, {}, { state: null }]) {
+    const n = noOpenSessionsHint(r, null);
+    assert.match(n.text, /has not read/, JSON.stringify(r));
+    assert.strictEqual(n.hooks, true);
+  }
+  // Never the old "no session reports yet" wording: hooks are no longer the only source.
+  for (const st of ["recognized", "absent", "unreadable", null]) {
+    assert.doesNotMatch(noOpenSessionsHint({ state: st }, narrow).text, /session reports/i);
+  }
+});

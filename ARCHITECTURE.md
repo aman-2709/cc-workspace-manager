@@ -2184,7 +2184,20 @@ to screen's own expansion and started a plain `claude` that was ended at its tru
   selector list), `.live--working-background` the purple dot without the pulse. `ccwm status`:
   `cli::format_open_sessions` (every tracked process, whatever its source; only the states present; hidden,
   unassigned, not tracked by limit), `cli::format_registry`, `cli::format_hooks` as "hooks (fallback)" (events
-  only). Not changed: the empty-filter hint still names `ccwm hooks print` (§21.8), and `ccwm doctor` is step 9.
+  only). `ccwm doctor` is step 9. The empty-filter hint (after step 8, REQUIREMENTS.md §22.10):
+  `noOpenSessionsHint(registry, config_dir)` (pure, node-tested) from the service status the page already loads
+  (`registryStatus`, `configDirAccess` in `loadStatus`, which re-renders the empty state only while it is the
+  "no open session" one, `noOpenSessionsShown`); hooks are offered as optional unless the registry is recognized.
+  **Browser check (what was run, 2026-12-01, after step 8):** Playwright's headless Chromium (1223) against a
+  `ccwm-synth` environment under `/tmp` with five fake Claude Code processes (`bash` named `claude`) and registry
+  files built from the step 0 fixtures, one per state; screenshots in the session scratchpad only, every page's
+  text and tooltips checked for the real user and home first. Cards and table, dark and light: "Needs your
+  answer" and "Needs approval" magenta and bold, "Working" purple and pulsing, "Working (background task)"
+  purple and steady, "Waiting for input" teal; every tooltip "… Reported by Claude Code"; the filters 3 / 2 / 5
+  and their lists. The empty "Open" filter: absent (broad rule at start), recognized with none open, and a
+  recreated `sessions/` after a restart (narrow) with the restart sentence — each with the expected text, and
+  `ccwm status` agreeing. Seen in passing, not changed: the table's "Latest commit" and "Latest session" headers
+  touch at 1400 px.
 - **Step 8 (the config-dir read rule, 2026-12-01):** `sandbox::ConfigDirAccess::decide(canonical roots, canonical
   config dir)` in `daemon::serve`, before `daemon_policy` (which now takes it): `Covered { root }` when a root holds
   the directory (by path components; the most specific root is named), else `Narrow` when `projects/` **and**
