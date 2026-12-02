@@ -631,7 +631,10 @@ pub fn format_status(v: &serde_json::Value) -> String {
         s(v, "/claude/resume_supported")
     ));
     out.push_str(&format_open_sessions(&v["hooks"]));
-    out.push_str(&format_registry(&v["registry"]));
+    out.push_str(&format_registry(
+        &v["registry"],
+        &v["sandbox"]["config_dir"],
+    ));
     out.push_str(&format_hooks(&v["hooks"]));
     out.push_str(&format!(
         "  sandbox: {} (abi {}, filesystem {}, network {}, seccomp {})\n",
@@ -641,6 +644,7 @@ pub fn format_status(v: &serde_json::Value) -> String {
         s(v, "/sandbox/network"),
         s(v, "/sandbox/seccomp")
     ));
+    out.push_str(&format_config_dir(&v["sandbox"]["config_dir"]));
     let unverified = string_list(&v["sandbox"], "unverified");
     if !unverified.is_empty() {
         out.push_str(&format!(
@@ -717,14 +721,59 @@ pub fn format_open_sessions(h: &serde_json::Value) -> String {
     format!("  open sessions: {}{detail}\n", n("open"))
 }
 
+/// The rule of `sandbox.config_dir` (§22.9): `covered`, `narrow` or `broad`; `None` while
+/// filesystem access is not confined (or from an older daemon).
+fn config_dir_rule(c: &serde_json::Value) -> Option<&str> {
+    c.get("rule").and_then(serde_json::Value::as_str)
+}
+
+/// The registry is unreadable because the narrow read rule covers only the `sessions/` folder
+/// that existed when ccwm started, and it was created again (§22.9, A4): a restart fixes it.
+pub fn registry_needs_restart(
+    registry: &serde_json::Value,
+    config_dir: &serde_json::Value,
+) -> bool {
+    registry.get("state").and_then(serde_json::Value::as_str) == Some("unreadable")
+        && config_dir_rule(config_dir) == Some("narrow")
+}
+
+/// Text shared by `ccwm status` and `ccwm doctor` for [`registry_needs_restart`].
+pub const REGISTRY_RESTART: &str = "unreadable — restart ccwm: Claude Code's sessions folder was created again after ccwm started, and the sandbox's narrow read rule covers only the folder that existed then";
+
+/// How much of Claude Code's config directory the daemon may read (§22.9), in words shared by
+/// `ccwm status` and `ccwm doctor`; `None` while filesystem access is not confined.
+pub fn config_dir_text(c: &serde_json::Value) -> Option<String> {
+    Some(match config_dir_rule(c)? {
+        "covered" => match c.get("root").and_then(serde_json::Value::as_str) {
+            Some(root) => format!("covered by the discovery root {root} (readable in full)"),
+            None => "covered by a discovery root (readable in full)".into(),
+        },
+        "narrow" => "narrow (only its projects and sessions folders, as they were at start)".into(),
+        "broad" => {
+            "broad (all of it: its projects or sessions folder did not exist at start)".into()
+        }
+        _ => return None,
+    })
+}
+
+/// The config directory's line of `ccwm status`; nothing while filesystem access is not
+/// confined (the sandbox line says so).
+pub fn format_config_dir(c: &serde_json::Value) -> String {
+    config_dir_text(c).map_or_else(String::new, |t| format!("  claude config folder: {t}\n"))
+}
+
 /// Claude Code's session registry in `ccwm status` (§22.10): its state and what the last read
-/// found, counts only. Nothing from a daemon that does not report it.
-pub fn format_registry(r: &serde_json::Value) -> String {
+/// found, counts only; `config_dir` is the sandbox's `config_dir` (an unreadable registry under
+/// a narrow rule asks for a restart). Nothing from a daemon that does not report it.
+pub fn format_registry(r: &serde_json::Value, config_dir: &serde_json::Value) -> String {
     if !r.is_object() {
         return String::new();
     }
     let n = |k: &str| count(r, k);
     let read = when(r, "/last_read_at");
+    if registry_needs_restart(r, config_dir) {
+        return format!("  registry: {REGISTRY_RESTART} (tried {read})\n");
+    }
     match r.get("state").and_then(serde_json::Value::as_str) {
         None => "  registry: not read yet\n".into(),
         Some("absent") => format!(
@@ -1722,39 +1771,110 @@ mod status_tests {
     #[test]
     fn the_registry_line_says_what_the_last_read_found() {
         assert_eq!(
-            format_registry(&serde_json::Value::Null),
+            format_registry(&serde_json::Value::Null, &serde_json::Value::Null),
             "",
             "an older daemon"
         );
         assert_eq!(
-            format_registry(&serde_json::json!({"state": null})),
+            format_registry(
+                &serde_json::json!({"state": null}),
+                &serde_json::Value::Null
+            ),
             "  registry: not read yet\n"
         );
-        let absent = format_registry(&serde_json::json!({"state": "absent", "last_read_at": 0}));
+        let absent = format_registry(
+            &serde_json::json!({"state": "absent", "last_read_at": 0}),
+            &serde_json::Value::Null,
+        );
         assert!(
             absent.starts_with("  registry: absent (no sessions folder"),
             "{absent}"
         );
-        let unreadable = format_registry(&serde_json::json!({"state": "unreadable"}));
+        let unreadable = format_registry(
+            &serde_json::json!({"state": "unreadable"}),
+            &serde_json::Value::Null,
+        );
         assert!(
             unreadable.starts_with("  registry: UNREADABLE"),
             "{unreadable}"
         );
         assert!(unreadable.contains("tried unknown"), "{unreadable}");
-        let text = format_registry(&serde_json::json!({
-            "state": "recognized", "files": 5, "accepted": 2, "rejected": {"gone": 1, "reused": 2},
-            "unknown_values": 1, "fallback_start_checks": 1, "other_entries": 3, "last_read_at": null
-        }));
+        let text = format_registry(
+            &serde_json::json!({
+                "state": "recognized", "files": 5, "accepted": 2, "rejected": {"gone": 1, "reused": 2},
+                "unknown_values": 1, "fallback_start_checks": 1, "other_entries": 3, "last_read_at": null
+            }),
+            &serde_json::Value::Null,
+        );
         assert_eq!(
             text,
             "  registry: recognized, 5 file(s): 2 accepted, refused: 1 gone, 2 reused, 1 with a value this ccwm does not know, 1 checked by the start-time fallback, 3 other entries (never opened); read unknown\n"
         );
-        let plain = format_registry(&serde_json::json!({
-            "state": "recognized", "files": 1, "accepted": 1, "rejected": {}
-        }));
+        let plain = format_registry(
+            &serde_json::json!({
+                "state": "recognized", "files": 1, "accepted": 1, "rejected": {}
+            }),
+            &serde_json::Value::Null,
+        );
         assert_eq!(
             plain,
             "  registry: recognized, 1 file(s): 1 accepted; read unknown\n"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_registry_under_the_narrow_rule_asks_for_a_restart() {
+        let unreadable = serde_json::json!({"state": "unreadable", "last_read_at": null});
+        let narrow = serde_json::json!({"rule": "narrow"});
+        assert!(registry_needs_restart(&unreadable, &narrow));
+        assert_eq!(
+            format_registry(&unreadable, &narrow),
+            format!("  registry: {REGISTRY_RESTART} (tried unknown)\n")
+        );
+        // Only under the narrow rule: covered and broad rules read whatever is there.
+        for other in [
+            serde_json::json!({"rule": "broad"}),
+            serde_json::json!({"rule": "covered", "root": "/h"}),
+            serde_json::Value::Null,
+        ] {
+            assert!(!registry_needs_restart(&unreadable, &other), "{other}");
+            assert!(format_registry(&unreadable, &other).starts_with("  registry: UNREADABLE"));
+        }
+        // Only when unreadable.
+        for state in ["absent", "recognized"] {
+            let r = serde_json::json!({"state": state});
+            assert!(!registry_needs_restart(&r, &narrow), "{state}");
+        }
+    }
+
+    #[test]
+    fn the_config_folder_line_names_the_rule() {
+        assert_eq!(
+            format_config_dir(&serde_json::Value::Null),
+            "",
+            "not confined"
+        );
+        assert_eq!(
+            format_config_dir(&serde_json::json!({"rule": "later"})),
+            "",
+            "unknown rule"
+        );
+        assert_eq!(
+            format_config_dir(&serde_json::json!({"rule": "covered", "root": "/home/u"})),
+            "  claude config folder: covered by the discovery root /home/u (readable in full)\n"
+        );
+        assert_eq!(
+            format_config_dir(&serde_json::json!({"rule": "covered"})),
+            "  claude config folder: covered by a discovery root (readable in full)\n",
+            "privacy mode hides the root"
+        );
+        assert_eq!(
+            format_config_dir(&serde_json::json!({"rule": "narrow"})),
+            "  claude config folder: narrow (only its projects and sessions folders, as they were at start)\n"
+        );
+        assert_eq!(
+            format_config_dir(&serde_json::json!({"rule": "broad"})),
+            "  claude config folder: broad (all of it: its projects or sessions folder did not exist at start)\n"
         );
     }
 

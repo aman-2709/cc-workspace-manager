@@ -1039,6 +1039,10 @@ impl Service {
             }
             if let Some(o) = v.get_mut("sandbox").and_then(|s| s.as_object_mut()) {
                 o.insert("broad_read_rules".into(), serde_json::json!([]));
+                // The discovery root that covers Claude Code's config directory (§22.9).
+                if let Some(c) = o.get_mut("config_dir").and_then(|c| c.as_object_mut()) {
+                    c.remove("root");
+                }
                 // The notes can name paths too (the broad read rules again, a rule that could
                 // not be added): only their number is kept (v0.1.0 review L3).
                 let hidden = o

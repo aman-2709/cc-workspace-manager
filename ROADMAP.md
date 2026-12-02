@@ -459,8 +459,10 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   provenance in every tooltip, the approval note only with a hook's state (`urgentLabel`, `URGENT_SINCE`,
   `PROVENANCE`, `refreshUrgentLabels`); `ccwm status`: an "open sessions" line (every source), a registry line,
   the hook line labelled "hooks (fallback)"; node, unit and process-level tests
-- [ ] **Step 8 — the config-dir read rule:** `covered` / `narrow` / `broad`, reported; a recreated `sessions/` reported
-  "unreadable — restart ccwm" (A4); `tests/sandbox.rs`. **→ Maintainer review.**
+- [x] **Step 8 — the config-dir read rule:** `covered` / `narrow` / `broad`, reported in `/service/status`,
+  `ccwm status` and `ccwm doctor` (the root hidden in privacy mode); a recreated `sessions/` under the narrow rule
+  reported "unreadable — restart ccwm"; `tests/sandbox.rs` (real policy, real reader). Open: the A4 `strace` of the
+  real `claude` (synthetic HOME), waiting for permission. **→ Maintainer review.**
 - [ ] **Step 9 — doctor:** the registry line; `--cross-check` (CLI-side `claude agents --json`, the `registry.view`
   socket op); the strace check of its writes (A5)
 - [ ] **Step 10 — docs and release prep:** `docs/live-sessions.md` (was `session-hooks.md`), how-it-works, user

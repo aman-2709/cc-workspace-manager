@@ -141,6 +141,32 @@ pub fn hooks(status: Option<&Value>) -> Check {
     }
 }
 
+/// How much of Claude Code's config directory the daemon may read (REQUIREMENTS.md §22.9), and
+/// a registry made unreadable by a narrow rule (A4: a warning, the fix is a restart). `status`
+/// is the daemon's `/service/status`; the root is shown as the status gives it.
+pub fn config_dir(status: Option<&Value>) -> Check {
+    let Some(st) = status else {
+        return check(
+            "config folder",
+            Level::Info,
+            "the daemon is not running: its read rule for Claude Code's config folder cannot be checked",
+        );
+    };
+    let (c, registry) = (&st["sandbox"]["config_dir"], &st["registry"]);
+    if crate::cli::registry_needs_restart(registry, c) {
+        return check(
+            "config folder",
+            Level::Warn,
+            format!("the session registry is {}", crate::cli::REGISTRY_RESTART),
+        )
+        .fix("`ccwm restart`");
+    }
+    let detail = crate::cli::config_dir_text(c).unwrap_or_else(|| {
+        "not confined: the daemon may read all of it (see the sandbox line)".into()
+    });
+    check("config folder", Level::Info, detail)
+}
+
 /// The TCP port: the daemon's, or (no daemon) whether the configured one is free.
 pub fn port(status: Option<&Value>, configured: u16, free: Option<bool>) -> Check {
     if let Some(st) = status {
@@ -669,6 +695,7 @@ pub fn checks() -> Result<Vec<Check>> {
         discovery.as_ref(),
     ));
     out.push(hooks(status.as_ref().and_then(|s| s.get("hooks"))));
+    out.push(config_dir(status.as_ref()));
 
     let mut entries: Vec<Entry> = dirs.all().iter().map(|d| entry(d, &owner)).collect();
     for f in [
@@ -735,6 +762,38 @@ mod tests {
         );
         assert_eq!(old.level, Level::Warn);
         assert!(old.detail.contains("restart"));
+    }
+
+    #[test]
+    fn the_config_folder_check_names_the_rule_and_asks_for_a_restart_when_narrow_misses() {
+        let none = config_dir(None);
+        assert_eq!(none.level, Level::Info);
+        assert!(none.detail.contains("not running"), "{}", none.detail);
+        let status = |rule: Value, state: &str| json!({"sandbox": {"config_dir": rule}, "registry": {"state": state}});
+        let narrow = config_dir(Some(&status(json!({"rule": "narrow"}), "recognized")));
+        assert_eq!(narrow.level, Level::Info);
+        assert!(
+            narrow.detail.starts_with("narrow (only its projects"),
+            "{}",
+            narrow.detail
+        );
+        let covered = config_dir(Some(&status(
+            json!({"rule": "covered", "root": "/home/u"}),
+            "unreadable",
+        )));
+        assert_eq!(
+            covered.level,
+            Level::Info,
+            "unreadable, but not for want of a rule"
+        );
+        assert!(covered.detail.contains("/home/u"), "{}", covered.detail);
+        let open = config_dir(Some(&status(Value::Null, "absent")));
+        assert_eq!(open.level, Level::Info);
+        assert!(open.detail.starts_with("not confined"), "{}", open.detail);
+        let missed = config_dir(Some(&status(json!({"rule": "narrow"}), "unreadable")));
+        assert_eq!(missed.level, Level::Warn);
+        assert!(missed.detail.contains("restart ccwm"), "{}", missed.detail);
+        assert_eq!(missed.fix.as_deref(), Some("`ccwm restart`"));
     }
 
     #[test]

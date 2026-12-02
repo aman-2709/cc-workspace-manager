@@ -474,7 +474,7 @@ async fn service_status_counts_states_refusals_and_unassigned_sessions() {
     let r = t.get("/api/v1/service/status").await["registry"].clone();
     assert_eq!(r["state"], Value::Null, "{r}");
     assert_eq!(
-        cc_workspace_manager::cli::format_registry(&r),
+        cc_workspace_manager::cli::format_registry(&r, &Value::Null),
         "  registry: not read yet\n"
     );
     // The doctor's line is information, never a failure.

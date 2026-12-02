@@ -128,9 +128,13 @@ pub fn serve(args: &ServeArgs) -> Result<()> {
         state: canon(&dirs.state),
         runtime: canon(&dirs.runtime),
     };
+    let canonical_roots: Vec<PathBuf> = roots.iter().map(|r| canon(r)).collect();
+    // How much of Claude Code's config directory the daemon may read (REQUIREMENTS.md §22.9).
+    let config_access = sandbox::ConfigDirAccess::decide(&canonical_roots, &canon(&session_dir));
     let policy = sandbox::daemon_policy(
-        &roots.iter().map(|r| canon(r)).collect::<Vec<_>>(),
+        &canonical_roots,
         &canon(&session_dir),
+        &config_access,
         &canonical_dirs,
         config.server.port,
     );
@@ -150,6 +154,7 @@ pub fn serve(args: &ServeArgs) -> Result<()> {
     let mut report =
         sandbox::apply(&policy).unwrap_or_else(|e| SandboxReport::disabled(e.to_string()));
     report.flag_broad_reads(&policy.read, &canon(&home));
+    report.record_config_dir(config_access);
 
     // Only now (single-threaded so far) start the runtime and everything that spawns threads.
     let runtime = tokio::runtime::Builder::new_multi_thread()

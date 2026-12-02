@@ -2185,6 +2185,29 @@ to screen's own expansion and started a plain `claude` that was ended at its tru
   `cli::format_open_sessions` (every tracked process, whatever its source; only the states present; hidden,
   unassigned, not tracked by limit), `cli::format_registry`, `cli::format_hooks` as "hooks (fallback)" (events
   only). Not changed: the empty-filter hint still names `ccwm hooks print` (§21.8), and `ccwm doctor` is step 9.
+- **Step 8 (the config-dir read rule, 2026-12-01):** `sandbox::ConfigDirAccess::decide(canonical roots, canonical
+  config dir)` in `daemon::serve`, before `daemon_policy` (which now takes it): `Covered { root }` when a root holds
+  the directory (by path components; the most specific root is named), else `Narrow` when `projects/` **and**
+  `sessions/` are real directories (`symlink_metadata`: a symlink would grant its target), else `Broad` (a missing
+  config directory included: `apply` skips a rule on a missing path). Rules: covered none, narrow the two
+  sub-directories, broad the directory. `SandboxReport::config_dir` (`{"rule": …}`, plus `root` when covered) is
+  set by `record_config_dir` only while `filesystem` is claimed, and withdrawn with it (`downgrade`, `unverify`
+  of `filesystem`). Privacy mode drops `root` in `Service::service_json`. `ccwm status`: "claude config folder:
+  …" (`cli::format_config_dir`; words shared with the doctor through `cli::config_dir_text`); the registry line
+  becomes "unreadable — restart ccwm: …" (`cli::registry_needs_restart`, `REGISTRY_RESTART`) when the registry
+  is `unreadable` **and** the rule is `narrow`, the only case a restart fixes (Landlock binds a rule to the
+  directory that existed when it was added). `ccwm doctor`: a "config folder" check, information, or a warning
+  with the fix `ccwm restart` in that case. Tests: `tests/sandbox.rs::the_config_dir_rule_is_covered_narrow_or_broad`
+  (the real policy and the real registry reader in a confined child: covered reads beside `projects/`; narrow
+  denies it, reads both sub-directories, and after `sessions/` is removed and created again by the parent lists
+  it `EACCES` and the reader says `Unreadable`; broad reads a `sessions/` created later), unit tests of the
+  decision, the report claim, the status and doctor texts, the privacy stripper (`tests/sessions_api.rs`), and
+  `tests/registry.rs` (the synthetic config directory lies outside home: a daemon started without `sessions/` is
+  broad and sees a recreated one; after a restart it is narrow, a recreated one shows the restart hint in
+  `ccwm status` and `ccwm doctor`, and the restart reads it). **A4 not yet run:** whether Claude Code itself
+  removes an empty `sessions/` needs an `strace` of the real `claude` with a synthetic HOME, which waits for the
+  maintainer's permission; if it does, a narrow daemon would need a restart after every such removal (see the
+  step 8 review).
 - **Downgrade (A2), what was run:** `ccwm-synth` environment under `/tmp`, this build's daemon started and
   stopped (database at schema 8), then a v0.2.2 build (from `git archive v0.2.2`, built under `/tmp`) started on
   it with `PATH=/usr/bin:/bin`: exit status 1, `ccwm: database schema version 8 is newer than this ccwm supports

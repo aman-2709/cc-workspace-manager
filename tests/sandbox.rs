@@ -39,6 +39,8 @@ const ENV_MODE: &str = "CCWM_SANDBOX_CHILD_MODE";
 const ENV_ROOT: &str = "CCWM_SANDBOX_CHILD_ROOT";
 const ENV_PORTS: &str = "CCWM_SANDBOX_CHILD_PORTS"; // "<listener port>,<allowed bind port>"
 const ENV_ABSTRACT: &str = "CCWM_SANDBOX_CHILD_ABSTRACT";
+/// `config` mode: Claude Code's config directory to decide the read rule for (§22.9).
+const ENV_CONFIG: &str = "CCWM_SANDBOX_CHILD_CONFIG";
 const REQUIRE: &str = "CCWM_REQUIRE_LANDLOCK";
 /// The Landlock ABI the kernel is known to have (CI sets it from its own probe of the kernel):
 /// the assertions that need an ABI up to it must run, not skip.
@@ -146,6 +148,10 @@ fn child_main(mode: &str) {
         .collect();
     let (listener_port, allowed_port) = (ports[0], ports[1]);
 
+    if mode == "config" {
+        config_probes(&l, allowed_port);
+        return;
+    }
     if mode == "threaded" {
         // M4: a thread that already exists when the sandbox is applied must make the report claim nothing.
         let (tx, rx) = std::sync::mpsc::channel::<()>();
@@ -468,12 +474,62 @@ fn git_probes(l: &Layout, listener_port: u16) {
 
 /// The daemon's own policy builder, fed with this layout.
 fn policy(l: &Layout, port: u16) -> sandbox::Policy {
-    sandbox::daemon_policy(
-        &[l.ro.clone(), l.exe_dir.clone()],
-        &l.ro.join("claude"),
-        &l.dirs(),
-        port,
-    )
+    policy_for(l, &l.ro.join("claude"), port).1
+}
+
+/// The daemon's own decision and policy builder for the config directory `config`: decided like
+/// `ccwm serve` does, before the sandbox.
+fn policy_for(l: &Layout, config: &Path, port: u16) -> (sandbox::ConfigDirAccess, sandbox::Policy) {
+    let roots = [l.ro.clone(), l.exe_dir.clone()];
+    let access = sandbox::ConfigDirAccess::decide(&roots, config);
+    let policy = sandbox::daemon_policy(&roots, config, &access, &l.dirs(), port);
+    (access, policy)
+}
+
+/// §22.9 in the confined child: the rule decided for `ENV_CONFIG`, reads beside and inside its
+/// `projects/` and `sessions/`; then, after the parent changed the directory (a line on stdin),
+/// the same reads again and a pass of the registry reader (A4: a `sessions/` created again under
+/// a narrow rule is unreadable, and the reader says so).
+fn config_probes(l: &Layout, port: u16) {
+    let config = PathBuf::from(std::env::var(ENV_CONFIG).unwrap());
+    let (access, policy) = policy_for(l, &config, port);
+    probe(
+        "rule",
+        serde_json::to_value(&access).unwrap()["rule"]
+            .as_str()
+            .unwrap(),
+    );
+    let mut report = sandbox::apply(&policy).unwrap();
+    report.record_config_dir(access);
+    probe("report", serde_json::to_string(&report).unwrap());
+    let reads = |when: &str| {
+        probe(
+            &format!("{when}_beside"),
+            outcome(fs::read(config.join(".credentials.json"))),
+        );
+        probe(
+            &format!("{when}_projects"),
+            outcome(fs::read(config.join("projects/p/s.jsonl"))),
+        );
+        probe(
+            &format!("{when}_sessions"),
+            outcome(fs::read(config.join("sessions/1.json"))),
+        );
+        probe(
+            &format!("{when}_list_sessions"),
+            outcome(fs::read_dir(config.join("sessions"))),
+        );
+    };
+    reads("before");
+    probe("ready", "1");
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).unwrap();
+    reads("after");
+    let mut reader = cc_workspace_manager::claude::registry::Reader::new(
+        &config,
+        nix::unistd::geteuid().as_raw(),
+    );
+    probe("registry_after", format!("{:?}", reader.pass(0.0).state));
 }
 
 // ---- parent side ----------------------------------------------------------------------------------
@@ -581,6 +637,73 @@ fn run_child(mode: &str, s: &Setup) -> HashMap<String, String> {
         .collect()
 }
 
+/// Run the `config` child for `config`; `change` runs (unconfined, here) between its two rounds
+/// of reads.
+fn run_config_child(s: &Setup, config: &Path, change: impl FnOnce()) -> HashMap<String, String> {
+    use std::io::{BufRead, Write};
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .env(ENV_MODE, "config")
+        .env(ENV_ROOT, &s.layout.root)
+        .env(
+            ENV_PORTS,
+            format!(
+                "{},{}",
+                s.listener.local_addr().unwrap().port(),
+                s.allowed_port
+            ),
+        )
+        .env(ENV_ABSTRACT, &s.abstract_name)
+        .env(ENV_CONFIG, config)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut probes = HashMap::new();
+    let mut record = |line: &str| {
+        if let Some((k, v)) = line.strip_prefix("PROBE ").and_then(|l| l.split_once('=')) {
+            probes.insert(k.to_string(), v.to_string());
+        }
+    };
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        let ready = line == "PROBE ready=1";
+        record(&line);
+        if ready {
+            break;
+        }
+    }
+    change();
+    child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+    for line in lines {
+        record(&line.unwrap());
+    }
+    assert!(
+        child.wait().unwrap().success(),
+        "config child failed: {probes:#?}"
+    );
+    probes
+}
+
+/// A Claude Code config directory at `dir` with a credentials file beside `projects/` (a
+/// session file in it) and, if `sessions`, a `sessions/` registry with one file.
+fn config_dir(dir: &Path, sessions: bool) {
+    fs::create_dir_all(dir.join("projects/p")).unwrap();
+    fs::write(dir.join("projects/p/s.jsonl"), b"{}").unwrap();
+    fs::write(dir.join(".credentials.json"), b"SYNTHETIC").unwrap();
+    if sessions {
+        fs::create_dir_all(dir.join("sessions")).unwrap();
+        fs::write(dir.join("sessions/1.json"), b"{}").unwrap();
+    }
+}
+
+/// `sessions/` removed and created again, with a file, as Claude Code would.
+fn recreate_sessions(dir: &Path) {
+    fs::remove_dir_all(dir.join("sessions")).unwrap();
+    fs::create_dir(dir.join("sessions")).unwrap();
+    fs::write(dir.join("sessions/1.json"), b"{}").unwrap();
+}
+
 fn report(p: &HashMap<String, String>) -> serde_json::Value {
     serde_json::from_str(&p["report"]).unwrap()
 }
@@ -680,6 +803,63 @@ fn landlock_confines_the_process_threads_and_children() {
         eprintln!("NOTICE: Landlock scopes unavailable (ABI < 6); skipping scope assertions");
         want("abstract_unix_connect", "ok");
     }
+}
+
+/// REQUIREMENTS.md §22.9: the config directory's read rule. Covered by a root: all of it is
+/// readable (the documented residual risk). Narrow: only its `projects/` and `sessions/`, bound
+/// to the directories that existed at start — one created again is unreadable, and the registry
+/// reader reports `Unreadable` (A4). Broad: all of it, and a `sessions/` that appears later.
+fn the_config_dir_rule_is_covered_narrow_or_broad() {
+    let s = setup();
+    let want = |p: &HashMap<String, String>, k: &str, v: &str| {
+        assert_eq!(p.get(k).map(String::as_str), Some(v), "probe {k}: {p:#?}");
+    };
+
+    let covered = s.layout.ro.join("claude-covered");
+    config_dir(&covered, true);
+    let p = run_config_child(&s, &covered, || recreate_sessions(&covered));
+    if !enforced(&p) {
+        return;
+    }
+    want(&p, "rule", "covered");
+    assert_eq!(
+        report(&p)["config_dir"],
+        serde_json::json!({"rule": "covered", "root": s.layout.ro})
+    );
+    want(&p, "before_beside", "ok");
+    want(&p, "after_list_sessions", "ok");
+    want(&p, "registry_after", "Recognized");
+
+    let narrow = s.layout.outside.join("claude-narrow");
+    config_dir(&narrow, true);
+    let p = run_config_child(&s, &narrow, || recreate_sessions(&narrow));
+    want(&p, "rule", "narrow");
+    assert_eq!(
+        report(&p)["config_dir"],
+        serde_json::json!({"rule": "narrow"})
+    );
+    want(&p, "before_beside", "EACCES");
+    want(&p, "before_projects", "ok");
+    want(&p, "before_sessions", "ok");
+    want(&p, "before_list_sessions", "ok");
+    want(&p, "after_beside", "EACCES");
+    want(&p, "after_projects", "ok");
+    want(&p, "after_list_sessions", "EACCES");
+    want(&p, "after_sessions", "EACCES");
+    want(&p, "registry_after", "Unreadable");
+
+    let broad = s.layout.outside.join("claude-broad");
+    config_dir(&broad, false);
+    let p = run_config_child(&s, &broad, || {
+        fs::create_dir(broad.join("sessions")).unwrap();
+        fs::write(broad.join("sessions/1.json"), b"{}").unwrap();
+    });
+    want(&p, "rule", "broad");
+    want(&p, "before_beside", "ok");
+    want(&p, "before_list_sessions", "ENOENT");
+    want(&p, "after_list_sessions", "ok");
+    want(&p, "after_sessions", "ok");
+    want(&p, "registry_after", "Recognized");
 }
 
 fn ephemeral_bind_is_allowed_only_when_port_zero_is_granted() {
@@ -847,7 +1027,11 @@ fn main() {
         }
         return;
     }
-    let tests: [(&str, fn()); 5] = [
+    let tests: [(&str, fn()); 6] = [
+        (
+            "the_config_dir_rule_is_covered_narrow_or_broad",
+            the_config_dir_rule_is_covered_narrow_or_broad,
+        ),
         (
             "landlock_confines_the_process_threads_and_children",
             landlock_confines_the_process_threads_and_children,

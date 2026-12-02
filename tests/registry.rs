@@ -148,6 +148,41 @@ fn wait_live(d: &Daemon, token: &str, name: &str, want: Option<(&str, &str)>, wi
     }
 }
 
+/// The daemon's read rule for Claude Code's config directory (§22.9).
+fn config_rule(d: &Daemon, token: &str) -> String {
+    d.get_json(token, "/api/v1/service/status")["sandbox"]["config_dir"]["rule"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no config_dir rule"))
+        .to_string()
+}
+
+/// Remove the registry directory, see the session fall back to its process, create the
+/// directory again and see it read and watched again.
+fn recreate_and_see_it(d: &Daemon, token: &str, reg: &Registry, claude: &StepClaude, cwd: &Path) {
+    std::fs::remove_dir_all(&reg.dir).unwrap();
+    wait_live(d, token, "alpha", Some(("unknown", "process")), LIVE_WITHIN);
+    reg.create();
+    reg.write(&file(claude.pid(), SID, cwd, "busy"));
+    wait_live(
+        d,
+        token,
+        "alpha",
+        Some(("working", "reported")),
+        Duration::from_secs(8),
+    );
+    common::daemon::wait_until("the new directory's watch", 8, || {
+        d.get_json(token, "/api/v1/service/status")["monitoring"]["registry_watch"] == true
+    });
+    reg.write(&file(claude.pid(), SID, cwd, "idle"));
+    wait_live(
+        d,
+        token,
+        "alpha",
+        Some(("waiting", "reported")),
+        LIVE_WITHIN,
+    );
+}
+
 /// A daemon over a fresh synthetic environment, signed in, its first scan done.
 fn start(t: &tempfile::TempDir, registry_first: bool) -> (SynthEnv, Registry, Daemon, String) {
     let env = synth::generate(&t.path().join("e"), 0).unwrap();
@@ -268,7 +303,9 @@ fn the_registry_alone_shows_every_state_live_and_a_crash_leaves_nothing_behind()
 }
 
 /// A registry directory that appears after the start is found by the 5 s read and watched from
-/// then on; a restart shows what the registry says at once, never "Session open".
+/// then on; a restart shows what the registry says at once, never "Session open". Under the broad
+/// read rule a recreated directory is read again; under the narrow one (§22.9) it is reported
+/// "unreadable — restart ccwm", and the restart reads it.
 #[test]
 fn a_registry_created_later_is_found_and_watched_and_a_restart_shows_its_states_at_once() {
     let t = common::tempdir();
@@ -302,6 +339,12 @@ fn a_registry_created_later_is_found_and_watched_and_a_restart_shows_its_states_
         LIVE_WITHIN,
     );
 
+    // The directory removed and created again (Claude Code's own cleanup): watched again. This
+    // daemon started without `sessions/`, so it may read the whole config directory (the broad
+    // rule, §22.9) and the new directory with it.
+    assert_eq!(config_rule(&d, &token), "broad");
+    recreate_and_see_it(&d, &token, &reg, &claude, &alpha);
+
     // A restart: the registry is read before the API serves.
     assert_eq!(d.stop().0, Some(0));
     let d = Daemon::start(&env, &[]);
@@ -312,8 +355,15 @@ fn a_registry_created_later_is_found_and_watched_and_a_restart_shows_its_states_
         (Some("waiting"), Some("reported")),
         "{v}"
     );
-    // The directory removed and created again (Claude Code's own cleanup): watched again.
+    // `projects/` and `sessions/` exist now: the narrow rule reads only those two, as they were
+    // at start. One created again cannot be read (A4); ccwm says so and asks for a restart.
+    assert_eq!(config_rule(&d, &token), "narrow");
     std::fs::remove_dir_all(&reg.dir).unwrap();
+    reg.create();
+    reg.write(&file(claude.pid(), SID, &alpha, "busy"));
+    common::daemon::wait_until("the registry unreadable", 8, || {
+        d.get_json(&token, "/api/v1/service/status")["registry"]["state"] == "unreadable"
+    });
     wait_live(
         &d,
         &token,
@@ -321,26 +371,42 @@ fn a_registry_created_later_is_found_and_watched_and_a_restart_shows_its_states_
         Some(("unknown", "process")),
         LIVE_WITHIN,
     );
-    reg.create();
-    reg.write(&file(claude.pid(), SID, &alpha, "busy"));
-    wait_live(
-        &d,
-        &token,
-        "alpha",
-        Some(("working", "reported")),
-        Duration::from_secs(8),
+    let out = common::daemon::command(&env)
+        .arg("status")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains(&format!(
+            "  registry: {} (tried ",
+            cc_workspace_manager::cli::REGISTRY_RESTART
+        )),
+        "{text}"
     );
-    common::daemon::wait_until("the new directory's watch", 8, || {
-        d.get_json(&token, "/api/v1/service/status")["monitoring"]["registry_watch"] == true
-    });
-    reg.write(&file(claude.pid(), SID, &alpha, "idle"));
-    wait_live(
-        &d,
-        &token,
-        "alpha",
-        Some(("waiting", "reported")),
-        LIVE_WITHIN,
+    assert!(
+        text.contains("  claude config folder: narrow (only its projects and sessions folders"),
+        "{text}"
     );
+    let out = common::daemon::command(&env)
+        .arg("doctor")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("config folder") && text.contains("restart ccwm"),
+        "{text}"
+    );
+    // The restart it asks for: the new directory is read.
+    assert_eq!(d.stop().0, Some(0));
+    let d = Daemon::start(&env, &[]);
+    let token = d.login(&env);
+    let v = live(&d, &token, "alpha");
+    assert_eq!(
+        (v["state"].as_str(), v["provenance"].as_str()),
+        (Some("working"), Some("reported")),
+        "{v}"
+    );
+    assert_eq!(config_rule(&d, &token), "narrow");
     drop(claude);
     assert_eq!(d.stop().0, Some(0));
 }
