@@ -19,9 +19,9 @@ use crate::clock::Clock;
 use crate::db::reader::Reader;
 use crate::db::writer::Writer;
 use crate::events::Notifier;
-use proc::{Identity, ProcFs, StartCheck};
+use proc::{Found, Identity, ProcFs, StartCheck};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -98,6 +98,13 @@ pub struct Reported {
     pub resolve: bool,
 }
 
+/// A registry file accepted by a full check: the version of the file, and what the check found.
+struct Checked {
+    file: crate::discovery::dirfd::Stamp,
+    found: Found,
+    check: StartCheck,
+}
+
 pub struct Presence {
     store: Mutex<Store>,
     proc: ProcFs,
@@ -115,6 +122,9 @@ pub struct Presence {
     registry_config_dir: Option<std::path::PathBuf>,
     /// The last read: its counts, and what it accepted (for `ccwm doctor --cross-check`).
     registry_read: Mutex<(RegistryStatus, Vec<registry::Observed>)>,
+    /// Per pid, the registry file version the last read accepted and the process it was checked
+    /// against in full ([`ProcFs::validate_registered`]), for the cheap path of the next read.
+    registry_checked: Mutex<HashMap<u32, Checked>>,
     /// `indicator.show_noninteractive` (§21.8, O17), live.
     show_noninteractive: AtomicBool,
     /// `indicator.live_first` (§21.8): projects with an open session lead the listing. Live.
@@ -148,6 +158,7 @@ impl Presence {
             registry: None,
             registry_config_dir: None,
             registry_read: Mutex::new((RegistryStatus::default(), Vec::new())),
+            registry_checked: Mutex::new(HashMap::new()),
             show_noninteractive: AtomicBool::new(false),
             live_first: AtomicBool::new(true),
         }
@@ -410,21 +421,26 @@ impl Presence {
         }
         let mut items = Vec::with_capacity(pass.entries.len());
         let mut observed = Vec::with_capacity(pass.entries.len());
+        let mut checked = self
+            .registry_checked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut still = HashMap::with_capacity(pass.entries.len());
         for entry in &pass.entries {
-            match self
-                .proc
-                .validate_registered(entry, self.uid, &self.boot_id)
-            {
-                Ok((found, check)) => {
-                    if check == StartCheck::Fallback {
+            match self.check_registered(entry, checked.remove(&entry.pid)) {
+                Ok(c) => {
+                    if c.check == StartCheck::Fallback {
                         status.fallback_start_checks += 1;
                     }
-                    items.push(RegItem::new(found, entry));
+                    items.push(RegItem::new(c.found.clone(), entry));
                     observed.push(registry::Observed::from(entry));
+                    still.insert(entry.pid, c);
                 }
                 Err(r) => *status.rejected.entry(r.as_str()).or_default() += 1,
             }
         }
+        *checked = still;
+        drop(checked);
         status.accepted = u32::try_from(items.len()).unwrap_or(u32::MAX);
         *self.registry_read.lock().unwrap_or_else(|e| e.into_inner()) = (status, observed);
         let applied = self
@@ -435,6 +451,31 @@ impl Presence {
         }
         self.publish(&applied.projects);
         applied.resolve
+    }
+
+    /// The process of a registry file. A file unchanged since the last read accepted it, whose
+    /// process has the same identity (pid and start time) and is not a zombie, keeps that read's
+    /// verdict: one `/proc/<pid>/stat` read, as for a session known from hooks (the sweep). Any
+    /// other file — new, rewritten, or whose process is gone or another one now (pid reuse) — is
+    /// checked in full (§22.4).
+    fn check_registered(
+        &self,
+        entry: &registry::Entry,
+        last: Option<Checked>,
+    ) -> Result<Checked, proc::RegistryReject> {
+        if let Some(last) = last {
+            if last.file == entry.file && self.proc.alive(&last.found.identity) {
+                return Ok(last);
+            }
+        }
+        let (found, check) = self
+            .proc
+            .validate_registered(entry, self.uid, &self.boot_id)?;
+        Ok(Checked {
+            file: entry.file,
+            found,
+            check,
+        })
     }
 
     /// The registry's last read, for `/service/status`, `ccwm status` and `ccwm doctor`.
@@ -1419,6 +1460,64 @@ mod tests {
             + &serde_json::to_string(&p.registry_status()).unwrap()
             + &serde_json::to_string(&p.live("proj")).unwrap();
         assert!(!shown.contains("CANARY"), "{shown}");
+    }
+
+    /// §22.4, the cheap path: a file unchanged since the last read accepted it, whose process has
+    /// the same identity, keeps that verdict with one liveness check. A rewritten file, a new
+    /// process under the same pid (reuse) and a zombie are all checked in full.
+    #[tokio::test]
+    async fn an_unchanged_registry_file_gets_the_liveness_check_only_and_pid_reuse_is_still_caught()
+    {
+        let e = env(); // claude 100, started at 20 ticks
+        let reg = Registry::new();
+        reg.file(100, A, Some(20), BUSY);
+        let p = e.restarted().with_registry(reg.0.path(), real_uid());
+        assert!(p.refresh_registry());
+        assign_all(&p, "proj");
+        let read = |p: &Presence| {
+            let st = p.registry_status();
+            (st.accepted, st.rejected.into_iter().collect::<Vec<_>>())
+        };
+        assert_eq!(read(&p), (1, vec![]));
+
+        // Taken: the same process (pid and start time) with another command line is not looked
+        // at again while its file is unchanged.
+        e.fake.process(100, UID, 50, 20, &["bash"]);
+        p.refresh_registry();
+        assert_eq!(read(&p), (1, vec![]), "unchanged file, same process");
+        assert_eq!(p.live("proj").unwrap().state, State::Working);
+        // A rewritten file (even with the same content) is checked in full.
+        reg.file(100, A, Some(20), BUSY);
+        p.refresh_registry();
+        assert_eq!(
+            read(&p),
+            (0, vec![("not_claude", 1)]),
+            "rewritten: full check"
+        );
+        e.fake.process(100, UID, 50, 20, &["claude"]);
+        reg.file(100, A, Some(20), BUSY);
+        p.refresh_registry();
+        assert_eq!(read(&p), (1, vec![]));
+
+        // Pid reuse with the file left as it was: another process (start 25) holds pid 100.
+        e.fake.process(100, UID, 50, 25, &["claude"]);
+        p.refresh_registry();
+        assert_eq!(
+            read(&p),
+            (0, vec![("reused", 1)]),
+            "the cheap path's identity check fails, the full check refuses it"
+        );
+        assert!(p.session_live(A).is_none(), "the old process is closed");
+
+        // A zombie with its file unchanged: gone.
+        reg.file(100, A, Some(25), BUSY);
+        p.refresh_registry();
+        assert_eq!(read(&p), (1, vec![]));
+        e.fake
+            .process_full(100, "claude", UID, UID, 50, 25, 'Z', &[b"claude"]);
+        p.refresh_registry();
+        assert_eq!(read(&p), (0, vec![("gone", 1)]));
+        assert!(p.session_live(A).is_none());
     }
 
     #[tokio::test]

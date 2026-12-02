@@ -2171,7 +2171,11 @@ to screen's own expansion and started a plain `claude` that was ended at its tru
   `dirfd::Stamp` (an `fstatat` that opens nothing) keys the cache; `record::ObjectOnly<T>` shared with `hook`.
 - **Step 4 (identity):** `ProcFs::validate_registered(entry, uid, boot_id) -> (Found, StartCheck)`: `procStart`
   equal to `/proc/<pid>/stat` field 22 (`Exact`), else start ≤ `startedAt` + 2 s through `/proc/stat` `btime`
-  and `USER_HZ` = 100 (`Fallback`, counted); `RegistryReject`.
+  and `USER_HZ` = 100 (`Fallback`, counted); `RegistryReject`. **Since 2026-12-02** (the idle benchmark of
+  step 10: every 5 s each registered process cost four `/proc` reads) `registry::Entry::file` is the `Stamp` of
+  the parsed file version, and `Presence::check_registered` keeps per pid the last accepted `Checked {file,
+  found, check}`: the same stamp and `ProcFs::alive(identity)` reuse it, anything else calls
+  `validate_registered`; the map holds only what the last read accepted.
 - **Step 5 (presence):** `store::Open` is one process (key: `Identity`) with `session_id`, a `HookState` (the v0.2
   machine; `source` hook/recorded/process) and an optional `RegPart` (`state`, `since`, the file's last session
   id); `Open::shown()` gives (state, since, provenance). `Store::apply` keeps v0.2's rules per process: a process

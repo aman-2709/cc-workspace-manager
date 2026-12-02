@@ -1057,6 +1057,15 @@ mod tests {
             sdk_entrypoint: false,
             status: None,
             waiting_for: None,
+            // Which version of the file: not looked at here (presence's cheap path is).
+            file: crate::discovery::dirfd::Stamp {
+                id: crate::discovery::dirfd::Identity { dev: 1, ino: 1 },
+                size: 1,
+                mtime_ns: 0,
+                ctime_ns: 0,
+                uid: UID,
+                regular: true,
+            },
         }
     }
 

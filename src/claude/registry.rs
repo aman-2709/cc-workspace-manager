@@ -155,6 +155,9 @@ pub struct Entry {
     pub status: Option<Status>,
     /// Only kept when `status` is `waiting`.
     pub waiting_for: Option<WaitingFor>,
+    /// The version of the file this was parsed from (device, inode, size, modification and change
+    /// times, owner): equal from one pass to the next while the file is unchanged.
+    pub file: Stamp,
 }
 
 impl std::fmt::Debug for Entry {
@@ -298,8 +301,9 @@ fn parse_record(bytes: &[u8]) -> Result<Record, Reject> {
         .map_err(|_| Reject::Malformed)
 }
 
-/// Check a parsed record against its file's pid and the time now (ms since the epoch).
-fn validate(r: &Record, file_pid: u32, now_ms: f64) -> Result<Entry, Reject> {
+/// Check a parsed record against its file's pid and the time now (ms since the epoch); `file` is
+/// the stamp of the version it was parsed from.
+fn validate(r: &Record, file: Stamp, file_pid: u32, now_ms: f64) -> Result<Entry, Reject> {
     if r.pid != Some(u64::from(file_pid)) {
         return Err(Reject::PidMismatch);
     }
@@ -332,6 +336,7 @@ fn validate(r: &Record, file_pid: u32, now_ms: f64) -> Result<Entry, Reject> {
         sdk_entrypoint: r.entrypoint.as_deref() == Some("sdk-cli"),
         status,
         waiting_for,
+        file,
     })
 }
 
@@ -411,14 +416,14 @@ impl Reader {
                 continue;
             }
             seen.push(entry.name.clone());
-            let record = match self.record(&dir, &entry.name, &mut pass) {
+            let (stamp, record) = match self.record(&dir, &entry.name, &mut pass) {
                 Ok(r) => r,
                 Err(reject) => {
                     pass.reject(reject);
                     continue;
                 }
             };
-            match validate(record, pid, now_ms) {
+            match validate(record, stamp, pid, now_ms) {
                 Ok(e) => {
                     if e.has_unknown_value() {
                         pass.unknown_values += 1;
@@ -432,13 +437,14 @@ impl Reader {
         pass
     }
 
-    /// The parsed record of `name`, from the cache while the file is unchanged.
+    /// The parsed record of `name` and the stamp of the version it was parsed from, from the
+    /// cache while the file is unchanged.
     fn record(
         &mut self,
         dir: &DirHandle,
         name: &OsStr,
         pass: &mut Pass,
-    ) -> Result<&Record, Reject> {
+    ) -> Result<(Stamp, &Record), Reject> {
         let stamp = dir.stamp(name).map_err(|_| Reject::Unreadable)?;
         check_stamp(&stamp, self.uid)?;
         let fresh = self.cache.get(name).is_some_and(|(s, _)| *s == stamp);
@@ -448,8 +454,9 @@ impl Reader {
             self.cache
                 .insert(name.to_os_string(), (read.0.unwrap_or(stamp), read.1));
         }
-        match &self.cache[name].1 {
-            Ok(r) => Ok(r),
+        let (stamp, parsed) = &self.cache[name];
+        match parsed {
+            Ok(r) => Ok((*stamp, r)),
             Err(e) => Err(*e),
         }
     }
@@ -849,15 +856,24 @@ mod tests {
         let mut r = Reader::new(t.path(), me());
         let p = r.pass(NOW);
         assert_eq!((p.read, p.entries[0].status), (1, Some(Status::Idle)));
+        let first = p.entries[0].file;
         let p = r.pass(NOW);
         assert_eq!(p.read, 0, "unchanged: not read");
         assert_eq!(p.entries[0].status, Some(Status::Idle));
-        // Claude Code writes a new file each time (rename): a new identity.
+        assert_eq!(p.entries[0].file, first, "unchanged: the same stamp");
+        // Claude Code writes a new file each time (rename): a new identity, and a new stamp
+        // even when the content is the same.
         let staged = t.path().join("staged");
+        fs::write(&staged, record(4242, r#","status":"idle""#)).unwrap();
+        fs::rename(&staged, t.path().join(DIR).join("4242.json")).unwrap();
+        let p = r.pass(NOW);
+        assert_eq!((p.read, p.entries[0].status), (1, Some(Status::Idle)));
+        assert_ne!(p.entries[0].file, first, "same content, another file");
         fs::write(&staged, record(4242, r#","status":"busy""#)).unwrap();
         fs::rename(&staged, t.path().join(DIR).join("4242.json")).unwrap();
         let p = r.pass(NOW);
         assert_eq!((p.read, p.entries[0].status), (1, Some(Status::Busy)));
+        let renamed = p.entries[0].file;
         // A rewrite in place changes the change time at least.
         std::thread::sleep(std::time::Duration::from_millis(20));
         fs::write(
@@ -867,6 +883,10 @@ mod tests {
         .unwrap();
         let p = r.pass(NOW);
         assert_eq!(p.entries[0].status, Some(Status::Shell));
+        assert_ne!(
+            p.entries[0].file, renamed,
+            "rewritten in place: another stamp"
+        );
         // Removed: gone from the pass and from the cache.
         fs::remove_file(t.path().join(DIR).join("4242.json")).unwrap();
         let p = r.pass(NOW);

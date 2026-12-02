@@ -654,6 +654,7 @@ Close the gaps of an indicator that only hears events (§21): "needs approval" t
 - **Clock robustness (maintainer addition A3):** the fallback turns the start time (clock ticks since boot, which include suspended time) into wall time through the boot time, so a clock step after the start (NTP, a manual change) moves the result: a step forward of more than 2 s would refuse a live session as reused. That is why the exact check comes first. The tests cover suspend/resume and clock steps for both checks, and the real-home check includes a suspend/resume.
 - **No namespace check:** `pidDomain` is not read. A file from a container naming a host pid is stopped only by the UID, `argv[0]` and start-time checks (documented limit).
 - **Non-interactive** (hidden as in §21.8): `entrypoint` `sdk-cli`, or §21.5's command-line rule (`kind` says `interactive` for `-p` runs).
+- **Checked once per file version (maintainer, 2026-12-02):** a file unchanged since the last read accepted it (the same device, inode, size, modification and change times) whose process still has the same identity (pid and start time) and is not a zombie keeps that read's verdict: one `/proc/<pid>/stat` read, as a session known from hooks gets in the sweep. A new or rewritten file, or a failed identity check (the process gone, or another one under the pid), gets every check above again. The UID and `argv[0]` of a process whose identity is unchanged are not read again (a process does not become another one without a new start time).
 
 ### 22.5 States and their source
 | Registry | State | Label |
