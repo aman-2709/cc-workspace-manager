@@ -29,7 +29,6 @@ use store::{
     Counters, FactOutcome, LiveFilter, LiveView, LogEntry, OpenCounts, Outcome, Persist, Refusal,
     RegItem, SessionLive, Store,
 };
-use tokio::sync::watch;
 
 /// Open processes are checked this often while any is tracked (§21.6, O13), and the registry is
 /// read again at the same pace (§22.7).
@@ -659,23 +658,19 @@ impl Presence {
         }
     }
 
-    /// Run [`Self::sweep`] every [`SWEEP_INTERVAL`] until `stop`. The registry is read at the
-    /// same pace, and on every change, by the tracker (`Tracker::run_registry`): new processes
-    /// need their projects resolved.
-    pub async fn run_sweeper(self: Arc<Self>, mut stop: watch::Receiver<bool>) {
-        let mut tick = tokio::time::interval(SWEEP_INTERVAL);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tokio::select! {
-                _ = tick.tick() => {
-                    let closed = self.sweep();
-                    if !closed.is_empty() {
-                        tracing::debug!(closed = closed.len(), "open sessions whose process is gone were closed");
-                    }
-                }
-                () = crate::events::until_stopped(&mut stop) => break,
-            }
+    /// What runs every [`SWEEP_INTERVAL`] (blocking: `/proc` and the registry's directory): the
+    /// [`Self::sweep`], then a read of the registry. One timer for both, so an idle daemon wakes
+    /// once per interval (the tracker's `run_registry` calls it; a change of the registry is read
+    /// on its own). Returns [`Self::refresh_registry`]'s answer: new processes to resolve.
+    pub fn sweep_and_read_registry(&self) -> bool {
+        let closed = self.sweep();
+        if !closed.is_empty() {
+            tracing::debug!(
+                closed = closed.len(),
+                "open sessions whose process is gone were closed"
+            );
         }
+        self.refresh_registry()
     }
 }
 
@@ -1518,6 +1513,30 @@ mod tests {
         p.refresh_registry();
         assert_eq!(read(&p), (0, vec![("gone", 1)]));
         assert!(p.session_live(A).is_none());
+    }
+
+    /// The 5 s tick does both: a hook-known process that exited is closed, and the registry is
+    /// read (a new process in it: resolve).
+    #[tokio::test]
+    async fn the_tick_sweeps_and_reads_the_registry() {
+        let e = env();
+        e.fake.process(500, UID, 50, 50, &["claude"]);
+        e.fake.process(510, UID, 500, 51, &["ccwm", "hook", "Stop"]);
+        let reg = Registry::new();
+        let p = e.restarted().with_registry(reg.0.path(), real_uid());
+        p.report(Some(510), report(Event::Stop, B, None)).unwrap();
+        assert_eq!(p.events().open, 1);
+        e.fake.remove(500);
+        reg.file(100, A, Some(20), BUSY);
+        assert!(
+            p.sweep_and_read_registry(),
+            "the registry's new process: resolve"
+        );
+        assert_eq!(p.registry_status().accepted, 1);
+        assert_eq!(p.events().open, 1, "B's process is gone, A's is open");
+        assign_all(&p, "proj");
+        assert!(p.session_live(B).is_none());
+        assert_eq!(p.session_live(A).unwrap().state, State::Working);
     }
 
     #[tokio::test]

@@ -478,7 +478,6 @@ async fn run(p: Prepared) -> Result<()> {
         tokio::spawn(Arc::clone(&tracker).run_reconciler(stop_rx.clone())),
         tokio::spawn(Arc::clone(&tracker).run_signals(signals_rx, stop_rx.clone())),
         tokio::spawn(Arc::clone(&service).run_publisher(changes, stop_rx.clone())),
-        tokio::spawn(Arc::clone(&presence).run_sweeper(stop_rx.clone())),
         tokio::spawn(Arc::clone(&tracker).run_registry(stop_rx.clone())),
     ];
 

@@ -1971,7 +1971,8 @@ against a socket that never answers, the 1 s watchdog, the guarded snippet with 
   process gone", "restored", "dropped at start: process gone", "cleared: …"). The activity states arrive in stop 2.
 - **`presence::Presence`**: `report` (walk outside the lock, apply under it, persistence queued after),
   `sweep` (`/proc` reads outside the lock, `close_if` the identity is unchanged), `restore` (before the socket
-  serves), `clear` (with "Clear session index"), `events`, `run_sweeper` (5 s, stopped with the other tasks).
+  serves), `clear` (with "Clear session index"), `events`, `run_sweeper` (5 s, stopped with the other tasks; from v0.3.0 `sweep_and_read_registry`, called by
+  `Tracker::run_registry`'s 5 s tick: one timer for the sweep and the registry read).
   `Clock::now_ms` (default: seconds × 1000) times the log.
 - **`ccwm hooks print`** (stdout: the snippet only; stderr: a warning when the binary is not
   `~/.local/bin/ccwm`, and a one-line hint when stdout is a terminal) and **`ccwm hooks events [--follow]`**
@@ -2200,7 +2201,9 @@ to screen's own expansion and started a plain `claude` that was ended at its tru
   `Tracker::run_registry`**, not inline in the signal queue and not in `Presence::run_sweeper` (a deviation from
   the plan's wording, same behaviour): `Signal::Registry` only stores a `Notify` permit, so a read never waits
   behind a walk or a session ingest, and changes during a read cause exactly one more read. The task also reads
-  every `SWEEP_INTERVAL` (5 s), resolves projects when a process opened or changed session
+  every `SWEEP_INTERVAL` (5 s) — since 2026-12-02 after the presence sweep, in the same blocking call
+  (`Presence::sweep_and_read_registry`; `Presence::run_sweeper` is gone): two 5 s timers woke an idle daemon
+  twice per interval (the idle benchmark, docs/benchmarks.md) —, resolves projects when a process opened or changed session
   (`resolve_open_sessions`), and asks for the watch again while the directory exists without one (it appeared
   after the start, was created again, or a limit refused it). `Signal::Registry` causes no rule rebalancing.
   **Benchmark (what was run, 2026-12-01):** `scripts/bench.py --only registry` with the release builds (glibc

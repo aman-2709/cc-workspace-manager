@@ -218,36 +218,43 @@ impl Tracker {
         }
     }
 
-    /// Read the registry when the monitor signals a change ([`Signal::Registry`]) and every
-    /// [`SWEEP_INTERVAL`](crate::presence::SWEEP_INTERVAL) (the only intake without a watch),
-    /// until `stop`. A task of its own: a read never waits behind a walk in the signal queue.
+    /// Read the registry when the monitor signals a change ([`Signal::Registry`]), and every
+    /// [`SWEEP_INTERVAL`](crate::presence::SWEEP_INTERVAL) together with the presence sweep (the
+    /// only intake without a watch; one timer for both), until `stop`. A task of its own: a read
+    /// never waits behind a walk in the signal queue.
     pub async fn run_registry(self: Arc<Self>, mut stop: watch::Receiver<bool>) {
         let mut tick = tokio::time::interval(crate::presence::SWEEP_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tokio::select! {
+            let sweep = tokio::select! {
                 biased;
                 () = crate::events::until_stopped(&mut stop) => break,
-                () = self.registry_wake.notified() => {}
-                _ = tick.tick() => {}
-            }
-            if let Err(e) = self.read_registry().await {
+                () = self.registry_wake.notified() => false,
+                _ = tick.tick() => true,
+            };
+            if let Err(e) = self.read_registry(sweep).await {
                 tracing::warn!(error = %e, "reading Claude Code's session registry failed");
             }
         }
     }
 
-    /// One read of the registry on a blocking thread; new processes get their projects, and a
-    /// directory that exists without a watch (it appeared after the start, was created again,
-    /// or a limit refused it) is asked for one.
-    async fn read_registry(self: &Arc<Self>) -> Result<()> {
+    /// One read of the registry on a blocking thread (with `sweep`, after the presence sweep);
+    /// new processes get their projects, and a directory that exists without a watch (it
+    /// appeared after the start, was created again, or a limit refused it) is asked for one.
+    async fn read_registry(self: &Arc<Self>, sweep: bool) -> Result<()> {
         let Some(presence) = self.presence.get() else {
             return Ok(());
         };
         let p = Arc::clone(presence);
-        let resolve = tokio::task::spawn_blocking(move || p.refresh_registry())
-            .await
-            .map_err(|e| crate::error::Error::new(format!("registry read failed: {e}")))?;
+        let resolve = tokio::task::spawn_blocking(move || {
+            if sweep {
+                p.sweep_and_read_registry()
+            } else {
+                p.refresh_registry()
+            }
+        })
+        .await
+        .map_err(|e| crate::error::Error::new(format!("registry read failed: {e}")))?;
         if resolve {
             self.resolve_open_sessions().await?;
         }
