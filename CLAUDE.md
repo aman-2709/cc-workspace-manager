@@ -18,7 +18,8 @@ Independent, unofficial tool to discover, track and resume Claude Code projects.
   - Until step 6 the registry is read only at daemon start; until step 7 the API can return `needs_input`, `working_background` and `provenance` that the UI does not render yet, and `/service/status` lacks the `registry` block (`Presence::registry_status()` exists).
   - Step 7 must add the UI tests for the "Needs your answer" label (step 1 review amendment 1).
   - A4 (step 8): find out whether Claude Code removes an empty `sessions/` **only** by `strace` of a `claude` with a synthetic HOME; never read the install directory. A5 (step 9): `strace` of `claude agents --json`'s writes, same way.
-  - `docs/plans/v0.3.0.md` is under `docs/`, so the release archive (`git ls-files -- docs`) would ship it: decide at step 10 whether `scripts/package-release.sh` leaves `docs/plans/` out.
+  - **Decided (2026-12-01), done in step 10:** `scripts/package-release.sh` leaves `docs/plans/` out of the release archive, and the archive test in `tests/service.rs` checks it (its expected listing, derived from `git ls-files -- docs`, excludes `docs/plans/` too).
+  - CI passed on the branch after `a353d5b` (the registry's file owner passed explicitly).
   - The plan file was written from the planning session, not copied from `~/.claude/plans/` (never opened).
 - **Behaviour changes from v0.2 the maintainer approved with step 5:** a second terminal on one session is a record of its own ("· 2 open"), each ends only its own; an event of another session from the same process moves the process to it; "· N open" counts processes.
 - **Reminders:** reading anything outside the repo needs the maintainer's permission first; the review report of 2026-11-29 stays out of the repo; ARCHITECTURE gets no Claude Code internal names and no named comparisons; one commit per step, signed off, no AI attribution.
