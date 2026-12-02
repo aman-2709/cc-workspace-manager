@@ -1524,11 +1524,18 @@ the background session (left to the maintainer: it changes Claude Code's state).
   daemon in a synthetic environment (`/tmp/ccwm-s10`, removed); troubleshooting ("Live sessions show nothing", by
   the registry line first); how-it-works (the registry in the diagram, a registry walkthrough, the state table);
   README, configuration, data retention, SECURITY.md (links and wording). CHANGELOG `[0.3.0]`. Version 0.3.0.
-- **Benchmark** (`scripts/bench.py --only registry`, release builds glibc and musl, 32 fake processes): idle
-  0.12 % / 0.17 % of one core, RSS 15.5 / 11.8 MiB, a change in the API after 114 / 111 ms median (128 ms at most),
-  31 files rewritten every second: 2.2 % / 2.1 %. The higher churn figure than step 6's (1.6 / 1.2 %) was checked:
-  the step 6 commit, built from `git archive` into `/tmp` (removed) and run right after, gave 2.0 % under the same
-  load, this tree 2.2 %, 2.1 % and 1.8 % — the host's load, not the code (docs/benchmarks.md).
+- **Benchmark** (`scripts/bench.py --only registry`, release builds glibc and musl, 32 fake processes): the first
+  run gave idle 0.12 % / 0.17 % of one core; whether all projects were watched was not checked then (below). The
+  higher churn figure than step 6's (1.6 / 1.2 %) was checked: the step 6 commit, built from `git archive` into
+  `/tmp` (removed) and run right after, gave 2.0 % under the same load, this tree 2.2 %, 2.1 % and 1.8 % — the
+  host's load, not the code. Final figures: docs/benchmarks.md.
+- **Idle follow-up (maintainer, 2026-12-02):** `bench.py --only idle` (`9e3384f`), 200 projects, 600 s, v0.2.2 and
+  0.3.0 with 0 and 32 fake processes. The first runs measured polling: this user's inotify watches were used up by
+  other programs (65,554 of 65,536), every synthetic daemon polled its projects; `bench.py` now refuses such a run.
+  With the limit raised by the maintainer (524,288): every registered process got the full check every 5 s (0.153 %
+  with 32) → the cheap path (`5bea025`, 0.070–0.083 %); two 5 s timers (sweep, registry) → one (`3ebfac3`: 929 →
+  764 context switches with no process; CPU 0.09 s in 600 s against 0.2.2's 0.03–0.07 s). Every release build of a
+  compared version was built from `git archive` into `/tmp` (removed). Numbers: docs/benchmarks.md.
 - **Inspector against the fixtures:** `scripts/inspect-session-registry.py snapshot --root <tmp>` on copies of
   `tests/fixtures/registry/2.1.332/*.json` (synthetic, in `/tmp`, removed) to confirm what its output looks like
   for the comparison the maintainer will make (docs/plans/v0.3.0.md, "The real-home check").

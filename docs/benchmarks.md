@@ -177,26 +177,74 @@ worst case (about 490 MiB at the peak). With the cache it can be lower; that is 
 500-project scenario with 0.1.1 gave 21.6 MiB after start and a 25.8 MiB peak in the 10,000-file burst
 (0.1.0: 21.4 and 25.0).
 
+### Idle with open Claude Code sessions (v0.3.0)
+
+Measured on 2026-12-02 with `scripts/bench.py --only idle` (release builds, glibc), on the same host, four runs at
+a time in separate synthetic environments. The method of the projects table above: 200 projects (every fifth a
+Git repository), the daemon started and left until quiet, then 600 s in which nothing is done to it, which
+includes the one scheduled reconciliation (`scan_interval_secs = 600`; it ran Git in none of the runs). Fake
+Claude Code processes (`bash` started under the name `claude`, never the real binary) each have their
+`sessions/<pid>.json`, state idle; with none, the `sessions` folder exists and is empty. Every project was
+watched (1,870 watches) and, in 0.3.0, the registry folder too; `bench.py` now refuses a run where it is not so
+(below).
+
+Final build (`3ebfac3`), the four runs together:
+
+| | ccwm | Claude Code processes | idle CPU over 600 s | context switches of the runtime's threads |
+|---|---|---|---|---|
+| | 0.2.2 (no registry: the files are ignored) | 0 | 0.07 s = 0.012 % of one core | 398 |
+| (a) | 0.2.2 | 32 | 0.05 s = 0.008 % | 400 |
+| (b) | 0.3.0 | 0 | 0.09 s = 0.015 % | 764 |
+| (c) | 0.3.0 | 32 | 0.50 s = 0.083 % | 785 |
+
+Earlier the same day, the builds before the two changes below (four runs together, then again):
+
+| | ccwm | Claude Code processes | idle CPU over 600 s | context switches |
+|---|---|---|---|---|
+| (a) | 0.2.2 | 32 | 0.03 s = 0.005 % | 402 |
+| (b) | `5bea025` (two 5 s timers) | 0 | 0.07 s = 0.012 % | 929 |
+| (c) | `5bea025` | 32 | 0.42 s = 0.070 % | 1,024 |
+| (c) | `b41a2d2` (every process checked in full every 5 s) | 32 | 0.92 s = 0.153 % | 1,041 |
+
+CPU is counted in 10 ms ticks: (a) and (b) are 3 to 9 ticks in ten minutes, and the same build varies by a few
+ticks from run to run (0.2.2 with 32 processes: 0.03 s, then 0.05 s). Without open sessions, 0.3.0 idles like
+0.2.2. The 0.003 % of the projects table (0.1.0) predates the 5 s sweep of open sessions that 0.2 added.
+
+- **Every process checked in full every 5 s** (until `5bea025`): four `/proc` reads per registered process
+  per read. Now a file unchanged since its last check, whose process has the same pid and start time, gets
+  one `/proc/<pid>/stat` read (REQUIREMENTS.md §22.4): (c) 0.92 s → 0.42–0.50 s.
+- **Two 5 s timers** (until `3ebfac3`): the presence sweep (0.2) and the registry read woke the daemon twice
+  per interval. One timer now runs both, in one call on the blocking pool: (b) 929 → 764 context switches. The
+  rest above 0.2.2's 400 is that call's hand-off to the blocking pool (0.2.2 swept on the runtime's thread).
+- **What (c) still costs**, per 5 s and 32 processes: a listing of the folder and a `stat` of each file, then
+  two `/proc/<pid>/stat` reads per process (the sweep's and the registry's), about 4 ms of CPU.
+
+**Measured wrongly first.** The first runs of this comparison, the same day, gave 0.12 % for (a) and (b) and
+0.25 % for (c): other programs held all of this user's inotify watches (65,554 of `max_user_watches` 65,536), so
+every synthetic daemon got one or two and polled all its projects. Those numbers measured polling. Since
+`9e3384f` `bench.py` stops with an error when a project is polled or partly watched, or the registry has no
+watch.
+
 ### Session registry (v0.3.0)
 
-Measured on 2026-12-02 with release builds of the 0.3.0 tree (`scripts/bench.py --only registry`), on the
-same host. 32 fake Claude Code processes (`bash` started under the name `claude`, never the real binary), each
-with its `sessions/<pid>.json` written the way Claude Code writes it (a new file renamed over the old one), in
-a synthetic config folder.
+Measured on 2026-12-02 with release builds of `3ebfac3` (`scripts/bench.py --only registry`), on the same host,
+everything watched. 32 fake Claude Code processes, each with its `sessions/<pid>.json` written the way Claude Code
+writes it (a new file renamed over the old one), in a synthetic config folder with the 8 fixture projects.
 
 | | glibc build | musl binary (release) |
 |---|---|---|
-| idle CPU over 60 s (the 5 s sweep reads the folder; unchanged files are only stat'ed) | 0.12 % of one core | 0.17 % of one core |
-| RSS while idle | 15.5 MiB | 11.8 MiB |
-| one file rewritten → the new state in the HTTP API (40 changes, the API polled every 5 ms): median, p95, max | 114, 123, 125 ms | 111, 121, 128 ms |
-| all 31 other files rewritten every second for 30 s: CPU | 2.2 % of one core | 2.1 % of one core |
-| RSS after that | 15.9 MiB | 11.8 MiB (peak 12.2 MiB) |
+| idle CPU over 60 s (3 and 6 ticks) | 0.03 s = 0.05 % of one core | 0.06 s = 0.10 % |
+| RSS while idle | 15.9 MiB | 12.1 MiB |
+| one file rewritten → the new state in the HTTP API (40 changes, the API polled every 5 ms): median, p95, max | 106, 109, 111 ms | 115, 118, 119 ms |
+| all 31 other files rewritten every second for 30 s: CPU | 2.2 % of one core | 2.7 % of one core |
+| RSS after that | 16.6 MiB | 12.2 MiB (peak 12.5 MiB) |
 
 100 ms of each latency is the quiet window ccwm waits for before it reads (REQUIREMENTS.md §22.7). Rewriting
-every file every second is far more than Claude Code does (a file changes when its session changes state). The
-same scenario on the step 6 build gave 1.6 % (glibc) and 1.2 % (musl) in that last test on 2026-12-01. Run again
-on 2026-12-02 one after the other (load average about 2.5 from other programs), the step 6 build gave 2.0 % and
-this one 2.2 %, 2.1 % and 1.8 % in three runs: the difference is the host's load, not the code.
+every file every second is far more than Claude Code does (a file changes when its session changes state), and
+every rewritten file gets the full check. That test gave 1.2–2.7 % over the builds and days it was run (1.6 % /
+1.2 % on the step 6 build on 2026-12-01; on 2026-12-02 the step 6 build 2.0 % and later builds 1.8–2.7 % under the
+same load): the host's load, not the code. (An earlier version of this table, measured the same morning, said
+0.12 % / 0.17 % idle; whether its 8 projects were all watched then was not checked.)
 
 ## Reproducing
 
@@ -206,6 +254,7 @@ scripts/bench.py --bin target/release                        # ~15 minutes (10 o
 scripts/bench.py --bin target/release --idle 0 --only burst,exhaustion
 scripts/bench.py --bin target/release --only ignore          # the ignore-rule limits, about two minutes
 scripts/bench.py --bin target/release --only registry        # the session registry, about two minutes
+scripts/bench.py --bin target/release --only idle --projects 200 --idle 600 --idle-processes 32   # idle with open sessions
 ```
 
 The directories-moved-in measurement is the procedure in the appendix of
