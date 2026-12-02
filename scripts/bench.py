@@ -22,10 +22,16 @@ and measures, per scenario, from /proc and the daemon's own status over its Unix
              files were skipped, and RSS after each of --ignore-scans further scans with every
              project polled (a watch budget of 1: each scan walks every project again; the
              compiled rules of unchanged files are reused, so memory must stay where it is).
+  registry   Claude Code's session registry (REQUIREMENTS.md §22.7) with --registry-processes fake
+             Claude Code processes (`bash` named `claude`, never the real one) and their
+             `sessions/<pid>.json` files: idle CPU and RSS over --registry-idle seconds (the 5 s
+             reads only stat unchanged files), the latency from a rewritten file to the state in the
+             HTTP API (--registry-changes changes; the API is polled every 5 ms), and the CPU of
+             every file rewritten once a second for --registry-churn seconds.
 
 Usage (build first: cargo build --release --bins):
   scripts/bench.py --bin target/release [--projects 500] [--idle 600] [--sessions-mb 500]
-                   [--only projects,burst,exhaustion,sessions,ignore] [--keep]
+                   [--only projects,burst,exhaustion,sessions,ignore,registry] [--keep]
 Prints a JSON document with every measurement and the host description. Standard library only.
 """
 
@@ -569,6 +575,140 @@ def scenario_ignore(args, base, results):
         shutil.rmtree(env.root, ignore_errors=True)
 
 
+class FakeClaude:
+    """A process the daemon takes for Claude Code: `bash` with argv[0] `claude` running a script
+    that only sleeps (a script file, so bash never execs its last command). No CLAUDE* variable
+    is passed on, and it runs no hook."""
+
+    def __init__(self, script):
+        self.proc = subprocess.Popen(
+            ["claude", script],
+            executable="/bin/bash",
+            env={"PATH": "/usr/bin:/bin"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        self.pid = self.proc.pid
+        with open(f"/proc/{self.pid}/stat") as f:
+            # Field 22, the start time in clock ticks since boot: what Claude Code writes as
+            # `procStart`.
+            self.start = f.read().rsplit(")", 1)[1].split()[22 - 3]
+
+    def kill(self):
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.proc.wait()
+
+
+def write_registry_file(sessions, claude, sid, cwd, status):
+    """A registry file as Claude Code writes it: a new file renamed over the old one."""
+    rec = {
+        "pid": claude.pid,
+        "sessionId": sid,
+        "cwd": cwd,
+        "startedAt": int(time.time() * 1000),
+        "procStart": claude.start,
+        "version": "2.1.332",
+        "kind": "interactive",
+        "entrypoint": "cli",
+        "name": "SYNTHETIC-NAME",
+        "status": status,
+        "updatedAt": int(time.time() * 1000),
+    }
+    path = os.path.join(sessions, f"{claude.pid}.json")
+    with open(path + ".tmp", "w") as f:
+        json.dump(rec, f)
+    os.rename(path + ".tmp", path)
+
+
+def scenario_registry(args, base, results):
+    n = args.registry_processes
+    env = Env(args.bin, os.path.join(base, "registry"), 0)
+    sessions = os.path.join(env.claude, "sessions")
+    os.makedirs(sessions, mode=0o700)
+    script = os.path.join(env.root, "fake-claude.sh")
+    with open(script, "w") as f:
+        f.write("while :; do sleep 60; done\n")
+    alpha, beta = os.path.join(env.home, "dev", "alpha"), os.path.join(env.home, "dev", "beta")
+    fakes = [FakeClaude(script) for _ in range(n)]
+    sid = lambda k: f"{k:08x}-5e55-4000-8000-000000000000"
+    try:
+        # Every process idle in alpha; the last one is the probe, in beta.
+        for k, c in enumerate(fakes[:-1]):
+            write_registry_file(sessions, c, sid(k), alpha, "idle")
+        probe = fakes[-1]
+        write_registry_file(sessions, probe, sid(n - 1), beta, "idle")
+        d = Daemon(env)
+        d.wait_scans(1)
+        wait_quiet(d.pid, quiet_for=3.0)
+        d.login()
+        r = {"processes": n, "registry_watch": d.status()["monitoring"]["registry_watch"]}
+
+        def live_state(name):
+            st, body = d.http("GET", "/api/v1/projects?limit=200&sort=name")
+            for p in json.loads(body)["items"]:
+                if p["name"] == name:
+                    return (p.get("live") or {}).get("state")
+
+        if live_state("beta") != "waiting":
+            raise RuntimeError("the probe's registry file is not shown")
+
+        c0, t0 = sum(cpu_seconds(d.pid)), time.monotonic()
+        time.sleep(args.registry_idle)
+        c1, t1 = sum(cpu_seconds(d.pid)), time.monotonic()
+        mem = memory_kib(d.pid)
+        r["idle_window_s"] = round(t1 - t0, 1)
+        r["idle_cpu_s"] = round(c1 - c0, 3)
+        r["idle_cpu_percent_of_one_core"] = round(100.0 * (c1 - c0) / (t1 - t0), 4)
+        r["rss_kib"] = mem["VmRSS"]
+        r["peak_rss_kib"] = mem["VmHWM"]
+
+        latencies = []
+        for i in range(args.registry_changes):
+            status, want = ("busy", "working") if i % 2 == 0 else ("idle", "waiting")
+            time.sleep(0.3)  # quiet before each change: one read per change
+            t = time.monotonic()
+            write_registry_file(sessions, probe, sid(n - 1), beta, status)
+            while live_state("beta") != want:
+                if time.monotonic() - t > 10:
+                    raise RuntimeError(f"change {i} not shown within 10 s")
+                time.sleep(0.005)
+            latencies.append((time.monotonic() - t) * 1000)
+        latencies.sort()
+        r["changes"] = len(latencies)
+        r["latency_ms_median"] = round(latencies[len(latencies) // 2], 1)
+        r["latency_ms_p95"] = round(latencies[int(len(latencies) * 0.95) - 1], 1)
+        r["latency_ms_max"] = round(latencies[-1], 1)
+
+        c0, t0 = sum(cpu_seconds(d.pid)), time.monotonic()
+        end = t0 + args.registry_churn
+        flip = 0
+        while time.monotonic() < end:
+            flip += 1
+            for k, c in enumerate(fakes[:-1]):
+                write_registry_file(sessions, c, sid(k), alpha, "busy" if flip % 2 else "idle")
+            time.sleep(1.0)
+        c1, t1 = sum(cpu_seconds(d.pid)), time.monotonic()
+        r["churn_window_s"] = round(t1 - t0, 1)
+        r["churn_files_per_s"] = n - 1
+        r["churn_cpu_percent_of_one_core"] = round(100.0 * (c1 - c0) / (t1 - t0), 3)
+        r["rss_kib_after_churn"] = memory_kib(d.pid)["VmRSS"]
+        r["peak_rss_kib_after_churn"] = memory_kib(d.pid)["VmHWM"]
+        code, _ = d.stop()
+        r["exit_code"] = code
+    finally:
+        for c in fakes:
+            c.kill()
+    log("registry:", r)
+    results["registry"] = r
+    if not args.keep:
+        shutil.rmtree(env.root, ignore_errors=True)
+
+
 def host():
     def first(path, key, sep=":"):
         try:
@@ -607,7 +747,11 @@ def main():
     p.add_argument("--ignore-projects", type=int, default=6, help="projects of the ignore scenario")
     p.add_argument("--ignore-rules", type=int, default=5000, help="ignore rules per project (ignore scenario)")
     p.add_argument("--ignore-scans", type=int, default=10, help="scans of the polled projects (ignore scenario)")
-    p.add_argument("--only", default="projects,burst,exhaustion,sessions,ignore")
+    p.add_argument("--registry-processes", type=int, default=32, help="fake Claude Code processes (registry scenario)")
+    p.add_argument("--registry-idle", type=int, default=60, help="idle window in seconds (registry scenario)")
+    p.add_argument("--registry-changes", type=int, default=40, help="changes timed (registry scenario)")
+    p.add_argument("--registry-churn", type=int, default=30, help="seconds of every file rewritten each second")
+    p.add_argument("--only", default="projects,burst,exhaustion,sessions,ignore,registry")
     p.add_argument("--keep", action="store_true", help="keep the synthetic environments")
     ARGS = p.parse_args()
     ARGS.only = set(ARGS.only.split(","))
@@ -624,6 +768,8 @@ def main():
         scenario_sessions(ARGS, base, results)
     if "ignore" in ARGS.only:
         scenario_ignore(ARGS, base, results)
+    if "registry" in ARGS.only:
+        scenario_registry(ARGS, base, results)
     results["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     if not ARGS.keep:
         shutil.rmtree(base, ignore_errors=True)

@@ -446,8 +446,12 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   v0.2.2 build (A2: exit 1, the message, the database unchanged); tests ported (`store/tests.rs`,
   `presence/mod.rs`, `tests/live_api.rs` with one process per session) and new (the resolution table, the six documented limits of `docs/session-hooks.md` as cases,
   the step 0 replay, migration 8, `tests/process.rs` downgrade refusal). **→ Maintainer review.**
-- [ ] **Step 6 — intake:** the watch on `<config dir>/sessions` (100 ms of quiet, at most 500 ms), the sweep, restore order; process-level
-  tests (`tests/registry.rs`); the registry benchmark (glibc and musl)
+- [x] **Step 6 — intake:** the watch on `<config dir>/sessions` (`Owner::Registry`, 100 ms of quiet, at most 500 ms
+  after the first change, only `<pid>.json` names, never activity; queued before the monitor runs), reads in a
+  task of their own (`Tracker::run_registry`: on a change, every 5 s, the watch asked for again while the
+  directory exists without one, projects resolved for new processes); tests (`tests/watch.rs` with a paused
+  clock — tokio `test-util`, dev only — and the process-level `tests/registry.rs`; `StepClaude` moved to
+  `tests/common/claude.rs`); the registry benchmark (`scripts/bench.py --only registry`, glibc and musl)
 - [ ] **Step 7 — API, UI, `ccwm status`:** new states and counts, `provenance`, `registry` status block; labels,
   classes, tooltips; node tests
 - [ ] **Step 8 — the config-dir read rule:** `covered` / `narrow` / `broad`, reported; a recreated `sessions/` reported

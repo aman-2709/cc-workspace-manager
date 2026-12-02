@@ -19,12 +19,13 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-/// Records watches; fails with `KernelLimit` once `kernel_max` watches exist. `attempts` counts
-/// every call, refused or not.
+/// Records watches; fails with `KernelLimit` once `kernel_max` watches exist, and for the
+/// directories in `refused`. `attempts` counts every call, refused or not.
 #[derive(Clone, Default)]
 struct Fake {
     watched: Arc<Mutex<HashSet<PathBuf>>>,
     kernel_max: Option<usize>,
+    refused: Arc<Mutex<HashSet<PathBuf>>>,
     attempts: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -33,7 +34,9 @@ impl WatchBackend for Fake {
         self.attempts
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut w = self.watched.lock().unwrap();
-        if self.kernel_max.is_some_and(|m| w.len() >= m) {
+        if self.kernel_max.is_some_and(|m| w.len() >= m)
+            || self.refused.lock().unwrap().contains(dir)
+        {
             return Err(WatchError::KernelLimit);
         }
         w.insert(dir.to_path_buf());
@@ -877,4 +880,240 @@ async fn a_truncated_tree_is_partly_watched_and_skipped_ignore_files_are_reporte
         "{:?}",
         st.advice
     );
+}
+
+// ---- v0.3: Claude Code's session registry (REQUIREMENTS.md §22.7) ----------------------------
+
+impl Fx {
+    /// A registry directory (`<config dir>/sessions`) below the test's home, watched.
+    fn registry(&mut self) -> PathBuf {
+        let dir = self.home.join(".claude-config/sessions");
+        fs::create_dir_all(&dir).unwrap();
+        self.monitor.on_cmd(Cmd::WatchRegistry(dir.clone()));
+        dir
+    }
+
+    /// The signals due now (the paused clock's now), without passing any window.
+    fn due(&mut self) -> Vec<Signal> {
+        self.monitor.flush_due(Instant::now());
+        let mut out = Vec::new();
+        while let Ok(s) = self.signals.try_recv() {
+            out.push(s);
+        }
+        out
+    }
+}
+
+/// A file of the registry, as Claude Code names them (`<pid>.json`).
+fn reg_file(dir: &Path, pid: u32) -> PathBuf {
+    dir.join(format!("{pid}.json"))
+}
+
+async fn wait(ms: u64) {
+    tokio::time::advance(Duration::from_millis(ms)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_registry_watch_is_followed_by_one_read_and_is_reported() {
+    let mut f = fx();
+    let dir = f.registry();
+    assert!(f
+        .monitor
+        .watched_dirs()
+        .contains(&(dir.clone(), Owner::Registry)));
+    assert!(f.shared.registry_watched());
+    assert!(f.shared.snapshot().registry_watch);
+    assert_eq!(f.due(), [], "not before 100 ms");
+    wait(100).await;
+    assert_eq!(
+        f.due(),
+        [Signal::Registry],
+        "changes before the watch are read"
+    );
+    // Asking again (the tracker does while it sees no watch) changes nothing.
+    f.monitor.on_cmd(Cmd::WatchRegistry(dir.clone()));
+    wait(1000).await;
+    assert_eq!(f.due(), []);
+    assert_eq!(
+        f.fake.attempts.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "one backend watch"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_single_registry_change_is_read_after_100_ms_of_quiet() {
+    let mut f = fx();
+    let dir = f.registry();
+    wait(5000).await;
+    f.due();
+    f.modify(&reg_file(&dir, 4242));
+    wait(99).await;
+    assert_eq!(f.due(), []);
+    wait(1).await;
+    assert_eq!(f.due(), [Signal::Registry]);
+    wait(5000).await;
+    assert_eq!(f.due(), [], "one read per burst");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_registry_burst_is_read_100_ms_after_it_ends() {
+    let mut f = fx();
+    let dir = f.registry();
+    wait(5000).await;
+    f.due();
+    // Claude Code writes a new file and renames it over the old one; several processes at once.
+    for (i, pid) in [100, 200, 300, 400].into_iter().enumerate() {
+        if i > 0 {
+            wait(30).await;
+        }
+        f.event(EventKind::Create(CreateKind::File), &[&reg_file(&dir, pid)]);
+        assert_eq!(f.due(), [], "change {i}: still inside the burst");
+    }
+    wait(99).await;
+    assert_eq!(f.due(), [], "99 ms after the last change");
+    wait(1).await;
+    assert_eq!(f.due(), [Signal::Registry], "100 ms after the last change");
+}
+
+#[tokio::test(start_paused = true)]
+async fn continuous_registry_writes_are_still_read_within_500_ms() {
+    let mut f = fx();
+    let dir = f.registry();
+    wait(5000).await;
+    f.due();
+    let mut reads_at = Vec::new();
+    // A write every 50 ms for 1.6 s: never 100 ms of quiet.
+    for step in 0..=32u64 {
+        if step > 0 {
+            wait(50).await;
+        }
+        f.modify(&reg_file(&dir, 4242));
+        if f.due() == [Signal::Registry] {
+            reads_at.push(step * 50);
+        }
+    }
+    // The first write starts a burst at 0: read at 500; the next write (550) starts the next.
+    assert_eq!(reads_at, [500, 1050, 1600]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_registry_files_cause_a_read_and_nothing_in_the_registry_is_activity() {
+    let mut f = fx();
+    // The config directory inside a watched project: its events must never become activity.
+    let config = f.project("claude-config", &["sessions/.keep"]);
+    f.plan(&[("c", &config)]);
+    let dir = config.join("sessions");
+    f.monitor.on_cmd(Cmd::WatchRegistry(dir.clone()));
+    wait(5000).await;
+    f.due();
+    for name in [
+        ".marker",
+        "0123.json",
+        "123.json.tmp",
+        "12345678901.json",
+        "abc.json",
+        "123.JSON",
+    ] {
+        f.modify(&dir.join(name));
+        f.event(EventKind::Remove(RemoveKind::File), &[&dir.join(name)]);
+    }
+    wait(5000).await;
+    assert_eq!(f.due(), [], "other entries: no read, no activity");
+    f.modify(&reg_file(&dir, 7));
+    f.event(
+        EventKind::Remove(RemoveKind::File),
+        &[&reg_file(&dir, 4_194_304)],
+    );
+    wait(100).await;
+    assert_eq!(f.due(), [Signal::Registry], "only a read, never activity");
+    // The rest of the project is still the project's.
+    f.modify(&config.join("notes.md"));
+    let signals = f.flush();
+    assert_eq!(activity(&signals).len(), 1, "{signals:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_registry_watch_is_reported_and_asked_for_again() {
+    let fake = Fake::default();
+    let mut f = fx_with(1000, Some(fake.clone()));
+    let dir = f.home.join(".claude-config/sessions");
+    fs::create_dir_all(&dir).unwrap();
+    fake.refused.lock().unwrap().insert(dir.clone());
+    f.monitor.on_cmd(Cmd::WatchRegistry(dir.clone()));
+    assert!(!f.shared.registry_watched(), "a limit refused it");
+    wait(1000).await;
+    assert_eq!(f.due(), [], "nothing to catch up on without a watch");
+    // The tracker asks again; now it fits.
+    fake.refused.lock().unwrap().clear();
+    f.monitor.on_cmd(Cmd::WatchRegistry(dir.clone()));
+    assert!(f.shared.registry_watched());
+    wait(100).await;
+    assert_eq!(f.due(), [Signal::Registry]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_registry_watch_comes_first_in_the_budget_and_survives_plans() {
+    // Budget 2: the registry, then one project root.
+    let mut f = fx_with(2, Some(Fake::default()));
+    let dir = f.registry();
+    let a = f.project("a", &["src/x"]);
+    let b = f.project("b", &["src/x"]);
+    f.plan(&[("a", &a), ("b", &b)]);
+    assert!(f.shared.registry_watched());
+    assert_eq!(f.mode("a"), (Monitoring::Partial, Some(PollReason::Budget)));
+    assert_eq!(f.mode("b"), (Monitoring::Polled, Some(PollReason::Budget)));
+    f.plan(&[("b", &b)]);
+    f.monitor.on_cmd(Cmd::Remove("b".into()));
+    assert!(
+        f.monitor
+            .watched_dirs()
+            .contains(&(dir.clone(), Owner::Registry)),
+        "plans and removals touch project watches only"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_removed_or_moved_registry_directory_loses_its_watch_and_is_read() {
+    for removal in [
+        EventKind::Remove(RemoveKind::Folder),
+        // `IN_MOVE_SELF`: the kernel's watch would follow the moved directory.
+        EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+    ] {
+        let mut f = fx();
+        let dir = f.registry();
+        wait(5000).await;
+        f.due();
+        f.event(removal, &[&dir]);
+        assert!(!f.shared.registry_watched(), "{removal:?}");
+        assert!(f.fake.watched.lock().unwrap().is_empty(), "{removal:?}");
+        wait(100).await;
+        assert_eq!(f.due(), [Signal::Registry], "{removal:?}: read as gone");
+        // The tracker asks for a watch when the directory is back.
+        f.monitor.on_cmd(Cmd::WatchRegistry(dir.clone()));
+        assert!(f.shared.registry_watched(), "{removal:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_registry_directory_created_under_a_watched_parent_is_watched_at_once() {
+    let fake = Fake::default();
+    let mut f = fx_with(1000, Some(fake.clone()));
+    let config = f.project("claude-config", &[]);
+    f.plan(&[("c", &config)]);
+    let dir = config.join("sessions");
+    fake.refused.lock().unwrap().insert(dir.clone()); // as if it did not exist yet
+    f.monitor.on_cmd(Cmd::WatchRegistry(dir.clone()));
+    assert!(!f.shared.registry_watched());
+    fake.refused.lock().unwrap().clear();
+    fs::create_dir_all(&dir).unwrap();
+    f.event(EventKind::Create(CreateKind::Folder), &[&dir]);
+    assert!(f
+        .monitor
+        .watched_dirs()
+        .contains(&(dir.clone(), Owner::Registry)));
+    wait(100).await;
+    assert_eq!(f.due(), [Signal::Registry]);
+    let signals = f.flush();
+    assert_eq!(activity(&signals), [], "the registry is never activity");
 }

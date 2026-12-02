@@ -589,7 +589,9 @@ impl Presence {
         }
     }
 
-    /// Run [`Self::sweep`] (and a read of the registry) every [`SWEEP_INTERVAL`] until `stop`.
+    /// Run [`Self::sweep`] every [`SWEEP_INTERVAL`] until `stop`. The registry is read at the
+    /// same pace, and on every change, by the tracker (`Tracker::run_registry`): new processes
+    /// need their projects resolved.
     pub async fn run_sweeper(self: Arc<Self>, mut stop: watch::Receiver<bool>) {
         let mut tick = tokio::time::interval(SWEEP_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

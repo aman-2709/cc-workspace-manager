@@ -170,6 +170,7 @@ banned (§11.5).**
 | `regex` 1.x (M3, approved; `default-features = false`, `std`, `perf`, `unicode-perl`, `unicode-case`) | secret redaction of titles and prompts (`claude/redact.rs`); `regex-automata`/`regex-syntax` were already in the tree through `ignore` |
 | `seccompiler` 0.5 (M4; rust-vmm/Firecracker; Apache-2.0 OR BSD-3-Clause; `default-features = false`, only `libc`) | the §11.5 seccomp `socket()` filter. Builds a BPF program from a syscall → argument-condition map and installs it with `SECCOMP_FILTER_FLAG_TSYNC`; `unsafe_code = "forbid"` rules out doing the `prctl`/`seccomp` calls ourselves, and `libseccomp` would need the C library (no static musl build). Its arch check kills on a foreign architecture (i386 `int 0x80`); x32 numbers are denied explicitly |
 | dev: `tempfile` | temp dirs/repos |
+| dev: `tokio` `test-util` (v0.3 step 6) | a feature of a crate already in the tree, tests only (no new crate): a paused clock, so the registry debounce (100 ms of quiet, at most 500 ms) is tested to the millisecond without sleeping |
 
 Not added: `ureq`/`reqwest`/any client; `rust-embed` (`include_str!` for three files); `tracing-journald`
 (stderr under systemd reaches journald); `r2d2*`; `uuid` (strict validator hand-written, M3); `tower-http`
@@ -2102,9 +2103,9 @@ flowchart LR
   which a clock step can mislead, and those uses are counted). No source is trusted for
   identity, and no state is ever derived from a timeout.
 - **Intake:** one inotify watch on the directory (in the watch budget; 100 ms of quiet, at most 500 ms after the
-  first change), plus the existing 5 s
-  liveness sweep, which also covers a missing watch and a directory that appears later. Unchanged files are
-  only stat'ed. At start the registry is read before the API serves.
+  first change), plus a read every 5 s (the liveness sweep's pace), which also covers a missing watch and a
+  directory that appears later. Unchanged files are only stat'ed. At start the registry is read before the API
+  serves.
 - **Bounds:** only `<digits>.json` entries are opened (others are counted), regular files of the user, 64 KiB
   each, 512 per pass; fields outside the allowlist are skipped undecoded.
 - **Persistence:** only processes known from hooks alone are persisted (keyed by process); the registry is
@@ -2132,7 +2133,7 @@ processes (start days before the session), a stale file removed by the next Clau
 foreground `sleep 30`, so the long tool was a 25-ping loopback run; a first `screen` command lost its `$VAR`s
 to screen's own expansion and started a plain `claude` that was ended at its trust dialog (never trusted).
 
-### As built: steps 2–5 (2026-11-30)
+### As built: steps 2–6 (2026-11-30 – 2026-12-01)
 - **Step 2 (the checkpoint hash):** `claude::parse::Checkpoint::tail_hash` (migration 7; see §5 "Migration 7"), `Outcome::Raced`.
 - **Step 3 (reader):** `claude::registry` — `Reader::pass(now_ms) -> Pass {state, entries, rejected, unknown_values,
   other_entries, files, read}`; entries in pid order (directory order is not sorted); `Reject` reasons;
@@ -2150,6 +2151,29 @@ to screen's own expansion and started a plain `claude` that was ended at its tru
   hook's switch. Limits per kind; `Counters::{limit_interactive, limit_noninteractive, disagreements}`.
   `Presence::refresh_registry` (reader pass and `/proc` checks outside the store lock), `registry_status`;
   `daemon::run` reads the registry on a blocking thread before `restore`, which skips processes it knows.
+- **Step 6 (intake, 2026-12-01):** `watch::Owner::Registry`, `Cmd::WatchRegistry(dir)`, `Signal::Registry`. The
+  monitor handles a change in the registry before anything else (`on_registry_change`): only `<pid>.json` names
+  (`registry::pid_of`) start a read — other entries, such as the marker viewers refresh, do not — and nothing in
+  the directory is ever activity, even when the config directory lies inside a watched project. A burst is
+  `registry_pending = (first, last)`, due at `min(last + 100 ms, first + 500 ms)` (`REGISTRY_QUIET`,
+  `REGISTRY_MAX_WAIT`), part of `next_deadline`. A newly added watch is followed by one read (changes between the
+  last read and the watch); the directory itself removed or moved away (`IN_MOVE_SELF`: the kernel's watch would
+  follow it) drops the watch; created under a watched parent, it is watched at once. `MonitorStatus::registry_watch`
+  (in `/service/status` `monitoring`) and `SharedMonitor::registry_watched`. The daemon queues
+  `WatchRegistry` (`Tracker::watch_registry`) before the monitor runs, so the watch comes before every project's
+  in the budget; plans and removals touch project watches only. **The reads run in a task of their own,
+  `Tracker::run_registry`**, not inline in the signal queue and not in `Presence::run_sweeper` (a deviation from
+  the plan's wording, same behaviour): `Signal::Registry` only stores a `Notify` permit, so a read never waits
+  behind a walk or a session ingest, and changes during a read cause exactly one more read. The task also reads
+  every `SWEEP_INTERVAL` (5 s), resolves projects when a process opened or changed session
+  (`resolve_open_sessions`), and asks for the watch again while the directory exists without one (it appeared
+  after the start, was created again, or a limit refused it). `Signal::Registry` causes no rule rebalancing.
+  **Benchmark (what was run, 2026-12-01):** `scripts/bench.py --only registry` with the release builds (glibc
+  `target/release`, musl `/tmp/ccwm-musl`), 32 fake Claude Code processes (`bash` named `claude`) and their files,
+  this host (§1): idle 0.12 % (glibc) / 0.17 % (musl) of one core over 60 s, RSS 15.6 / 12.0 MiB; a rewritten
+  file in the HTTP API after 112 / 109 ms median, 123 / 122 ms p95, 125 / 124 ms at most (40 changes, API polled
+  every 5 ms; 100 ms of that is the quiet window); all 31 other files rewritten every second for 30 s: 1.6 % /
+  1.2 % of one core, RSS 16.2 / 12.0 MiB after.
 - **Downgrade (A2), what was run:** `ccwm-synth` environment under `/tmp`, this build's daemon started and
   stopped (database at schema 8), then a v0.2.2 build (from `git archive v0.2.2`, built under `/tmp`) started on
   it with `PATH=/usr/bin:/bin`: exit status 1, `ccwm: database schema version 8 is newer than this ccwm supports

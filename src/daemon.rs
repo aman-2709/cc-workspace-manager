@@ -458,6 +458,9 @@ async fn run(p: Prepared) -> Result<()> {
         "listening on http://127.0.0.1:{port} (run `ccwm open` to sign in)"
     );
 
+    // The registry's watch first in the budget (REQUIREMENTS.md §22.7): queued before the
+    // monitor runs and before the first plan.
+    tracker.watch_registry().await;
     let (stop_tx, stop_rx) = watch::channel(false);
     let ipc = tokio::spawn(crate::ipc::server::serve(
         socket,
@@ -471,6 +474,7 @@ async fn run(p: Prepared) -> Result<()> {
         tokio::spawn(Arc::clone(&tracker).run_signals(signals_rx, stop_rx.clone())),
         tokio::spawn(Arc::clone(&service).run_publisher(changes, stop_rx.clone())),
         tokio::spawn(Arc::clone(&presence).run_sweeper(stop_rx.clone())),
+        tokio::spawn(Arc::clone(&tracker).run_registry(stop_rx.clone())),
     ];
 
     let purge = {
