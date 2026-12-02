@@ -396,7 +396,7 @@ async fn run(p: Prepared) -> Result<()> {
             Arc::clone(&clock),
             notifier.clone(),
         )
-        .with_registry(&canonical_session_dir),
+        .with_registry(&canonical_session_dir, uid),
     );
     presence.set_show_noninteractive(file_config.indicator.show_noninteractive);
     presence.set_live_first(file_config.indicator.live_first);

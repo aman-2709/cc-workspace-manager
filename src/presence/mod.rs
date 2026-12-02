@@ -140,10 +140,11 @@ impl Presence {
         }
     }
 
-    /// Read Claude Code's session registry in `config_dir` (§22).
+    /// Read Claude Code's session registry in `config_dir` (§22): only files owned by `owner`
+    /// (the daemon passes its own uid, the user it runs as).
     #[must_use]
-    pub fn with_registry(mut self, config_dir: &std::path::Path) -> Self {
-        self.registry = Some(Mutex::new(registry::Reader::new(config_dir, self.uid)));
+    pub fn with_registry(mut self, config_dir: &std::path::Path, owner: u32) -> Self {
+        self.registry = Some(Mutex::new(registry::Reader::new(config_dir, owner)));
         self
     }
 
@@ -641,7 +642,14 @@ mod tests {
         );
     }
 
-    const UID: u32 = 1000;
+    /// The fake processes' user: never this host's, so no test can lean on the real uid (the CI runner's
+    /// differs). Files the tests write belong to the real user (`real_uid`).
+    const UID: u32 = 54_321;
+
+    /// The user the test runs as: the owner of the registry files it writes.
+    fn real_uid() -> u32 {
+        nix::unistd::geteuid().as_raw()
+    }
     const DAEMON: u32 = 7;
     const A: &str = "0b7c1f6e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
     const B: &str = "1b7c1f6e-3d2a-4c5b-9e8f-1a2b3c4d5e6f";
@@ -1303,7 +1311,7 @@ mod tests {
         reg.file(600, A, Some(1), BUSY); // no such process
         reg.file(700, A, Some(999), BUSY); // another process holds the pid
         reg.put(".marker", "SYNTHETIC-MARKER-CANARY");
-        let p = e.restarted().with_registry(reg.0.path());
+        let p = e.restarted().with_registry(reg.0.path(), real_uid());
         assert!(p.refresh_registry(), "new processes: resolve");
         assign_all(&p, "proj");
         let live = p.live("proj").unwrap();
@@ -1376,7 +1384,7 @@ mod tests {
         e.writer.flush().await.unwrap();
         let reg = Registry::new();
         reg.file(100, A, Some(20), IDLE);
-        let restarted = e.restarted().with_registry(reg.0.path());
+        let restarted = e.restarted().with_registry(reg.0.path(), real_uid());
         restarted.refresh_registry();
         assert_eq!(
             restarted.restore(&e.reader).await.unwrap(),
@@ -1400,7 +1408,7 @@ mod tests {
     async fn without_a_registry_directory_nothing_changes() {
         let e = env();
         let dir = tempfile::tempdir().unwrap();
-        let p = e.restarted().with_registry(dir.path());
+        let p = e.restarted().with_registry(dir.path(), real_uid());
         assert!(!p.refresh_registry());
         assert_eq!(p.registry_status().state, Some("absent"));
         assert_eq!(
