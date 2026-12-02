@@ -2133,7 +2133,7 @@ foreground `sleep 30`, so the long tool was a 25-ping loopback run; a first `scr
 to screen's own expansion and started a plain `claude` that was ended at its trust dialog (never trusted).
 
 ### As built: steps 2–5 (2026-11-30)
-- **Step 2 (G7):** `claude::parse::Checkpoint::tail_hash` (migration 7; see §5 "Migration 7"), `Outcome::Raced`.
+- **Step 2 (the checkpoint hash):** `claude::parse::Checkpoint::tail_hash` (migration 7; see §5 "Migration 7"), `Outcome::Raced`.
 - **Step 3 (reader):** `claude::registry` — `Reader::pass(now_ms) -> Pass {state, entries, rejected, unknown_values,
   other_entries, files, read}`; entries in pid order (directory order is not sorted); `Reject` reasons;
   `dirfd::Stamp` (an `fstatat` that opens nothing) keys the cache; `record::ObjectOnly<T>` shared with `hook`.

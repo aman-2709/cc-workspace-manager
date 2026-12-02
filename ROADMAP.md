@@ -427,7 +427,7 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   ARCHITECTURE.md §16 and the module map; this section. **→ Maintainer review (done 2026-11-30):** the exact `procStart`
   check accepted, the §22.13 choices accepted, the label renamed "Needs your answer", separate limits for
   non-interactive processes, the debounce capped at 500 ms; A4 by `strace` only.
-- [x] **Step 2 — G7:** the checkpoint hash of the bytes before the offset (migration 7) and the post-read check
+- [x] **Step 2 — the checkpoint hash:** the hash of the bytes before the offset (migration 7) and the post-read check
   (`Outcome::Raced`); tests for a rewrite in place that grows the file (caught; a mutation that skips the hash
   comparison fails it), appends, short files, legacy checkpoints without a hash, the DB round trip
 - [x] **Step 3 — reader:** `claude::registry` (allowlist, bounds, names, owner, validation, unknown values,
@@ -444,13 +444,13 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   (256 interactive + 64 non-interactive, overflow by kind), `Presence::{with_registry, refresh_registry,
   registry_status}`, the registry read before `restore` at start; migration 8; the downgrade checked against a
   v0.2.2 build (A2: exit 1, the message, the database unchanged); tests ported (`store/tests.rs`,
-  `presence/mod.rs`, `tests/live_api.rs` with one process per session) and new (the resolution table, G1–G6,
+  `presence/mod.rs`, `tests/live_api.rs` with one process per session) and new (the resolution table, the six documented limits of `docs/session-hooks.md` as cases,
   the step 0 replay, migration 8, `tests/process.rs` downgrade refusal). **→ Maintainer review.**
 - [ ] **Step 6 — intake:** the watch on `<config dir>/sessions` (100 ms of quiet, at most 500 ms), the sweep, restore order; process-level
   tests (`tests/registry.rs`); the registry benchmark (glibc and musl)
 - [ ] **Step 7 — API, UI, `ccwm status`:** new states and counts, `provenance`, `registry` status block; labels,
   classes, tooltips; node tests
-- [ ] **Step 8 — G8:** `covered` / `narrow` / `broad` read rule, reported; a recreated `sessions/` reported
+- [ ] **Step 8 — the config-dir read rule:** `covered` / `narrow` / `broad`, reported; a recreated `sessions/` reported
   "unreadable — restart ccwm" (A4); `tests/sandbox.rs`. **→ Maintainer review.**
 - [ ] **Step 9 — doctor:** the registry line; `--cross-check` (CLI-side `claude agents --json`, the `registry.view`
   socket op); the strace check of its writes (A5)
@@ -476,7 +476,7 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
 - [ ] ARM64 (aarch64-musl) release binaries on native runners
 - [ ] Additional AI coding assistants (introduce the provider abstraction then)
 - [ ] macOS and Windows support
-- [ ] Keep Claude Code's config directory out of the daemon's read set under a home root (v0.3 G8 option (c); REQUIREMENTS.md §18): a rule per child of home, or `READ_DIR` on home plus a `READ_FILE` per child file (`~/.gitconfig` still granted as a file)
+- [ ] Keep Claude Code's config directory out of the daemon's read set under a home root (v0.3, instead of narrowing; REQUIREMENTS.md §18): a rule per child of home, or `READ_DIR` on home plus a `READ_FILE` per child file (`~/.gitconfig` still granted as a file)
 - [ ] Git `core.excludesFile` (the user's global ignore file) in the activity rules (maintainer request, post-v0.1)
 - [ ] Display of `pr-link` records (the session's pull request) in the detail panel (maintainer request, post-v0.1)
 - [ ] **Session activity indicator — the v0.2 headline** (extends the "Claude running" indicator deferred from M3.1; maintainer, 2026-11-25): opt-in Claude Code hooks `SessionStart`/`SessionEnd` and `UserPromptSubmit`/`Stop` call a `ccwm` subcommand that reports `session_id`, `cwd`, `pid` over the Unix socket. States: dim steady dot = session open, waiting for input; bright, gently pulsing dot = Claude working on a turn; no dot = no open session. Liveness from `/proc/<pid>/status` (+ `cmdline`); never inferred from file or session activity; a text label is always present; the pulse is off under `prefers-reduced-motion`; filters "Waiting for me" and "Working". ccwm documents the hook config and never edits `~/.claude`. First: verify the event names and input fields against the installed Claude Code version (ARCHITECTURE §14) — **done in v0.2 phase 1; see the v0.2 section above**
