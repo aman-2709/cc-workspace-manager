@@ -1539,6 +1539,12 @@ the background session (left to the maintainer: it changes Claude Code's state).
 - **Inspector against the fixtures:** `scripts/inspect-session-registry.py snapshot --root <tmp>` on copies of
   `tests/fixtures/registry/2.1.332/*.json` (synthetic, in `/tmp`, removed) to confirm what its output looks like
   for the comparison the maintainer will make (docs/plans/v0.3.0.md, "The real-home check").
+- **Table header overlap (maintainer, 2026-12-02; CSS only):** `th` wraps (no `nowrap`; `vertical-align:
+  bottom`, `overflow-wrap: break-word`), `th button` left-aligned (a button centres wrapped text), `table`
+  `min-width: 76.5rem` (the rem-width columns take about 50rem; the wrapper already scrolls). Checked with
+  Playwright's headless Chromium on a synthetic daemon (`/tmp/ccwm-hdr`, removed) at 1,000, 1,280, 1,400 and
+  1,920 px: no header's text past its cell; two-line headers at 1,000–1,400; the table scrolls at 1,000 only
+  (77rem scrolled at 1,280; 76rem left "Latest session" 1 px into its padding at 1,000). Node test of the rules.
 - **Not run:** the structure-only snapshot on the real home with Claude Code 2.1.334 (needs the maintainer, or
   their explicit request: §19), the real-home check, CI on steps 9–10, the A4 hand check (maintainer) and A5 (the
   `strace` of the real `claude agents --json`, waiting for a go-ahead).

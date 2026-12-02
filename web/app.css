@@ -124,10 +124,15 @@ time[tabindex] { border-bottom: 1px dotted var(--muted); }
 
 /* Table */
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
-table { border-collapse: collapse; width: 100%; font-size: 0.88rem; table-layout: fixed; }
+/* min-width: the fixed-width columns take about 50rem; below 76.5rem the data columns would shrink until
+   not even a word of their headers fits (26 px at a 1000 px window): the table scrolls instead. */
+table { border-collapse: collapse; width: 100%; min-width: 76.5rem; font-size: 0.88rem; table-layout: fixed; }
 th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
-th { background: var(--card); font-weight: 600; white-space: nowrap; }
-th button { background: none; border: none; padding: 0; font-weight: 600; }
+/* A header longer than its column ("Latest commit" in a narrow window) wraps instead of running
+   into the next header; headers align on their last line. Columns that must stay on one line say so
+   with their own class (their rem widths hold their headers). */
+th { background: var(--card); font-weight: 600; vertical-align: bottom; overflow-wrap: break-word; }
+th button { background: none; border: none; padding: 0; font-weight: 600; text-align: left; }
 th button[aria-current="true"] { color: var(--accent); }
 tbody tr:last-child td { border-bottom: none; }
 td .line { max-width: 100%; }

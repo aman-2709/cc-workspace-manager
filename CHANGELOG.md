@@ -59,6 +59,11 @@ Claude Code processes.
 - The live session docs moved to [docs/live-sessions.md](docs/live-sessions.md) (`docs/session-hooks.md` points
   there). The release archive no longer ships `docs/plans/` (development plans).
 
+### Fixed
+- **Table headers no longer run into each other** ("Latest commit" over "Latest session" in a window about
+  1,400 px wide): a header longer than its column wraps onto a second line, and below about 1,220 px the table
+  scrolls sideways instead of squeezing its columns until not even one word of a header fits.
+
 ### Known limits
 - A Claude Code in another PID namespace (a container) is not found; a registry file from one is stopped only by
   the user, process-name and start-time checks.

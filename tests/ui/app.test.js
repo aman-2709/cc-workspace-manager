@@ -885,3 +885,19 @@ test("noOpenSessionsHint: none open with the registry read, else why not and the
     assert.doesNotMatch(noOpenSessionsHint({ state: st }, narrow).text, /session reports/i);
   }
 });
+
+// ---- v0.3.0: table headers never run into each other ------------------------------------------------
+test("table headers wrap within their column instead of overflowing into the next", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+  const th = css.match(/^th \{([^}]*)\}/m);
+  assert.ok(th, "a rule for th");
+  assert.doesNotMatch(th[1], /white-space: nowrap/, "a long header wraps");
+  assert.match(th[1], /overflow-wrap: break-word/, "even a single long word stays in its column");
+  assert.match(th[1], /vertical-align: bottom/, "one- and two-line headers share their last line");
+  assert.match(css, /^th button \{[^}]*text-align: left;/m, "a wrapped sort header stays left-aligned (buttons center)");
+  assert.match(css, /^th, td \{[^}]*\}/m);
+  assert.doesNotMatch(css.match(/^th, td \{([^}]*)\}/m)[1], /nowrap/, "nor through the shared rule");
+  // Below a width, the table scrolls in its wrapper instead of squeezing the data columns.
+  assert.match(css, /^table \{[^}]*min-width: 76\.5rem;[^}]*table-layout: fixed;/m);
+  assert.match(css, /^\.table-wrap \{[^}]*overflow-x: auto;/m, "the wrapper scrolls");
+});
