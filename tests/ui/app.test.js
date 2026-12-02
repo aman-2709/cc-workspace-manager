@@ -351,17 +351,23 @@ test("Missing only is its own server flag; the commit column shows a dash when t
 
 // ---- v0.2: the session activity indicator (REQUIREMENTS.md §21.8) ------------------------------
 const {
-  approvalLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, LIVE_FILTERS, APPROVAL_NOTE,
+  urgentLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
 } = require("../../web/app.js");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const one = (state, extra = {}) => ({ state, sessions: 1, needs_approval: 0, working: 0, waiting: 0, unknown: 0, [state]: 1, since: 1000, needs_approval_since: state === "needs_approval" ? 1000 : null, ...extra });
+const one = (state, extra = {}) => ({
+  state, sessions: 1, needs_approval: 0, needs_input: 0, working: 0, working_background: 0, waiting: 0, unknown: 0, [state]: 1,
+  since: 1000, needs_approval_since: state === "needs_approval" ? 1000 : null, needs_input_since: state === "needs_input" ? 1000 : null,
+  provenance: "hook", ...extra,
+});
 
 test("each state has its class, its label and a tooltip that names it", () => {
   const want = {
     needs_approval: ["live live--needs-approval", "Needs approval", /needs approval since .*Claude Code does not report an approval/],
+    needs_input: ["live live--needs-input", "Needs your answer", /^Claude Code session: needs your answer since /],
     working: ["live live--working", "Working", /^Claude Code session: working since /],
+    working_background: ["live live--working-background", "Working (background task)", /^Claude Code session: working on a background task since /],
     waiting: ["live live--waiting", "Waiting for input", /^Claude Code session: waiting for input since /],
     unknown: ["live live--unknown", "Session open", /^Claude Code session: state unknown since /],
   };
@@ -374,34 +380,68 @@ test("each state has its class, its label and a tooltip that names it", () => {
   // No open session, or a state this page does not know: nothing.
   assert.strictEqual(liveDescriptor(null, 0), null);
   assert.strictEqual(liveDescriptor({ state: "dancing", sessions: 1 }, 0), null);
-  // Without a time, no "since".
-  assert.strictEqual(liveDescriptor(one("working", { since: null }), 0).title, "Claude Code session: working");
+  // Without a time, no "since"; without a known source, none named.
+  assert.strictEqual(liveDescriptor(one("working", { since: null, provenance: undefined }), 0).title, "Claude Code session: working");
 });
 
-test("Needs approval counts whole minutes from the permission prompt", () => {
-  assert.strictEqual(approvalLabel(1000, 1000), "Needs approval");
-  assert.strictEqual(approvalLabel(1000, 1059), "Needs approval");
-  assert.strictEqual(approvalLabel(1000, 1060), "Needs approval · 1 min");
-  assert.strictEqual(approvalLabel(1000, 1000 + 59 * 60 + 59), "Needs approval · 59 min");
-  assert.strictEqual(approvalLabel(1000, 900), "Needs approval", "a clock behind the server's");
-  assert.strictEqual(approvalLabel(null, 5000), "Needs approval");
-  assert.strictEqual(liveDescriptor(one("needs_approval"), 1000 + 180).label, "Needs approval · 3 min");
+test("the tooltip names where the state comes from; the approval note only with a hook's state", () => {
+  assert.deepStrictEqual(PROVENANCE, {
+    reported: "Reported by Claude Code", hook: "From Claude Code hooks", recorded: "From the session file",
+    process: "The process runs; its state is not known",
+  });
+  for (const [provenance, words] of Object.entries(PROVENANCE)) {
+    const title = liveDescriptor(one("working", { since: null, provenance }), 0).title;
+    assert.strictEqual(title, `Claude Code session: working. ${words}`, provenance);
+  }
+  const approval = (provenance) => liveDescriptor(one("needs_approval", { since: null, provenance }), 1000).title;
+  assert.strictEqual(approval("hook"), `Claude Code session: needs approval. From Claude Code hooks. ${APPROVAL_NOTE}`);
+  assert.strictEqual(approval("reported"), "Claude Code session: needs approval. Reported by Claude Code",
+    "the registry reports an approval: no note");
+  assert.doesNotMatch(liveDescriptor(one("needs_input"), 1000).title, /does not report/, "only needs approval has the note");
+  assert.strictEqual(liveDescriptor(one("waiting", { provenance: "bogus", since: null }), 0).title, "Claude Code session: waiting for input",
+    "an unknown source is not named");
+});
+
+test("Needs approval and Needs your answer count whole minutes from entering the state", () => {
+  for (const [state, label] of [["needs_approval", "Needs approval"], ["needs_input", "Needs your answer"]]) {
+    assert.strictEqual(urgentLabel(state, 1000, 1000), label);
+    assert.strictEqual(urgentLabel(state, 1000, 1059), label);
+    assert.strictEqual(urgentLabel(state, 1000, 1060), `${label} · 1 min`);
+    assert.strictEqual(urgentLabel(state, 1000, 1000 + 59 * 60 + 59), `${label} · 59 min`);
+    assert.strictEqual(urgentLabel(state, 1000, 900), label, "a clock behind the server's");
+    assert.strictEqual(urgentLabel(state, null, 5000), label);
+    assert.strictEqual(liveDescriptor(one(state), 1000 + 180).label, `${label} · 3 min`);
+  }
+  // Each counts from its own time: an answer due since 1000 with an approval field set elsewhere.
+  assert.strictEqual(liveDescriptor(one("needs_input", { needs_approval_since: 0 }), 1000 + 120).label, "Needs your answer · 2 min");
+  assert.strictEqual(liveDescriptor(one("working_background"), 1000 + 600).label, "Working (background task)", "no minutes");
   assert.match(APPROVAL_NOTE, /approved that is still running shows here until it finishes/);
 });
 
 test("several sessions: the counts per state in the tooltip and the accessible name", () => {
-  const live = { state: "needs_approval", sessions: 3, needs_approval: 1, working: 1, waiting: 1, unknown: 0, since: null, needs_approval_since: 500 };
+  const live = { state: "needs_approval", sessions: 3, needs_approval: 1, working: 1, waiting: 1, unknown: 0, since: null, needs_approval_since: 500, provenance: "hook" };
   assert.strictEqual(liveCounts(live), "3 open sessions: 1 needs approval, 1 working, 1 waiting for input");
   const d = liveDescriptor(live, 500 + 120);
   assert.strictEqual(d.label, "Needs approval · 2 min · 3 open");
-  assert.match(d.title, /^3 open sessions: 1 needs approval, 1 working, 1 waiting for input\. Claude Code does not report/);
+  assert.match(d.title, /^3 open sessions: 1 needs approval, 1 working, 1 waiting for input\. From Claude Code hooks\. Claude Code does not report/);
+  assert.strictEqual(
+    liveCounts({ sessions: 6, needs_approval: 1, needs_input: 1, working: 1, working_background: 1, waiting: 1, unknown: 1 }),
+    "6 open sessions: 1 needs approval, 1 needs your answer, 1 working, 1 working on a background task, 1 waiting for input, 1 state unknown",
+    "most urgent first");
+  assert.strictEqual(liveDescriptor({ state: "needs_input", sessions: 2, needs_input: 2, needs_input_since: 0, provenance: "reported" }, 300).label,
+    "Needs your answer · 5 min · 2 open");
   assert.strictEqual(liveCounts({ sessions: 2, waiting: 1, unknown: 1 }), "2 open sessions: 1 waiting for input, 1 state unknown");
   assert.doesNotMatch(liveDescriptor({ ...live, state: "working", needs_approval: 0, working: 2 }, 0).title, /does not report/);
 });
 
 test("a session's state in the detail panel is a one-session aggregate", () => {
-  assert.deepStrictEqual(sessionLive({ state: "working", since: 7 }), { state: "working", sessions: 1, working: 1, since: 7, needs_approval_since: null });
+  assert.deepStrictEqual(sessionLive({ state: "working", since: 7, provenance: "reported" }),
+    { state: "working", sessions: 1, working: 1, since: 7, provenance: "reported", needs_approval_since: null, needs_input_since: null });
   assert.strictEqual(sessionLive({ state: "needs_approval", since: 9 }).needs_approval_since, 9);
+  assert.strictEqual(sessionLive({ state: "needs_input", since: 9 }).needs_input_since, 9);
+  assert.strictEqual(sessionLive({ state: "needs_input", since: 9 }).needs_approval_since, null);
+  assert.match(liveDescriptor(sessionLive({ state: "working_background", since: null, provenance: "reported" }), 0).title,
+    /working on a background task\. Reported by Claude Code$/);
   assert.strictEqual(sessionLive(null), null);
   assert.strictEqual(sessionLive({ state: "?" }), null);
 });
@@ -491,7 +531,11 @@ test("each indicator colour has 4.5:1 contrast; needs approval is far from the d
     ["live-approval", "live-working", "live-waiting", "live-idle"].map((v) => t.chosen[v]),
     "both ways to the dark theme use the same colours");
   assert.match(css, /\.live--waiting \.live-dot \{ background: var\(--live-waiting\); \}/);
-  assert.match(css, /\.live--needs-approval \.live-label \{ color: var\(--live-approval\);/);
+  assert.match(css, /\.live--needs-approval \.live-label, \.live--needs-input \.live-label \{ color: var\(--live-approval\); font-weight: 600; \}/,
+    "needs your answer is the magenta of needs approval");
+  assert.match(css, /\.live--needs-approval \.live-dot, \.live--needs-input \.live-dot \{ background: var\(--live-approval\); \}/);
+  assert.match(css, /\.live--working-background \.live-dot \{ background: var\(--live-working\); \}/,
+    "a background task is the purple of working");
 });
 
 test("the stylesheet pulses only `working`, stops it under reduced motion, and the dot is decorative", () => {
@@ -499,6 +543,7 @@ test("the stylesheet pulses only `working`, stops it under reduced motion, and t
   assert.match(css, /\.live--working \.live-dot \{[^}]*animation: live-pulse 2s ease-in-out infinite/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.live--working \.live-dot \{ animation: none; \}/);
   assert.doesNotMatch(css.replace(/\.live--working \.live-dot \{[^}]*\}/, ""), /live-pulse 2s/, "nothing else pulses");
+  assert.doesNotMatch(css.match(/\.live--working-background \.live-dot \{[^}]*\}/)[0], /animation/, "a background task is steady");
   assert.match(css, /\.live--unknown \.live-dot \{[^}]*border: 2px solid/, "unknown is a hollow ring");
   assert.match(css, /\.col-live \{ width: [0-9.]+rem;/, "the Claude column has a width in rem");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
@@ -663,9 +708,11 @@ test("the live label: the most urgent state, its minutes, and \"· N open\" only
 
 test("the minute counter rebuilds the label with liveLabel, so the count survives it", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  const refresh = js.match(/function refreshApprovalLabels\(\) \{[\s\S]*?\n  \}/)[0];
+  const refresh = js.match(/function refreshUrgentLabels\(\) \{[\s\S]*?\n  \}/)[0];
   assert.match(refresh, /liveLabel\(/, "the counter uses the shared function");
-  assert.doesNotMatch(refresh, /approvalLabel\(/, "not the minutes alone (that would drop \"· N open\")");
+  assert.doesNotMatch(refresh, /urgentLabel\(/, "not the minutes alone (that would drop \"· N open\")");
+  assert.match(refresh, /\[URGENT_SINCE\[state\]\]: Number\(el\.dataset\.urgentSince\)/, "both urgent states, each with its own time");
+  assert.match(js, /setInterval\(refreshUrgentLabels, /);
   assert.match(refresh, /sessions: Number\(el\.dataset\.open\)/, "with the open count kept on the element");
   assert.match(js, /el\.dataset\.open = String\(live\.sessions \|\| 1\)/);
   // Simulate what the counter computes three minutes later for a project with two open sessions.

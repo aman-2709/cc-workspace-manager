@@ -232,6 +232,10 @@ fn the_registry_alone_shows_every_state_live_and_a_crash_leaves_nothing_behind()
         }
         // …and in the API.
         wait_live(&d, &token, "alpha", Some((want, "reported")), LIVE_WITHIN);
+        // "Waiting for me" holds both urgent states (§22.6).
+        let waiting_for_me = d.get_json(&token, "/api/v1/stats")["live"]["waiting_for_me"].clone();
+        let urgent = matches!(want, "waiting" | "needs_approval" | "needs_input");
+        assert_eq!(waiting_for_me, u64::from(urgent), "{want}");
     }
     let page = d.get_json(&token, "/api/v1/projects?limit=200&live=waiting");
     assert_eq!(
@@ -377,6 +381,7 @@ fn a_reused_or_foreign_pid_shows_nothing() {
         ..file(gone, SID3, &beta, "busy")
     });
     reg.write(&file(valid.pid(), SID3, &gamma, "busy"));
+    std::fs::write(reg.dir.join(".marker"), "").unwrap(); // never opened, counted
     wait_live(
         &d,
         &token,
@@ -389,6 +394,43 @@ fn a_reused_or_foreign_pid_shows_nothing() {
     assert_eq!(state(&d, &token, "beta"), None, "not Claude Code, or gone");
     let stats = d.get_json(&token, "/api/v1/stats");
     assert_eq!(stats["live"]["open"], 1, "{stats}");
+    // `/service/status` says what the last read found: counts only (§22.10).
+    let r = d.get_json(&token, "/api/v1/service/status")["registry"].clone();
+    assert_eq!(r["state"], "recognized", "{r}");
+    assert_eq!(
+        (r["files"].as_u64(), r["accepted"].as_u64()),
+        (Some(4), Some(1)),
+        "{r}"
+    );
+    assert_eq!(
+        r["rejected"],
+        serde_json::json!({"gone": 1, "not_claude": 1, "reused": 1}),
+        "{r}"
+    );
+    assert_eq!(r["other_entries"], 1, "{r}");
+    assert_eq!(r["fallback_start_checks"], 0, "{r}");
+    assert!(r["last_read_at"].is_i64(), "{r}");
+    for (k, v) in r.as_object().unwrap() {
+        assert!(
+            !v.is_string() || k == "state",
+            "{k}: a registry status carries no text but its state"
+        );
+    }
+    // And so does `ccwm status`.
+    let out = common::daemon::command(&env)
+        .arg("status")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("  open sessions: 1 (1 working)\n"), "{text}");
+    assert!(
+        text.contains("  registry: recognized, 4 file(s): 1 accepted, refused: 1 gone, 1 not_claude, 1 reused, 1 other entries (never opened); read "),
+        "{text}"
+    );
+    assert!(
+        text.contains("  hooks (fallback): no hook event since the daemon started"),
+        "{text}"
+    );
     let _ = not_claude.kill();
     let _ = not_claude.wait();
     drop((reused, valid));

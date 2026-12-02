@@ -630,6 +630,8 @@ pub fn format_status(v: &serde_json::Value) -> String {
         s(v, "/claude/version"),
         s(v, "/claude/resume_supported")
     ));
+    out.push_str(&format_open_sessions(&v["hooks"]));
+    out.push_str(&format_registry(&v["registry"]));
     out.push_str(&format_hooks(&v["hooks"]));
     out.push_str(&format!(
         "  sandbox: {} (abi {}, filesystem {}, network {}, seccomp {})\n",
@@ -649,36 +651,40 @@ pub fn format_status(v: &serde_json::Value) -> String {
     out
 }
 
-/// The session activity indicator's line of `ccwm status` (§21.10); nothing from a daemon that
-/// does not report it.
-pub fn format_hooks(h: &serde_json::Value) -> String {
+/// A count of a status object (`0` when absent).
+fn count(v: &serde_json::Value, key: &str) -> u64 {
+    v.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0)
+}
+
+/// The open Claude Code processes of `ccwm status` (§21.10, §22.10), whatever told the daemon
+/// about them (the registry, hooks or both): the shown ones by state, the hidden
+/// non-interactive ones, the ones without a project by reason, and the ones a limit kept out.
+/// Nothing from a daemon that does not report it.
+pub fn format_open_sessions(h: &serde_json::Value) -> String {
     if !h.is_object() {
         return String::new();
     }
-    let n = |k: &str| {
-        h.pointer(k)
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0)
-    };
-    if h.get("last_event_at")
-        .and_then(serde_json::Value::as_i64)
-        .is_none()
-        && n("/open") == 0
-    {
-        return "  hooks: no hook event since the daemon started (opt-in: `ccwm hooks print`)\n"
-            .into();
+    let n = |k: &str| count(h, k);
+    let states: Vec<String> = [
+        ("needs_approval", "needs approval"),
+        ("needs_input", "needs your answer"),
+        ("working", "working"),
+        ("working_background", "working on a background task"),
+        ("waiting", "waiting"),
+        ("unknown", "unknown"),
+    ]
+    .into_iter()
+    .filter(|(k, _)| n(k) > 0)
+    .map(|(k, words)| format!("{} {words}", n(k)))
+    .collect();
+    let mut parts = Vec::new();
+    if !states.is_empty() {
+        parts.push(states.join(", "));
     }
-    let mut parts = vec![format!(
-        "{} needs approval, {} working, {} waiting, {} unknown",
-        n("/needs_approval"),
-        n("/working"),
-        n("/waiting"),
-        n("/unknown")
-    )];
-    if n("/hidden_noninteractive") > 0 {
+    if n("hidden_noninteractive") > 0 {
         parts.push(format!(
             "{} non-interactive hidden",
-            n("/hidden_noninteractive")
+            n("hidden_noninteractive")
         ));
     }
     let unassigned: Vec<String> = h
@@ -693,14 +699,92 @@ pub fn format_hooks(h: &serde_json::Value) -> String {
     if !unassigned.is_empty() {
         parts.push(format!("not in a project: {}", unassigned.join(", ")));
     }
+    if n("limit_interactive") + n("limit_noninteractive") > 0 {
+        parts.push(format!(
+            "not tracked (limit): {} interactive, {} non-interactive",
+            n("limit_interactive"),
+            n("limit_noninteractive")
+        ));
+    }
+    if n("open") == 0 && parts.is_empty() {
+        return "  open sessions: none\n".into();
+    }
+    let detail = if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join("; "))
+    };
+    format!("  open sessions: {}{detail}\n", n("open"))
+}
+
+/// Claude Code's session registry in `ccwm status` (§22.10): its state and what the last read
+/// found, counts only. Nothing from a daemon that does not report it.
+pub fn format_registry(r: &serde_json::Value) -> String {
+    if !r.is_object() {
+        return String::new();
+    }
+    let n = |k: &str| count(r, k);
+    let read = when(r, "/last_read_at");
+    match r.get("state").and_then(serde_json::Value::as_str) {
+        None => "  registry: not read yet\n".into(),
+        Some("absent") => format!(
+            "  registry: absent (no sessions folder in Claude Code's config directory: hooks and session files only; looked {read})\n"
+        ),
+        Some("unreadable") => format!(
+            "  registry: UNREADABLE (Claude Code's sessions folder cannot be read: hooks and session files only; tried {read})\n"
+        ),
+        Some(state) => {
+            let mut parts = vec![format!("{} accepted", n("accepted"))];
+            let rejected: Vec<String> = r
+                .get("rejected")
+                .and_then(serde_json::Value::as_object)
+                .map(|o| {
+                    o.iter()
+                        .map(|(k, v)| format!("{} {k}", v.as_u64().unwrap_or(0)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !rejected.is_empty() {
+                parts.push(format!("refused: {}", rejected.join(", ")));
+            }
+            for (key, words) in [
+                ("unknown_values", "with a value this ccwm does not know"),
+                ("fallback_start_checks", "checked by the start-time fallback"),
+                ("other_entries", "other entries (never opened)"),
+            ] {
+                if n(key) > 0 {
+                    parts.push(format!("{} {words}", n(key)));
+                }
+            }
+            format!(
+                "  registry: {state}, {} file(s): {}; read {read}\n",
+                n("files"),
+                parts.join(", ")
+            )
+        }
+    }
+}
+
+/// The hook line of `ccwm status` (§21.10): the fallback when the registry says nothing about a
+/// process. Nothing from a daemon that does not report it.
+pub fn format_hooks(h: &serde_json::Value) -> String {
+    if !h.is_object() {
+        return String::new();
+    }
+    if h.get("last_event_at")
+        .and_then(serde_json::Value::as_i64)
+        .is_none()
+        && count(h, "received") == 0
+    {
+        return "  hooks (fallback): no hook event since the daemon started (opt-in: `ccwm hooks print`)\n"
+            .into();
+    }
     format!(
-        "  hooks: {} open session(s) ({}), last event {}; {} received, {} stale, {} from session files, refused: {}\n",
-        n("/open"),
-        parts.join("; "),
+        "  hooks (fallback): last event {}; {} received, {} stale, {} from session files, refused: {}\n",
         when(h, "/last_event_at"),
-        n("/received"),
-        n("/stale"),
-        n("/session_file_facts"),
+        count(h, "received"),
+        count(h, "stale"),
+        count(h, "session_file_facts"),
         refused_text(h),
     )
 }
@@ -1607,6 +1691,92 @@ mod status_tests {
         assert!(
             r.is_err() && n == 1,
             "other errors (e.g. an impostor) fail at once"
+        );
+    }
+
+    #[test]
+    fn open_sessions_list_only_the_states_present_and_the_limits() {
+        assert_eq!(
+            format_open_sessions(&serde_json::Value::Null),
+            "",
+            "an older daemon"
+        );
+        assert_eq!(
+            format_open_sessions(&serde_json::json!({"open": 0})),
+            "  open sessions: none\n"
+        );
+        assert_eq!(
+            format_open_sessions(&serde_json::json!({
+                "open": 4, "needs_approval": 1, "needs_input": 1, "working_background": 1, "unknown": 1,
+                "hidden_noninteractive": 2, "unassigned": {"not_registered": 1},
+                "limit_interactive": 0, "limit_noninteractive": 3
+            })),
+            "  open sessions: 4 (1 needs approval, 1 needs your answer, 1 working on a background task, 1 unknown; 2 non-interactive hidden; not in a project: 1 not registered; not tracked (limit): 0 interactive, 3 non-interactive)\n"
+        );
+        assert_eq!(
+            format_open_sessions(&serde_json::json!({"open": 0, "hidden_noninteractive": 1})),
+            "  open sessions: 0 (1 non-interactive hidden)\n"
+        );
+    }
+
+    #[test]
+    fn the_registry_line_says_what_the_last_read_found() {
+        assert_eq!(
+            format_registry(&serde_json::Value::Null),
+            "",
+            "an older daemon"
+        );
+        assert_eq!(
+            format_registry(&serde_json::json!({"state": null})),
+            "  registry: not read yet\n"
+        );
+        let absent = format_registry(&serde_json::json!({"state": "absent", "last_read_at": 0}));
+        assert!(
+            absent.starts_with("  registry: absent (no sessions folder"),
+            "{absent}"
+        );
+        let unreadable = format_registry(&serde_json::json!({"state": "unreadable"}));
+        assert!(
+            unreadable.starts_with("  registry: UNREADABLE"),
+            "{unreadable}"
+        );
+        assert!(unreadable.contains("tried unknown"), "{unreadable}");
+        let text = format_registry(&serde_json::json!({
+            "state": "recognized", "files": 5, "accepted": 2, "rejected": {"gone": 1, "reused": 2},
+            "unknown_values": 1, "fallback_start_checks": 1, "other_entries": 3, "last_read_at": null
+        }));
+        assert_eq!(
+            text,
+            "  registry: recognized, 5 file(s): 2 accepted, refused: 1 gone, 2 reused, 1 with a value this ccwm does not know, 1 checked by the start-time fallback, 3 other entries (never opened); read unknown\n"
+        );
+        let plain = format_registry(&serde_json::json!({
+            "state": "recognized", "files": 1, "accepted": 1, "rejected": {}
+        }));
+        assert_eq!(
+            plain,
+            "  registry: recognized, 1 file(s): 1 accepted; read unknown\n"
+        );
+    }
+
+    #[test]
+    fn the_hook_line_is_the_fallback() {
+        assert_eq!(
+            format_hooks(&serde_json::Value::Null),
+            "",
+            "an older daemon"
+        );
+        assert_eq!(
+            format_hooks(&serde_json::json!({"received": 0, "open": 3, "refused": {}})),
+            "  hooks (fallback): no hook event since the daemon started (opt-in: `ccwm hooks print`)\n",
+            "open processes known from the registry alone"
+        );
+        let text = format_hooks(&serde_json::json!({
+            "received": 2, "stale": 0, "session_file_facts": 1, "last_event_at": null,
+            "refused": {"malformed": 1}
+        }));
+        assert_eq!(
+            text,
+            "  hooks (fallback): last event unknown; 2 received, 0 stale, 1 from session files, refused: 1 malformed\n"
         );
     }
 }

@@ -2133,7 +2133,7 @@ processes (start days before the session), a stale file removed by the next Clau
 foreground `sleep 30`, so the long tool was a 25-ping loopback run; a first `screen` command lost its `$VAR`s
 to screen's own expansion and started a plain `claude` that was ended at its trust dialog (never trusted).
 
-### As built: steps 2–6 (2026-11-30 – 2026-12-01)
+### As built: steps 2–7 (2026-11-30 – 2026-12-01)
 - **Step 2 (the checkpoint hash):** `claude::parse::Checkpoint::tail_hash` (migration 7; see §5 "Migration 7"), `Outcome::Raced`.
 - **Step 3 (reader):** `claude::registry` — `Reader::pass(now_ms) -> Pass {state, entries, rejected, unknown_values,
   other_entries, files, read}`; entries in pid order (directory order is not sorted); `Reject` reasons;
@@ -2174,6 +2174,17 @@ to screen's own expansion and started a plain `claude` that was ended at its tru
   file in the HTTP API after 112 / 109 ms median, 123 / 122 ms p95, 125 / 124 ms at most (40 changes, API polled
   every 5 ms; 100 ms of that is the quiet window); all 31 other files rewritten every second for 30 s: 1.6 % /
   1.2 % of one core, RSS 16.2 / 12.0 MiB after.
+- **Step 7 (API, UI, status, 2026-12-01):** `ServiceStatus::registry` = `Presence::registry_status()` (counts and
+  a time only; the limit overflow by kind is in `hooks`: `limit_interactive`, `limit_noninteractive`). The UI keys
+  every state through `LIVE_LABEL`/`LIVE_WORDS`/`LIVE_CLASS` (most urgent first, the order of the tooltip's
+  counts), `URGENT_SINCE` (the two urgent states count minutes, each from its own `…_since`; `urgentLabel`
+  replaces `approvalLabel`), `PROVENANCE` (the tooltip names the source); `APPROVAL_NOTE` only when the state is
+  `needs_approval` with provenance `hook`. The minute counter (`refreshUrgentLabels`) reads `data-state` and
+  `data-urgent-since`. CSS: `.live--needs-input` shares the magenta rules of `.live--needs-approval` (one
+  selector list), `.live--working-background` the purple dot without the pulse. `ccwm status`:
+  `cli::format_open_sessions` (every tracked process, whatever its source; only the states present; hidden,
+  unassigned, not tracked by limit), `cli::format_registry`, `cli::format_hooks` as "hooks (fallback)" (events
+  only). Not changed: the empty-filter hint still names `ccwm hooks print` (§21.8), and `ccwm doctor` is step 9.
 - **Downgrade (A2), what was run:** `ccwm-synth` environment under `/tmp`, this build's daemon started and
   stopped (database at schema 8), then a v0.2.2 build (from `git archive v0.2.2`, built under `/tmp`) started on
   it with `PATH=/usr/bin:/bin`: exit status 1, `ccwm: database schema version 8 is newer than this ccwm supports

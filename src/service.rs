@@ -161,6 +161,8 @@ pub struct ServiceStatus {
     pub queues: Queues,
     /// v0.2: the session activity indicator (§21.10): counts and times only.
     pub hooks: HooksStatus,
+    /// v0.3: Claude Code's session registry, its last read (§22.10): counts and a time only.
+    pub registry: crate::presence::RegistryStatus,
 }
 
 /// `GET /settings` (and the `PUT` response).
@@ -1072,6 +1074,7 @@ impl Service {
                 websocket_clients: self.hub.clients(),
             },
             hooks: self.presence.status(),
+            registry: self.presence.registry_status(),
         }
     }
 

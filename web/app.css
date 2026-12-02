@@ -156,9 +156,11 @@ td .actions button { flex: none; }
    the label carries the meaning; colour and motion only repeat it. */
 .live { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; font-size: 0.82rem; flex: none; }
 .live-dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; flex: none; box-sizing: border-box; }
-.live--needs-approval .live-dot { background: var(--live-approval); }
-.live--needs-approval .live-label { color: var(--live-approval); font-weight: 600; }
+/* The urgent states share magenta; a background task is the purple of working, steady. */
+.live--needs-approval .live-dot, .live--needs-input .live-dot { background: var(--live-approval); }
+.live--needs-approval .live-label, .live--needs-input .live-label { color: var(--live-approval); font-weight: 600; }
 .live--working .live-dot { background: var(--live-working); animation: live-pulse 2s ease-in-out infinite; }
+.live--working-background .live-dot { background: var(--live-working); }
 .live--waiting .live-dot { background: var(--live-waiting); }
 .live--unknown .live-dot { background: transparent; border: 2px solid var(--live-idle); }
 @keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }

@@ -456,23 +456,26 @@ async fn service_status_counts_states_refusals_and_unassigned_sessions() {
     assert_eq!(h["refused"]["client_gone"], 1, "pid 999 is no process");
     assert_eq!(h["refused"]["no_claude_ancestor"], 0);
     assert_eq!(h["last_event_at"], START);
-    // `ccwm status` shows the same.
+    // `ccwm status` shows the same: the open processes, then the hooks as the fallback.
+    assert_eq!(
+        cc_workspace_manager::cli::format_open_sessions(&h),
+        "  open sessions: 2 (1 working, 1 waiting; not in a project: 1 temporary)\n"
+    );
     let text = cc_workspace_manager::cli::format_hooks(&h);
-    assert!(text.contains("hooks: 2 open session(s) (0 needs approval, 1 working, 1 waiting, 0 unknown; not in a project: 1 temporary)"), "{text}");
+    assert!(
+        text.starts_with("  hooks (fallback): last event "),
+        "{text}"
+    );
     assert!(
         text.contains("5 received, 1 stale, 0 from session files, refused: 1 client_gone"),
         "{text}"
     );
+    // No registry in this harness: never read.
+    let r = t.get("/api/v1/service/status").await["registry"].clone();
+    assert_eq!(r["state"], Value::Null, "{r}");
     assert_eq!(
-        cc_workspace_manager::cli::format_hooks(
-            &serde_json::json!({"received": 0, "open": 0, "refused": {}})
-        ),
-        "  hooks: no hook event since the daemon started (opt-in: `ccwm hooks print`)\n"
-    );
-    assert_eq!(
-        cc_workspace_manager::cli::format_hooks(&Value::Null),
-        "",
-        "an older daemon: no line"
+        cc_workspace_manager::cli::format_registry(&r),
+        "  registry: not read yet\n"
     );
     // The doctor's line is information, never a failure.
     let c = cc_workspace_manager::doctor::hooks(Some(&h));
