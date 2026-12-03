@@ -35,7 +35,7 @@ Claude Code processes.
 - **`ccwm doctor --cross-check`** (opt-in): runs your own `claude agents --json` once, from the command line
   and outside the daemon's sandbox (10 s, 4 MiB), and compares it with what the daemon read; it prints counts and
   the names of the fields that differ per pid, never a folder, a name or a session id. Whether
-  `claude agents --json` writes under Claude Code's config folder has not been verified.
+  `claude agents --json`: verified on 2.1.334: writes nothing under the config directory.
 - When the "Open" filter shows nothing, the page says why: no open session ("No open Claude Code sessions."), or
   the registry is absent or unreadable (with the restart hint where it applies), and names the hooks as optional.
 

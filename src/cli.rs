@@ -96,8 +96,8 @@ pub enum Command {
     Doctor {
         /// Also run your own `claude agents --json` once and compare it with the daemon's view of
         /// Claude Code's session registry (pids, session ids, states; prints counts and field
-        /// names only). It runs here, with your rights, outside the daemon's sandbox; whether it
-        /// writes anything under Claude Code's config directory has not been verified.
+        /// names only). It runs here, with your rights, outside the daemon's sandbox; verified on
+        /// 2.1.334: writes nothing under the config directory.
         #[arg(long)]
         cross_check: bool,
     },
@@ -1358,6 +1358,23 @@ mod tests {
             help.contains("independent, unofficial")
                 && help.contains("not affiliated with or endorsed by Anthropic")
         );
+    }
+
+    /// A5 (the maintainer, 2026-12-02): the cross-check's help states what was verified.
+    #[test]
+    fn the_cross_check_help_says_what_was_verified() {
+        let mut cmd = Cli::command();
+        let help = cmd
+            .find_subcommand_mut("doctor")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        let flat = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains("outside the daemon's sandbox; verified on 2.1.334: writes nothing under the config directory"),
+            "{help}"
+        );
+        assert!(!flat.contains("not been verified"), "{help}");
     }
 
     #[test]

@@ -178,8 +178,8 @@ starts); or `unreadable`.
 rights, outside the daemon's sandbox; 10 s at most — and compares it with what the daemon read: it prints how
 many sessions agree, and for each process id the names of the fields that differ (`sessionId`, `status`,
 `waitingFor`), never a folder, a name or a session id. A session that changes state while the check runs is
-set aside, not counted as a difference. Whether `claude agents --json` writes anything under Claude Code's
-config folder has not been verified.
+set aside, not counted as a difference. `claude agents --json` was verified on 2.1.334: writes nothing under the config directory (it only
+reads the session files).
 
 `ccwm hooks events` keeps the last 256 hook events in the daemon's memory (not on disk). A refused event says
 why: `no_claude_ancestor` (not run by Claude Code, or Claude Code under another name), `pid_mismatch`

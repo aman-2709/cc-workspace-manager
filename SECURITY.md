@@ -349,8 +349,9 @@ anyway. The state is display only: no decision of ccwm depends on it. The workin
 (resolved, never opened for content, never logged). **`ccwm doctor --cross-check`** (opt-in) is the one `claude`
 call outside the daemon's sandbox: the CLI runs your `claude agents --json` once, with your rights (absolute path,
 10 s, output at most 4 MiB, stdin closed, no session-IPC variables) and prints only counts and the names of the
-fields that differ. Whether that command writes anything under Claude Code's config directory has **not been
-verified** yet (it would mean running the real `claude` under `strace`); `ccwm doctor --help` says so.
+fields that differ. `claude agents --json` was **verified on 2.1.334: writes nothing under the config directory** (the
+maintainer's `strace` of the real command, 2026-12-02: it opened the session files for reading, 8 opens, and
+wrote nothing under `~/.claude`); `ccwm doctor --help` says so. A later Claude Code may differ.
 
 **Dependencies.** `cargo-deny` bans HTTP/TLS client and DNS resolver crates (`deny.toml`). Note:
 axum's WebSocket support enables the `connect` feature of `tokio-tungstenite` (a WebSocket *client*

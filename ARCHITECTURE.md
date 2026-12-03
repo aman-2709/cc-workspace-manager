@@ -1565,8 +1565,12 @@ the background session (left to the maintainer: it changes Claude Code's state).
   its cell, the table scrolls at 1,000 and 1,280. Cards: at the narrowest (19rem) the longest label ran 15 px past
   the card's content and was cut off; `.live-line .live-label` now ends it in an ellipsis (checked: inside, with
   the ellipsis; shorter labels unchanged).
-- **Not run:** the real-home check and A5 (the maintainer's, next), the A4 hand check (maintainer). The 2.1.334
-  snapshot was run by the maintainer (above); CI passed on the branch before these changes.
+- **A5 (the maintainer, 2026-12-02, Claude Code 2.1.334):** `strace` of the real `claude agents --json`: 8 opens
+  of the session files for reading, no write under `~/.claude`. `--help` (pinned by
+  `cli::tests::the_cross_check_help_says_what_was_verified`), SECURITY.md, docs/live-sessions.md, the CHANGELOG
+  and REQUIREMENTS.md §22.8 say "verified on 2.1.334: writes nothing under the config directory".
+- **Not run:** the real-home check (the maintainer's, next), the A4 hand check (maintainer). The 2.1.334
+  snapshot was run by the maintainer (above); CI passed on the branch before this change.
 
 ## 14. Decisions log and remaining open items
 
@@ -2310,8 +2314,9 @@ to screen's own expansion and started a plain `claude` that was ended at its tru
   compare, the doctor texts, `registry.view` in presence and the protocol) and
   `tests/registry.rs::the_cross_check_compares_claude_agents_with_the_registry_and_prints_no_content` (real daemon,
   fake processes and registry files, a stand-in `claude` first on the CLI's `PATH`: no run without the flag, agree,
-  differ, another config directory, output not JSON; no session id, cwd, name or canary printed). **A5 not run**
-  (the real `claude` under `strace`): `--help` and SECURITY.md say it is not verified.
+  differ, another config directory, output not JSON; no session id, cwd, name or canary printed). **A5** (the real
+  `claude agents --json` under `strace`) was run by the maintainer on 2.1.334 (2026-12-02): 8 opens of the session
+  files for reading, no write under `~/.claude`; `--help`, SECURITY.md and the docs say "verified on 2.1.334: writes nothing under the config directory".
 - **Downgrade (A2), what was run:** `ccwm-synth` environment under `/tmp`, this build's daemon started and
   stopped (database at schema 8), then a v0.2.2 build (from `git archive v0.2.2`, built under `/tmp`) started on
   it with `PATH=/usr/bin:/bin`: exit status 1, `ccwm: database schema version 8 is newer than this ccwm supports
