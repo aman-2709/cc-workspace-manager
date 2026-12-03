@@ -494,11 +494,13 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
 - [x] **Stop 1 — Phase 1:** re-audit, concept C, mockups, the re-check against the brief; approved 2026-12-03.
 - [x] **Step 0 — re-read** of README, ARCHITECTURE.md, SECURITY.md, `docs/`, the UI tests (2026-12-03); findings in
   the design record §16, decisions §17.
-- [ ] **Step 1 — spec:** REQUIREMENTS.md §23 (+ §0, §7.3, §9, §10, §11, §12, §21.8, §22.10, Appendix A);
+- [x] **Step 1 — spec** (`327144c`): REQUIREMENTS.md §23 (+ §0, §7.3, §9, §10, §11, §12, §21.8, §22.10, Appendix A);
   ARCHITECTURE.md §17 (+ two stale lines); this section; the plan; `docs/design/v0.4/`; `docs/design/` out of the
   release archive (`package-release.sh`, `tests/service.rs`); the user guide's broken `#turn-it-off` link.
-- [ ] **Step 2 — tokens and primitives:** the design tokens in `app.css`, the type scale, buttons, live/Git/tag
-  components, the icon builder; the node contrast and hue tests on the new tokens; no layout change.
+- [x] **Step 2 — tokens:** the design tokens in `app.css` (surfaces, lines, text, accent, focus, state colours, type,
+  spacing, radii, fonts) and every existing rule moved onto them; every text colour ≥ 4.5:1 on every surface and every
+  font size a token ≥ 12 px (node tests); no layout change. The icon builder and new components come with their first
+  use (step 3 on).
 - [ ] **Step 3 — app shell:** sidebar, status block (sandbox, live-source line with "Why?"), notice slot, hash router
   (only `#bt=` removed), Settings in the shell (shortcuts switch, Sign out), footer; `ui.default_view` default
   `table`. **→ Review stop 2.**

@@ -510,11 +510,15 @@ function themes(css) {
   return { light, dark: { ...light, ...system }, chosen: { ...light, ...chosen } };
 }
 
+// v0.4 (REQUIREMENTS.md §23.8): every surface text may sit on, and every colour used as text.
+const SURFACES = ["bg", "panel", "raised", "sel", "hover"];
+const TEXT = ["fg", "muted", "faint", "accent", "dirty", "clean", "missing", "live-approval", "live-working", "live-waiting", "live-idle"];
+
 test("each indicator colour has 4.5:1 contrast; needs approval is far from the dirty orange; waiting is a cyan teal, far from the Today green", () => {
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   for (const [name, t] of Object.entries(themes(css))) {
     for (const v of ["live-approval", "live-working", "live-waiting", "live-idle"]) {
-      for (const bg of ["bg", "card"]) {
+      for (const bg of SURFACES) {
         const ratio = contrast(t[v], t[bg]);
         assert.ok(ratio >= 4.5, `${name}: --${v} ${t[v]} on --${bg} ${t[bg]} is ${ratio.toFixed(2)}:1`);
       }
@@ -651,25 +655,36 @@ test("the detail panel says where a project was found and how it is watched, in 
   assert.strictEqual(watchingText(null, null), null);
 });
 
-test("card text keeps 4.5:1 contrast on the page, the card and the new section background, in every theme", () => {
+test("every text colour keeps 4.5:1 on every surface, in every theme (v0.4 tokens)", () => {
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   for (const [name, t] of Object.entries(themes(css))) {
-    assert.ok(t.section, `${name}: --section is defined`);
-    for (const fg of ["fg", "muted", "dirty", "accent"]) {
-      for (const bg of ["bg", "card", "section"]) {
+    for (const v of [...SURFACES, ...TEXT]) assert.ok(t[v], `${name}: --${v} is defined`);
+    for (const fg of TEXT) {
+      for (const bg of SURFACES) {
         const ratio = contrast(t[fg], t[bg]);
         assert.ok(ratio >= 4.5, `${name}: --${fg} ${t[fg]} on --${bg} ${t[bg]} is ${ratio.toFixed(2)}:1`);
       }
     }
-    // The state tags ("Missing", "Hidden") and the pressed toolbar buttons.
-    for (const [fg, bg] of [["warn-fg", "warn-bg"], ["badge-fg", "badge-bg"]]) {
+    // Text on a filled background: the primary button, the pressed toolbar buttons, the warnings.
+    for (const [fg, bg] of [["accent-fg", "accent"], ["badge-fg", "badge-bg"], ["warn-fg", "warn-bg"]]) {
       const ratio = contrast(t[fg], t[bg]);
       assert.ok(ratio >= 4.5, `${name}: --${fg} on --${bg} is ${ratio.toFixed(2)}:1`);
     }
-    // A section must be visible as a box, however subtly: not the card's own colour.
-    assert.notStrictEqual(t.section, t.card, `${name}: the sections differ from the card`);
+    // The surfaces step: a raised area and a selected row are visible, however subtly.
+    assert.notStrictEqual(t.raised, t.panel, `${name}: raised differs from panel`);
+    assert.notStrictEqual(t.sel, t.panel, `${name}: the selection differs from panel`);
   }
-  assert.strictEqual(themes(css).dark.section, themes(css).chosen.section, "both ways to the dark theme use the same section colour");
+  const t = themes(css);
+  assert.deepStrictEqual(t.dark, t.chosen, "both ways to the dark theme use the same colours");
+});
+
+test("the type scale: every font size is a token, and none is below 12 px", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+  const sizes = [...css.matchAll(/font-size:\s*([^;}]+)/g)].map((m) => m[1].trim());
+  assert.ok(sizes.length > 10);
+  for (const size of sizes) assert.match(size, /^var\(--t-(xs|sm|base|md|lg)\)$/, `font-size: ${size}`);
+  const scale = Object.fromEntries([...css.matchAll(/--t-([a-z]+):\s*([0-9.]+)rem/g)].map((m) => [m[1], Number(m[2]) * 16]));
+  assert.deepStrictEqual(scale, { xs: 12, sm: 13, base: 14, md: 16, lg: 20 });
 });
 
 test("the card markup: labeled sections, no source or monitoring tags, the ⋯ menu as an accessible popover", () => {
