@@ -1587,7 +1587,8 @@ the background session (left to the maintainer: it changes Claude Code's state).
   recognized; `ccwm doctor` unreadable under the narrow rule and recognized; no "opt-in"). Mutations caught: no
   state passed from `ccwm status`, none from `ccwm doctor`. The UI already said "Hooks are optional" only when the
   registry is not recognized (`noOpenSessionsHint`); no UI change.
-- **Not run:** the real-home check (the maintainer's, next), the A4 hand check (maintainer). The 2.1.334
+- **The real-home check (the maintainer, 2026-12-02, Claude Code 2.1.335): passed** — all 8 steps as expected with no hooks: an approval → Working at once, Needs your answer, Esc, a restart restoring the states, "· 2 open", suspend/resume.
+  **A4** (by hand): `~/.claude/sessions` persists with no Claude Code running. Nothing of the plan is open. The 2.1.334
   snapshot was run by the maintainer (above); CI passed on the branch before these changes.
 
 ## 14. Decisions log and remaining open items

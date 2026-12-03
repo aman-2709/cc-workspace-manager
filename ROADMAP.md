@@ -5,7 +5,7 @@ ends with `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D 
 ROADMAP.md + CLAUDE.md updated; one local commit; a report; then **wait for go-ahead** (M1 was pre-approved to
 start immediately; later milestones are not).
 
-Current position: **v0.2.0 is released** (tag `v0.2.0`, annotated, at `9f997b8`; the GitHub release "ccwm v0.2.0" published 2026-11-28; the repository is public; `origin/main` at `405d105`, all seen 2026-11-28 with `gh` and `git ls-remote`). **v0.2.1** is committed and tagged (`v0.2.1`). **v0.2.2** (older Git, user folders) is committed and tagged (`v0.2.2`, annotated, at `516dc9e`). The registry inspector is committed on `main` (`f720aa5`). **v0.3.0** (Claude Code's session registry as the indicator's first source, below) is in progress on the branch `v0.3-registry`: step 1 (the spec) is written, for the maintainer's review.
+Current position: **v0.2.0 is released** (tag `v0.2.0`, annotated, at `9f997b8`; the GitHub release "ccwm v0.2.0" published 2026-11-28; the repository is public; `origin/main` at `405d105`, all seen 2026-11-28 with `gh` and `git ls-remote`). **v0.2.1** is committed and tagged (`v0.2.1`). **v0.2.2** (older Git, user folders) is committed and tagged (`v0.2.2`, annotated, at `516dc9e`). The registry inspector is committed on `main` (`f720aa5`). **v0.3.0** (Claude Code's session registry as the indicator's first source, below) is **ready to merge** on the branch `v0.3-registry` (2026-12-02: steps 1–10 and follow-ups done; the maintainer's real-home check passed on Claude Code 2.1.335).
 
 ---
 
@@ -415,7 +415,7 @@ Found testing v0.2.1 on a second machine (Ubuntu 22.04, Git 2.34.1).
 
 ---
 
-## v0.3.0 — session registry (REQUIREMENTS.md §22, ARCHITECTURE.md §16; approved 2026-11-30; in progress)
+## v0.3.0 — session registry (REQUIREMENTS.md §22, ARCHITECTURE.md §16; approved 2026-11-30; ready to merge)
 
 Branch `v0.3-registry` from `main` (`f720aa5`); one local commit per step, signed off, no AI attribution; never
 on `main`, never pushed by the agent (CI runs on every push). **Review stops** after steps 1, 5, 8 and 10.
@@ -465,13 +465,22 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   `claude` (maintainer, 2026-12-01); the maintainer checks by hand whether `sessions/` survives. **Approved.**
 - [x] **Step 9 — doctor:** the registry line; `--cross-check` (CLI-side `claude agents --json`, the `registry.view`
   socket op, a fresh read before and after; counts and field names only); tests against a stand-in `claude`.
-  Open: the strace check of its writes (A5) runs the real `claude` — waiting for the maintainer's go-ahead
+  A5 (the maintainer, 2.1.334): `claude agents --json` writes nothing under the config directory
 - [x] **Step 10 — docs and release prep:** `docs/live-sessions.md` (was `session-hooks.md`, a stub stays),
   how-it-works, user guide, troubleshooting, README, data retention, configuration, SECURITY.md, benchmarks;
   CHANGELOG 0.3.0 (with the downgrade note); version 0.3.0; the release archive without `docs/plans/`;
   ARCHITECTURE.md §13q "what was run"; the real-home checklist (docs/plans/v0.3.0.md). **→ Maintainer review**, then a fresh structure-only snapshot
   (`scripts/inspect-session-registry.py snapshot`; Claude Code is now 2.1.334) confirming the registry format is
   unchanged from step 0, then the real-home check (the step 0 sequence against ccwm, plus a suspend/resume)
+- [x] **Follow-ups (2026-12-02):** the idle benchmark and its two fixes (`9e3384f`, `5bea025`, `3ebfac3`), table
+  headers that wrap, the 2.1.334 snapshot (unchanged; fixtures `tests/fixtures/registry/2.1.334/`), durations on
+  the timed states (minutes, then hours), long live labels ending in "…", the A5 wording, the hooks line by the
+  registry's state
+- [x] **The real-home check (the maintainer, 2026-12-02, Claude Code 2.1.335): passed**, without hooks (approval →
+  working at once, needs your answer, Esc, a restart restoring the states, "· 2 open", suspend/resume). A4: `sessions/`
+  persists with no Claude Code running.
+- [ ] **Maintainer:** CI on the latest commits, merge to `main`, push, tag 0.3.0, the release workflow
+  (docs/release-checklist.md)
 
 ---
 

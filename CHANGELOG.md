@@ -8,8 +8,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 The live session indicator reads Claude Code's own session registry first (REQUIREMENTS.md §22): it needs no
 setup, and hooks become an optional fallback. Tested on the same environment as 0.2.2 (Linux x86_64, Ubuntu
 24.04, kernel 7.0, systemd 255, Git 2.43.0); the registry's format was verified with Claude Code 2.1.332 on the
-maintainer's machine with a structure-only inspector, and the tests use synthetic registry files and fake
-Claude Code processes.
+maintainer's machine with a structure-only inspector (unchanged in 2.1.334), and the tests use synthetic registry
+files and fake Claude Code processes. **Verified on 2.1.335** on the maintainer's machine, without hooks: an
+approval turns to Working at once, Needs your answer, Esc, a ccwm restart restoring every state, "· 2 open",
+suspend and resume.
 
 ### Added
 - **Live session states without hooks.** Each running Claude Code process keeps
@@ -57,7 +59,7 @@ Claude Code processes.
 - **Claude Code's config folder outside the discovery roots** (a `CLAUDE_CONFIG_DIR` elsewhere, or other
   roots) is no longer readable in full: the daemon reads only its `projects` and `sessions` folders when both
   exist at start ("narrow"), the whole folder otherwise ("broad"); under the default home root nothing changes
-  ("covered"). A `sessions` folder deleted and created again while ccwm runs is then unreadable until a restart,
+  ("covered"). A `sessions` folder deleted and created again while ccwm runs is then unreadable until a restart (Claude Code keeps the folder when no session runs: verified on 2.1.335),
   and `ccwm status`, `ccwm doctor` and the dashboard say so.
 - **Session files rewritten in place are read again from the start** (database migration 7): each checkpoint
   keeps a hash of the bytes before its offset, and a file replaced or truncated during a read is read again.
