@@ -33,13 +33,15 @@ function unreadableCount(status) {
   return (skipped.permission || 0) + (skipped.vanished || 0) + (skipped.changed || 0) + (skipped.other || 0);
 }
 
-function describeDiscovery(status) {
+// The discovery line of the status block (§23.2): "Scanned 4 min ago" (the exact time is in the
+// line's tooltip, `discoveryTitle`).
+function describeDiscovery(status, now) {
   if (!status) return "";
   if (status.phase === "scanning") {
     return `Scanning… ${plural(status.dirs_visited, "folder")} checked, ${plural(status.projects_found, "project")} found`;
   }
   const problems = unreadableCount(status);
-  const last = status.last_success_at ? `Last scan ${new Date(status.last_success_at * 1000).toLocaleString()}` : "No completed scan yet";
+  const last = status.last_success_at ? `Scanned ${relativeTime(status.last_success_at, now)}` : "No completed scan yet";
   return problems > 0 ? `${last}, ${plural(problems, "folder")} could not be read` : last;
 }
 
@@ -50,6 +52,14 @@ function describeUnreadable(status) {
   const listed = (status.unreadable || []).map((u) => `${u.path} (${u.reason})`);
   const more = total > listed.length ? [`… and ${total - listed.length} more`] : [];
   return [`Could not be read in the last scan:`, ...listed, ...more].join("\n");
+}
+
+// The discovery line's tooltip: the exact time of the last completed scan, then the unreadable
+// folders ("" when there is nothing to add).
+function discoveryTitle(status) {
+  if (!status) return "";
+  const at = status.last_success_at ? `Last completed scan: ${new Date(status.last_success_at * 1000).toLocaleString()}` : "";
+  return [at, describeUnreadable(status)].filter(Boolean).join("\n");
 }
 
 // The one-line summary of the degraded-monitoring banner (details are behind a toggle).
@@ -103,15 +113,17 @@ function preferStored(current, stored) {
 
 // `privacy` is null until this browser chose (then the Settings default applies). The theme is dark
 // until the browser (or the Settings default) chooses another (v0.2.2).
-const DEFAULT_PREFS = { view: "cards", theme: "dark", privacy: null };
+// `folded` is the sidebar folded to its rail (v0.4, §23.2).
+const DEFAULT_PREFS = { view: "cards", theme: "dark", privacy: null, folded: false };
 
 function readPrefs(storage) {
   try {
     const p = JSON.parse(storage.getItem(PREFS_KEY) || "{}") || {};
     return {
-      view: p.view === "table" ? "table" : "cards",
+      view: p.view === "cards" || p.view === "table" ? p.view : DEFAULT_PREFS.view,
       theme: ["system", "light", "dark"].includes(p.theme) ? p.theme : DEFAULT_PREFS.theme,
       privacy: typeof p.privacy === "boolean" ? p.privacy : null,
+      folded: p.folded === true,
     };
   } catch (_) {
     return { ...DEFAULT_PREFS };
@@ -408,7 +420,7 @@ function describeScope(settings) {
 
 // Switching views keeps search, sort and filters; only the table page resets.
 function withView(state, view) {
-  return { ...state, view: view === "table" ? "table" : "cards", page: 0 };
+  return { ...state, view: view === "cards" || view === "table" ? view : DEFAULT_PREFS.view, page: 0 };
 }
 
 // Clicking a column header: a new sort starts in its natural order, the same one flips it.
@@ -676,17 +688,125 @@ function commitText(git) {
   return (git && git.commit && git.commit.subject) || "—";
 }
 
+// ---- v0.4: the app shell (REQUIREMENTS.md §23.2) ------------------------------------------------
+
+// Routes carry the page and at most the live filter: never search text, a project id or another
+// filter (they would enter the browser's history). A sign-in fragment (`#bt=…`) is never a route.
+const PAGES = ["overview", "projects", "settings"];
+// Until the Overview is built (v0.4 plan, step 8), the page opens on Projects.
+const DEFAULT_ROUTE = { page: "projects", live: "" };
+
+// "#/projects?live=waiting" -> { page: "projects", live: "waiting" }; null for anything else.
+function parseRoute(hash) {
+  const m = /^#\/([a-z]+)(?:\?live=([a-z]+))?$/.exec(hash || "");
+  if (!m || !PAGES.includes(m[1])) return null;
+  const live = m[2] || "";
+  if (live && (m[1] !== "projects" || !LIVE_FILTERS.some(([v]) => v === live))) return null;
+  return { page: m[1], live };
+}
+
+function routeHash(route) {
+  return `#/${route.page}${route.page === "projects" && route.live ? `?live=${route.live}` : ""}`;
+}
+
+// The sidebar item that names where the user is: a page, or on Projects the one filter a sidebar
+// item applies (Waiting for me, Uncommitted, Missing) when nothing else narrows the list.
+function currentNav(page, q) {
+  if (page !== "projects") return page;
+  const plain = !(q.q || "").trim() && !q.sessions && !q.ignored && !q.missing;
+  if (plain && q.live === "waiting" && !q.dirty && q.activity === "all") return "waiting";
+  if (plain && !q.live && q.dirty && q.activity === "all") return "uncommitted";
+  if (plain && !q.live && !q.dirty && q.activity === "missing") return "missing";
+  return "projects";
+}
+
+// What a sidebar item does to the list (§23.2). Waiting for me, Uncommitted and Missing show their
+// filter alone (so the list matches the item's count); Projects drops those filters and keeps the
+// rest. Sort and view stay.
+function withSideFilter(state, item) {
+  if (item === "projects") {
+    return { ...state, live: "", dirty: false, activity: state.activity === "missing" ? "all" : state.activity, page: 0 };
+  }
+  const plain = { ...state, q: "", activity: "all", dirty: false, missing: false, ignored: false, sessions: false, live: "", page: 0 };
+  if (item === "waiting") return { ...plain, live: "waiting" };
+  if (item === "uncommitted") return { ...plain, dirty: true };
+  if (item === "missing") return { ...plain, activity: "missing" };
+  return state;
+}
+
+// The sidebar is a 56 px rail below a 1,200 px window, while the user folded it, and (from step 7)
+// below 1,600 px while the details panel is open.
+function isRail(width, folded, panelOpen) {
+  return width < 1200 || Boolean(folded) || (Boolean(panelOpen) && width < 1600);
+}
+
+// The live-source line (§23.2, §22.10): where live states come from, whether there are any, and
+// the "Why?" text for the degraded cases (`null` when the registry is read).
+function liveSource(registry, hooks, configDir, open) {
+  const state = registry && registry.state;
+  if (state === "recognized") {
+    return { text: `Live states from Claude Code · ${typeof open === "number" ? open : 0} open`, available: true, why: null };
+  }
+  const why = noOpenSessionsHint(registry, configDir);
+  if (hooks && hooks.received > 0) return { text: "Live states from hooks only", available: true, why };
+  return { text: "Live states unavailable", available: false, why };
+}
+
+// The sandbox as the daemon reports it, never in a stronger word: Landlock's status, and the
+// socket filter (seccomp) on a line of its own unless it denies new sockets.
+const SANDBOX_WORDS = { fully_enforced: "fully enforced", partially_enforced: "partially enforced", not_enforced: "not enforced", unverified: "unverified" };
+const SECCOMP_WORDS = { socket_denied: "new sockets denied", unverified: "unverified", not_applied: "not applied" };
+function sandboxLines(sb) {
+  if (!sb) return [];
+  const word = SANDBOX_WORDS[sb.status] || "unverified"; // a word this page does not know claims nothing
+  const filter = SECCOMP_WORDS[sb.seccomp] || "unverified";
+  const title = `As the daemon reports it. Landlock: ${word}${typeof sb.abi === "number" ? ` (ABI ${sb.abi})` : ""}. Socket filter (seccomp): ${filter}.`;
+  const lines = [{ text: `Sandbox ${word}`, ok: sb.status === "fully_enforced", title }];
+  if (sb.seccomp !== "socket_denied") lines.push({ text: `Socket filter ${filter}`, ok: false, title });
+  return lines;
+}
+
+// The connection to the daemon: `connecting` until the first `ready`, then `live`, or `lost`.
+const SERVICE_TEXT = { connecting: "Connecting…", live: "Running", lost: "Disconnected" };
+
+// The notices (§23.2), most severe first: disconnected, monitoring degraded, the Git notice. The
+// slot shows the first; the others are behind its details toggle.
+function noticeList(link, monitoring, git) {
+  const list = [];
+  if (link === "lost") list.push({ key: "disconnected", summary: "Live updates are disconnected. Reconnecting…", details: [] });
+  if (monitoring && monitoring.degraded) list.push({ key: "degraded", summary: degradedSummary(monitoring), details: monitoring.advice || [] });
+  const g = gitNotice(git);
+  if (g) list.push({ key: "git", ...g });
+  return list;
+}
+
+// Whether a change of the notice slot waits (§23.2, maintainer 2026-12-03): the disconnected notice never
+// waits, arriving or leaving (the slot keeps its height, so it moves nothing); a change of the degraded or
+// Git notice waits while the pointer or focus is in the page. `shown`/`next`: the notices' keys.
+// Called only when the slot's content changes.
+function noticeWaits(shown, next, engaged) {
+  if (shown.includes("disconnected") !== next.includes("disconnected")) return false;
+  return Boolean(engaged);
+}
+
+// The Overview's subtitle (§23.3), with §9's wordings and its "—" while uncommitted is unknown.
+function overviewSubtitle(stats) {
+  if (!stats) return "";
+  return `${plural(stats.total_projects, "project")} · ${uncommittedStat(stats).text} with uncommitted changes · ${recordedCount(stats.total_sessions)} in projects`;
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
-    plural, describeUnreadable, degradedSummary, truncatePath, calendarDaysAgo,
+    plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
     withServerDefaults, privacySuffix, sessionParts, sessionSummary, resumeWarningText, durationText, promptStateText,
     describeScope, settingsPatch, changedSettings, restartNote, commitText,
     timedLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, noOpenSessionsHint, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
     changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
+    parseRoute, routeHash, currentNav, withSideFilter, isRail, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
   };
 }
 
@@ -705,25 +825,57 @@ function h(tag, attrs, ...children) {
   return el;
 }
 
+// Icons: 24-unit stroke drawings made for ccwm, built as SVG with createElementNS (no markup
+// strings, no icon font, nothing fetched). Always decorative: the control's text names it.
+const ICON_PATHS = {
+  home: ["M3 11l9-7 9 7", "M5 10v10h14V10"],
+  list: ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"],
+  bell: ["M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8", "M10 20a2 2 0 0 0 4 0"],
+  diff: ["M12 3v8", "M8 7h8", "M8 17h8", "M4 21h16"],
+  folder: ["M3 6h6l2 2h10v11H3z"],
+  gear: ["M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"],
+  eye: ["M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
+  refresh: ["M20 11a8 8 0 1 0-2.3 5.7", "M20 4v7h-7"],
+  sun: ["M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z", "M12 1v2", "M12 21v2", "M4.2 4.2l1.4 1.4", "M18.4 18.4l1.4 1.4", "M1 12h2", "M21 12h2", "M4.2 19.8l1.4-1.4", "M18.4 5.6l1.4-1.4"],
+  moon: ["M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"],
+  monitor: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4"],
+  out: ["M9 4H5v16h4", "M14 8l4 4-4 4", "M18 12H9"],
+  fold: ["M4 4h16v16H4z", "M9 4v16"],
+};
+
+function icon(name) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "ico");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  for (const d of ICON_PATHS[name]) {
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
 function startApp() {
-  const main = document.getElementById("main");
-  const discoveryEl = document.getElementById("discovery");
+  const appEl = document.getElementById("app");
+  const sideEl = document.getElementById("side");
+  const headEl = document.getElementById("page-head");
+  const pageEl = document.getElementById("page");
   const bannersEl = document.getElementById("banners");
-  const signoutBtn = document.getElementById("signout");
-  const themeWrap = document.getElementById("theme-wrap");
-  const themeSel = document.getElementById("theme");
-  const privacyBtn = document.getElementById("privacy");
-  const settingsBtn = document.getElementById("settings-btn");
   const detailDlg = document.getElementById("detail");
   let session = readSession(window.localStorage);
   let prefs = readPrefs(window.localStorage);
-  let page = "projects"; // or "settings"
+  let page = "projects"; // "overview", "projects" or "settings"
   let detailFor = null; // the project shown in the detail dialog
   let state = { ...DEFAULT_QUERY, view: prefs.view, page: 0 };
   let items = [];
   let stats = null;
   let status = null;
   let monitoring = null;
+  let svc = null; // the last service status (the sidebar's status block)
+  let link = "connecting"; // the WebSocket: `connecting` until the first `ready`, then `live` or `lost`
   let gitStatus = null; // the service status's `git` (the Git notice)
   let registryStatus = null; // the service status's `registry` (the "no open session" hint)
   let configDirAccess = null; // the service status's `sandbox.config_dir` (same)
@@ -739,29 +891,190 @@ function startApp() {
   let ui = null; // the rendered toolbar/stats/content containers
 
   const now = () => Math.floor(Date.now() / 1000);
-  const show = (...nodes) => { ui = null; main.replaceChildren(...nodes); };
+  const show = (...nodes) => { ui = null; pageEl.replaceChildren(...nodes); };
+
+  // The page's heading (an h1) and its subtitle; `sub` is kept to update the subtitle in place.
+  let headSub = null;
+  function setHead(title, sub) {
+    headSub = sub == null ? null : h("p", { class: "sub", text: sub });
+    headEl.replaceChildren(...(title ? [h("h1", { text: title })] : []), ...(headSub ? [headSub] : []));
+  }
+
+  function savePrefs() { window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); }
+  const priv = () => prefs.privacy === true;
+
+  // ---- the sidebar (REQUIREMENTS.md §23.2) --------------------------------------------------------
+  // Built once and updated in place, so an open theme menu, a focused item or an open "Why?"
+  // survives every update.
+  const THEMES = [["dark", "Dark", "moon"], ["light", "Light", "sun"], ["system", "System", "monitor"]];
+  const side = buildSide();
+
+  function buildSide() {
+    const nav = {};
+    const item = (key, ico, label, href) => {
+      const count = h("span", { class: "count" });
+      const note = h("span", { class: "sr-only" }); // a count's tooltip, for screen readers
+      const a = h("a", { href, class: "nav-link", "data-nav": key, title: label },
+        icon(ico), h("span", { class: "label", text: label }), count, note);
+      a.addEventListener("click", (ev) => {
+        if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return; // a new tab follows the link
+        ev.preventDefault();
+        goTo(key);
+      });
+      nav[key] = { li: h("li", {}, a), a, count, note, label };
+      return nav[key].li;
+    };
+    const tool = (id, ico, label, onclick) => h("button", { type: "button", id, class: "tool", title: label, onclick },
+      icon(ico), h("span", { class: "label", text: label }));
+    const row = (mark, ...rest) => h("div", { class: "row" }, mark, ...rest);
+    const mark = () => h("span", { class: "mark", "aria-hidden": "true" });
+
+    const fold = h("button", { type: "button", class: "nav-link fold" }, icon("fold"), h("span", { class: "label" }));
+    fold.addEventListener("click", () => { prefs = { ...prefs, folded: !prefs.folded }; savePrefs(); updateRail(); });
+    const serviceMark = mark();
+    const service = h("span", { class: "txt", role: "status" });
+    const discovery = h("span", { id: "discovery", class: "txt", role: "status" });
+    const sandbox = h("div", { class: "rows" });
+    const liveMark = mark();
+    const live = h("span", { class: "txt" });
+    const why = h("button", { type: "button", class: "why", "aria-expanded": "false", "aria-controls": "why-note", text: "Why?" });
+    const whyNote = h("div", { id: "why-note", class: "why-note", role: "note", hidden: true });
+    why.addEventListener("click", () => {
+      const open = whyNote.hidden;
+      whyNote.hidden = !open;
+      why.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    const version = h("span", { class: "txt faint" });
+    const [theme, themeMenu] = themeControl();
+    const privacy = tool("privacy", "eye", "Privacy: off", () => { prefs = { ...prefs, privacy: !priv() }; savePrefs(); privacyChanged(); });
+    const scan = tool("refresh", "refresh", "Scan now", scanNow);
+    const signout = tool("signout", "out", "Sign out", signOut);
+
+    sideEl.append(
+      h("div", { class: "brand", title: "CC Workspace Manager (ccwm)" },
+        h("span", { class: "full", text: "CC Workspace Manager" }), h("span", { class: "short", "aria-hidden": "true", text: "ccwm" })),
+      h("ul", { class: "nav" },
+        item("overview", "home", "Overview", "#/overview"),
+        item("projects", "list", "Projects", "#/projects"),
+        item("waiting", "bell", "Waiting for me", "#/projects?live=waiting"),
+        item("uncommitted", "diff", "Uncommitted", "#/projects"),
+        item("missing", "folder", "Missing", "#/projects")),
+      h("ul", { class: "nav nav-end" }, item("settings", "gear", "Settings", "#/settings"), h("li", {}, fold)),
+      h("div", { class: "svc", "aria-label": "Service" },
+        row(serviceMark, service),
+        row(h("span", { class: "mark scan", "aria-hidden": "true" }), discovery),
+        sandbox,
+        row(liveMark, live, why),
+        whyNote,
+        row(null, version),
+        h("div", { class: "tools" }, theme, themeMenu, privacy, scan, signout)));
+    return { nav, fold, serviceMark, service, discovery, sandbox, liveMark, live, why, whyNote, version, theme, themeMenu, privacy, scan, whyKey: "" };
+  }
+
+  // The theme: a three-way menu (Dark, Light, System) of this browser's choice.
+  function themeControl() {
+    const btn = h("button", { type: "button", id: "theme", class: "tool", popovertarget: "theme-menu", "aria-haspopup": "menu",
+      "aria-expanded": "false", "aria-controls": "theme-menu" });
+    const menu = h("div", { id: "theme-menu", class: "menu", role: "menu", popover: "auto", "aria-label": "Theme" },
+      ...THEMES.map(([value, label]) => h("button", { type: "button", role: "menuitemradio", tabindex: "-1", class: "menu-item",
+        "data-value": value, "aria-checked": "false", text: label,
+        onclick: () => {
+          menu.hidePopover();
+          prefs = { ...prefs, theme: value };
+          savePrefs();
+          applyTheme();
+          btn.focus();
+        } })));
+    menuKeys(btn, menu, "left");
+    return [btn, menu];
+  }
 
   function applyTheme() {
     if (prefs.theme === "system") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", prefs.theme);
-    themeSel.value = prefs.theme;
+    const [, label, ico] = THEMES.find(([v]) => v === prefs.theme) || THEMES[0];
+    side.theme.replaceChildren(icon(ico), h("span", { class: "label", text: `Theme: ${label}` }));
+    side.theme.title = `Theme: ${label}`;
+    for (const el of side.themeMenu.querySelectorAll("[data-value]")) {
+      el.setAttribute("aria-checked", el.dataset.value === prefs.theme ? "true" : "false");
+    }
   }
-  function savePrefs() { window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); }
-  const priv = () => prefs.privacy === true;
+
   function applyPrivacy() {
-    privacyBtn.setAttribute("aria-pressed", priv() ? "true" : "false");
-    privacyBtn.textContent = priv() ? "Privacy: on" : "Privacy: off";
+    const text = priv() ? "Privacy: on" : "Privacy: off";
+    side.privacy.setAttribute("aria-pressed", priv() ? "true" : "false");
+    side.privacy.querySelector(".label").textContent = text;
+    side.privacy.title = `${text}. Hides paths, user names, remote URLs, session titles, prompts and resume commands`;
     const q = document.getElementById("q");
     if (q) q.placeholder = priv() ? "Search name or branch" : "Search name, path or branch";
   }
   applyTheme();
   applyPrivacy();
-  themeSel.addEventListener("change", () => { prefs = { ...prefs, theme: themeSel.value }; savePrefs(); applyTheme(); });
-  privacyBtn.addEventListener("click", () => {
-    prefs = { ...prefs, privacy: !priv() };
-    savePrefs();
-    privacyChanged();
-  });
+
+  // The rail (§23.2): below 1,200 px, or folded by the user (remembered in this browser).
+  function updateRail() {
+    const wide = window.innerWidth >= 1200;
+    appEl.classList.toggle("rail", isRail(window.innerWidth, prefs.folded, false));
+    side.fold.parentElement.hidden = !wide; // below 1,200 px the rail is not a choice
+    const label = prefs.folded ? "Unfold the sidebar" : "Fold the sidebar";
+    side.fold.querySelector(".label").textContent = label;
+    side.fold.title = label;
+  }
+  updateRail();
+  window.addEventListener("resize", updateRail);
+
+  // Everything the sidebar shows, from the last stats, service status and connection state.
+  function updateSide() {
+    if (sideEl.hidden) return;
+    const src = liveSource(registryStatus, svc && svc.hooks, configDirAccess, stats && stats.live ? stats.live.open : 0);
+    const set = (key, value, shown = true, tip = "") => {
+      const it = side.nav[key];
+      it.li.hidden = !shown;
+      it.count.textContent = value == null ? "" : String(value);
+      it.count.title = tip;
+      it.note.textContent = tip ? `. ${tip}` : "";
+    };
+    const dirty = stats ? uncommittedStat(stats) : null;
+    set("projects", stats ? stats.total_projects : null);
+    set("waiting", stats && stats.live ? stats.live.waiting_for_me : null, src.available);
+    set("uncommitted", dirty ? dirty.text : null, true, (dirty && dirty.title) || "");
+    set("missing", stats ? stats.missing : null, Boolean(stats && stats.missing > 0));
+    // The urgent colour while a shown project needs approval or an answer.
+    side.nav.waiting.count.classList.toggle("hot", items.some((p) => p.live && (p.live.needs_approval > 0 || p.live.needs_input > 0)));
+    const cur = currentNav(page, state);
+    for (const [key, it] of Object.entries(side.nav)) {
+      if (key === cur) it.a.setAttribute("aria-current", "page"); else it.a.removeAttribute("aria-current");
+    }
+
+    side.service.textContent = SERVICE_TEXT[link];
+    side.serviceMark.dataset.state = link === "live" ? "ok" : link === "lost" ? "bad" : "wait";
+    side.service.parentElement.title = SERVICE_TEXT[link];
+    side.discovery.textContent = describeDiscovery(status, now());
+    const tip = discoveryTitle(status);
+    side.discovery.parentElement.title = tip || side.discovery.textContent;
+    if (describeUnreadable(status)) {
+      side.discovery.tabIndex = 0; // focusable, so the list of unreadable folders is reachable without a mouse
+      side.discovery.setAttribute("aria-description", tip);
+    } else {
+      side.discovery.removeAttribute("tabindex");
+      side.discovery.removeAttribute("aria-description");
+    }
+    side.sandbox.replaceChildren(...sandboxLines(svc && svc.sandbox).map((l) => h("div", { class: "row", title: l.title },
+      h("span", { class: "mark", "data-state": l.ok ? "ok" : "bad", "aria-hidden": "true" }), h("span", { class: "txt", text: l.text }))));
+    side.live.textContent = src.text;
+    side.live.parentElement.title = src.text;
+    side.liveMark.dataset.state = registryStatus && registryStatus.state === "recognized" ? "ok" : src.available ? "wait" : "bad";
+    side.why.hidden = !src.why;
+    const whyKey = src.why ? `${src.why.text}|${src.why.hooks}` : "";
+    if (whyKey !== side.whyKey) {
+      side.whyKey = whyKey;
+      side.whyNote.replaceChildren(...(src.why ? [h("p", { text: src.why.text }),
+        src.why.hooks ? h("p", {}, "Hooks are optional: ", h("code", { text: "ccwm hooks print" }),
+          " prints Claude Code hooks that report sessions too (you add them to your Claude Code settings).") : null] : []).filter(Boolean));
+      if (!src.why) { side.whyNote.hidden = true; side.why.setAttribute("aria-expanded", "false"); }
+    }
+    side.version.textContent = svc ? `v${svc.version} · local only, read-only` : "local only, read-only";
+  }
 
   // Privacy mode changed (here or in another tab): every payload is refetched in the new mode.
   function privacyChanged() {
@@ -776,7 +1089,9 @@ function startApp() {
   function saveSession(s) {
     session = { token: s.session_token, expires_at: s.expires_at, rotate_after: s.rotate_after };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-    reconnectSoon(0); // the socket is bound to a token: rebind it to the new one
+    // A socket is bound to a token: rebind an open one to the new token. At sign-in there is none
+    // yet (start() opens it; reconnecting here too closed the first socket while it connected).
+    if (ws) reconnectSoon(0);
   }
 
   function stopLive() {
@@ -789,21 +1104,19 @@ function startApp() {
     session = null;
     window.localStorage.removeItem(STORAGE_KEY); // the storage event signs the other tabs out too
     stopLive();
-    signoutBtn.hidden = true;
-    themeWrap.hidden = true;
-    privacyBtn.hidden = true;
-    settingsBtn.hidden = true;
+    closeMenu();
+    sideEl.hidden = true;
+    appEl.classList.add("signed-out");
     if (detailDlg.open) detailDlg.close();
-    discoveryEl.textContent = "";
-    for (const a of ["title", "tabindex", "aria-description"]) discoveryEl.removeAttribute(a);
-    bannersEl.replaceChildren();
+    svc = null;
+    clearNotices();
   }
 
   function showUnauthenticated(message) {
     clearSession();
+    setHead("Not signed in");
     show(
-      h("section", { class: "state", "aria-labelledby": "t" },
-        h("h2", { id: "t", text: "Not signed in" }),
+      h("section", { class: "state" },
         h("p", { text: message || "This page needs a sign-in link from the ccwm daemon." }),
         h("p", {}, "Run ", h("code", { text: "ccwm open" }), " in a terminal to sign in.")),
     );
@@ -965,12 +1278,18 @@ function startApp() {
   // would otherwise remove it, and the armed "Confirm forget" with it).
   const MENU_ROOM = 96; // px below the button the menu needs to open downwards
 
-  // A popover (fixed, in the top layer) under `anchor`, right-aligned with it; above it when the
-  // window has less than `room` px below. The ⋯ menu and the activity tooltip use it.
-  function placeUnder(pop, anchor, room) {
+  // A popover (fixed, in the top layer) under `anchor`, right-aligned with it (left-aligned with
+  // `align` "left": the sidebar's menus); above it when the window has less than `room` px below.
+  // The ⋯ menu, the theme menu and the activity tooltip use it.
+  function placeUnder(pop, anchor, room, align = "right") {
     const r = anchor.getBoundingClientRect();
     const below = r.bottom + 4 + room <= window.innerHeight;
-    pop.style.right = `${Math.max(4, document.documentElement.clientWidth - r.right)}px`;
+    if (align === "left") {
+      pop.style.left = `${Math.max(4, r.left)}px`;
+      pop.style.right = "auto";
+    } else {
+      pop.style.right = `${Math.max(4, document.documentElement.clientWidth - r.right)}px`;
+    }
     pop.style.top = below ? `${r.bottom + 4}px` : "auto";
     pop.style.bottom = below ? "auto" : `${window.innerHeight - r.top + 4}px`;
   }
@@ -1045,16 +1364,24 @@ function startApp() {
       "aria-controls": id, "aria-label": `More actions for ${p.name}`, title: "More actions", text: "⋯" });
     const menu = h("div", { id, class: "menu", role: "menu", popover: "auto", "aria-label": `Actions for ${p.name}` },
       ...menuActions(p).map((a) => menuItem(p, a)));
-    const entries = () => [...menu.querySelectorAll('[role="menuitem"]:not([disabled])')];
+    menuKeys(btn, menu, "right");
+    return [btn, menu];
+  }
+
+  // A button and its popover menu: placement, `aria-expanded`, focus on the first item, and the
+  // keys (Up, Down, Home, End; Escape or Tab close it and return to the button; Up or Down on the
+  // button opens it). Used by the ⋯ menus and the theme menu.
+  function menuKeys(btn, menu, align) {
+    const entries = () => [...menu.querySelectorAll('[role^="menuitem"]:not([disabled])')];
     menu.addEventListener("beforetoggle", (ev) => {
-      if (ev.newState === "open") placeUnder(menu, btn, MENU_ROOM);
+      if (ev.newState === "open") placeUnder(menu, btn, MENU_ROOM, align);
     });
     menu.addEventListener("toggle", (ev) => {
       const open = ev.newState === "open";
       btn.setAttribute("aria-expanded", open ? "true" : "false");
       if (open) {
         openMenu = menu;
-        const first = entries()[0];
+        const first = menu.querySelector('[aria-checked="true"]') || entries()[0];
         if (first) first.focus();
         return;
       }
@@ -1085,7 +1412,6 @@ function startApp() {
         menu.showPopover();
       }
     });
-    return [btn, menu];
   }
 
   // The activity indicator of a project or a session: a decorative dot, a text label, and the
@@ -1259,15 +1585,10 @@ function startApp() {
         syncToolbar(); renderContent();
       } });
     // The activity indicator's filters: at most one at a time; pressing the active one clears it.
+    // The live filter is part of the route (§23.2), so Back and Forward step through it.
     const liveBtn = (v) => h("button", { type: "button", "data-live": v, "aria-pressed": state.live === v ? "true" : "false",
       text: liveFilterLabel(v, stats),
-      onclick: () => { state = { ...state, live: state.live === v ? "" : v, page: 0 }; syncToolbar(); reload(); } });
-    const refresh = h("button", { type: "button", id: "refresh", text: "Scan now",
-      onclick: async () => {
-        refresh.disabled = true;
-        try { await api("/refresh", { method: "POST" }); } catch (_) { /* reported by the status line */ }
-        setTimeout(() => { refresh.disabled = false; }, 2000);
-      } });
+      onclick: () => navigate({ page: "projects", live: state.live === v ? "" : v }) });
     return h("div", { class: "toolbar", role: "search" },
       search, sort, activity,
       check("dirty", "Uncommitted changes", "dirty"),
@@ -1275,8 +1596,14 @@ function startApp() {
       check("missing", "Show missing", "missing"),
       check("ignored", "Show hidden", "ignored"),
       h("span", { class: "group", role: "group", "aria-label": "Claude Code sessions" }, ...LIVE_FILTERS.map(([v]) => liveBtn(v))),
-      h("span", { class: "group", role: "group", "aria-label": "View" }, viewBtn("cards", "Cards"), viewBtn("table", "Table")),
-      refresh);
+      h("span", { class: "group", role: "group", "aria-label": "View" }, viewBtn("cards", "Cards"), viewBtn("table", "Table")));
+  }
+
+  // Scan now (the sidebar's status block): one request, then the button rests for 2 s.
+  async function scanNow() {
+    side.scan.disabled = true;
+    try { await api("/refresh", { method: "POST" }); } catch (_) { /* the discovery line reports problems */ }
+    setTimeout(() => { side.scan.disabled = false; }, 2000);
   }
 
   function syncToolbar() {
@@ -1302,7 +1629,7 @@ function startApp() {
     const toolbar = buildToolbar();
     const summary = h("div", {});
     const content = h("div", { id: "content" });
-    main.replaceChildren(summary, toolbar, content);
+    pageEl.replaceChildren(summary, toolbar, content);
     ui = { toolbar, summary, content };
     if (typeof ResizeObserver === "function") {
       let frame = 0;
@@ -1314,23 +1641,11 @@ function startApp() {
     syncToolbar();
   }
 
-  function showDiscovery() {
-    discoveryEl.textContent = describeDiscovery(status);
-    const tip = describeUnreadable(status);
-    if (tip) {
-      discoveryEl.title = tip;
-      discoveryEl.tabIndex = 0; // focusable, so the list is reachable without a mouse
-      discoveryEl.setAttribute("aria-description", tip);
-    } else {
-      discoveryEl.removeAttribute("title");
-      discoveryEl.removeAttribute("tabindex");
-      discoveryEl.removeAttribute("aria-description");
-    }
-  }
-
   function renderStats() {
     if (ui) ui.summary.replaceChildren(statsList());
     syncLiveFilters();
+    if (page === "overview") renderOverview();
+    updateSide();
   }
 
   // An empty list under a live filter with no session open: the "no open session" state.
@@ -1364,7 +1679,7 @@ function startApp() {
 
   function renderContent() {
     if (page !== "projects") return;
-    if (openMenu && openMenu.isConnected) { renderPending = true; return; } // after the menu closes
+    if (openMenu && pageEl.contains(openMenu)) { renderPending = true; return; } // after the menu closes
     hideTip(0); // its badge is about to be replaced
     ensureLayout();
     renderStats();
@@ -1387,26 +1702,54 @@ function startApp() {
     fitPaths(ui.content);
   }
 
+  // ---- the notice slot (§23.2): one notice, the most severe; the others behind its toggle -------
+  // The slot keeps one line's height whether it holds a notice or not, and an opened notice drops over
+  // the page (CSS), so nothing below it ever moves. "Disconnected" shows and leaves at once; a change
+  // of the degraded or Git notice waits while the pointer or keyboard focus is in the page, and shows
+  // as soon as both have left (`noticeWaits`).
+  let noticeKey = "";
+  let noticeShown = [];
+  let noticePending = false;
+  const pageEngaged = () => pageEl.matches(":hover") || pageEl.contains(document.activeElement);
+
   function renderBanners() {
-    const list = [];
-    if (session && !wsConnected) {
-      list.push(h("div", { class: "banner", role: "status" },
-        h("p", { text: "Live updates are disconnected. Reconnecting…" })));
-    }
-    if (monitoring && monitoring.degraded) {
-      // One line; the advice is behind a native disclosure toggle (keyboard accessible).
-      list.push(h("details", { class: "banner" }, // #banners is aria-live already
-        h("summary", {}, degradedSummary(monitoring), h("span", { class: "small muted", text: " Details" })),
-        ...(monitoring.advice || []).map((a) => h("p", { class: "small", text: a }))));
-    }
-    const notice = gitNotice(gitStatus);
-    if (notice) {
-      list.push(h("details", { class: "banner" },
-        h("summary", {}, notice.summary, h("span", { class: "small muted", text: " Details" })),
-        ...notice.details.map((a) => h("p", { class: "small", text: a }))));
-    }
-    bannersEl.replaceChildren(...list);
+    const list = session ? noticeList(link, monitoring, gitStatus) : [];
+    const key = JSON.stringify(list);
+    if (key === noticeKey) { noticePending = false; return; }
+    const keys = list.map((n) => n.key);
+    if (noticeWaits(noticeShown, keys, pageEngaged())) { noticePending = true; return; }
+    noticePending = false;
+    noticeKey = key;
+    noticeShown = keys;
+    bannersEl.replaceChildren(...noticeEls(list));
   }
+
+  function noticeEls(list) {
+    if (list.length === 0) return [];
+    const [first, ...rest] = list;
+    if (first.details.length === 0 && rest.length === 0) {
+      return [h("div", { class: "banner", role: "status" }, h("p", { text: first.summary }))];
+    }
+    // One line; the details (and the other notices) are behind a native disclosure toggle.
+    const more = rest.length ? ` ${plural(rest.length, "more notice")} · Details` : " Details";
+    return [h("details", { class: "banner" }, // #banners is aria-live already
+      h("summary", {}, first.summary, h("span", { class: "small muted", text: more })),
+      ...first.details.map((a) => h("p", { class: "small", text: a })),
+      ...rest.map((n) => h("div", { class: "notice-more" },
+        h("p", { class: "notice-title", text: n.summary }),
+        ...n.details.map((a) => h("p", { class: "small", text: a })))))];
+  }
+
+  function clearNotices() {
+    noticeKey = "";
+    noticeShown = [];
+    noticePending = false;
+    bannersEl.replaceChildren();
+  }
+
+  const flushNotices = () => { if (noticePending && !pageEngaged()) renderBanners(); };
+  pageEl.addEventListener("mouseleave", flushNotices);
+  pageEl.addEventListener("focusout", () => setTimeout(flushNotices, 0)); // after focus has moved
 
   function showError(title, message) {
     if (page !== "projects") return;
@@ -1425,7 +1768,8 @@ function startApp() {
       if (seq !== loadSeq) return; // a newer request superseded this one
       items = list;
       stats = st;
-      renderContent();
+      if (page === "projects") renderContent();
+      else renderStats(); // the Overview's subtitle and the sidebar's counts
     } catch (e) {
       if (e.message === "unauthenticated" || seq !== loadSeq) return;
       showError("Could not load projects", e.message);
@@ -1440,12 +1784,13 @@ function startApp() {
   async function loadStatus() {
     try {
       status = await api(`/discovery/status${privacySuffix(priv())}`);
-      showDiscovery();
-      const svc = await api(`/service/status${privacySuffix(priv())}`);
+      updateSide();
+      svc = await api(`/service/status${privacySuffix(priv())}`);
       monitoring = svc.monitoring;
       gitStatus = svc.git;
       registryStatus = svc.registry || null;
       configDirAccess = (svc.sandbox && svc.sandbox.config_dir) || null;
+      updateSide();
       renderBanners();
       if (page === "projects" && ui && items.length === 0 && noOpenSessionsShown()) renderContent(); // its hint
     } catch (_) { /* the socket or the next reload reports problems */ }
@@ -1457,7 +1802,7 @@ function startApp() {
     if (!session) return;
     clearTimeout(wsTimer);
     if (ws) { const w = ws; ws = null; w.onclose = null; w.close(); }
-    wsConnected = false;
+    wsConnected = false; // a deliberate reconnect: `link` keeps its state until the socket answers
     wsTimer = setTimeout(connect, delay);
   }
 
@@ -1478,6 +1823,8 @@ function startApp() {
         case "ready":
           wsAttempt = 0;
           wsConnected = true;
+          link = "live";
+          updateSide();
           renderBanners();
           reload(); // a fresh snapshot after every (re)connect
           loadStatus();
@@ -1493,7 +1840,7 @@ function startApp() {
           break;
         case "discovery":
           status = msg.status;
-          showDiscovery();
+          updateSide();
           break;
         case "monitoring":
           monitoring = msg.monitoring;
@@ -1506,6 +1853,8 @@ function startApp() {
       if (ws !== sock) return;
       ws = null;
       wsConnected = false;
+      link = "lost";
+      updateSide();
       renderBanners();
       if (ev.code === WS_CLOSE_UNAUTHORIZED) {
         // Rotated out or revoked: an API call tells which (a 401 signs this tab out).
@@ -1534,14 +1883,18 @@ function startApp() {
   }
 
   async function start() {
-    signoutBtn.hidden = false;
-    themeWrap.hidden = false;
-    privacyBtn.hidden = false;
-    settingsBtn.hidden = false;
-    page = "projects";
+    sideEl.hidden = false;
+    appEl.classList.remove("signed-out");
+    link = "connecting";
+    updateRail();
+    const route = parseRoute(window.location.hash) || DEFAULT_ROUTE;
+    page = route.page;
+    state = { ...state, live: route.live };
+    updateSide();
+    setHead(null);
     show(h("p", { class: "muted", role: "status", text: "Loading…" }));
     try { await applyServerDefaults(); } catch (_) { return; }
-    reload();
+    showRoute(route);
     loadStatus();
     reconnectSoon(0);
     renderBanners();
@@ -1549,6 +1902,60 @@ function startApp() {
     rotationTimer = setInterval(() => { ensureFreshToken(); }, ROTATION_CHECK_MS);
     clearInterval(liveTimer);
     liveTimer = setInterval(refreshTimedLabels, 30 * 1000);
+  }
+
+  // ---- routes (§23.2) ---------------------------------------------------------------------------
+  // The hash names the page and at most the live filter; Back and Forward move between them.
+
+  function navigate(route) {
+    const hash = routeHash(route);
+    if (window.location.hash !== hash) window.location.hash = hash; // the hashchange shows it
+    else showRoute(route);
+  }
+
+  // A sidebar item: a page, or Projects with the item's filter (§23.2: not pages).
+  function goTo(key) {
+    if (key === "overview" || key === "settings") { navigate({ page: key, live: "" }); return; }
+    state = withSideFilter(state, key);
+    ui = null; // the toolbar is rebuilt from the new filters
+    navigate({ page: "projects", live: state.live });
+  }
+
+  function showRoute(route) {
+    closeMenu();
+    hideTip(0);
+    if (route.page === "settings") { showSettings(); return; }
+    if (route.page === "overview") { showOverview(); return; }
+    const sameList = page === "projects" && ui;
+    state = { ...state, live: route.live, page: state.live === route.live ? state.page : 0 };
+    if (sameList) { syncToolbar(); updateSide(); reload(); return; }
+    showProjects();
+  }
+
+  window.addEventListener("hashchange", () => {
+    if (window.location.hash.startsWith("#bt=")) { // a sign-in link opened in this tab
+      const token = parseFragmentToken(window.location.hash);
+      if (token) signIn(token);
+      else window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      return;
+    }
+    if (session) showRoute(parseRoute(window.location.hash) || DEFAULT_ROUTE);
+  });
+
+  // The Overview (§23.3). Until its sections are built (v0.4 plan, step 8) it shows the subtitle and
+  // the summary.
+  function showOverview() {
+    page = "overview";
+    ui = null;
+    setHead("Overview", overviewSubtitle(stats));
+    renderOverview();
+    updateSide();
+    reload();
+  }
+
+  function renderOverview() {
+    if (headSub) headSub.textContent = overviewSubtitle(stats);
+    pageEl.replaceChildren(statsList());
   }
 
   async function setIgnored(p, ignored) {
@@ -1778,17 +2185,18 @@ function startApp() {
         if (e.message !== "unauthenticated") msg.textContent = `Not saved: ${e.message}`;
       }
     });
-    const ignored = h("section", {}, h("h3", { text: "Hidden projects" }),
+    const ignored = h("section", {}, h("h2", { class: "settings-h", text: "Hidden projects" }),
       st.ignored.length
         ? h("ul", { class: "ignored" }, ...st.ignored.map((p) => h("li", {},
           h("span", { text: p.name }), p.display_path ? h("span", { class: "path small", text: ` ${p.display_path}` }) : null, " ",
           h("button", { type: "button", class: "link small", "aria-label": `Unhide ${p.name}`, text: "Unhide", onclick: () => setIgnored({ id: p.id, name: p.name, ignored: true }, false) }))))
         : h("p", { class: "muted small", text: "No project is hidden." }));
-    const back = h("button", { type: "button", text: "Back to projects", onclick: () => showProjects() });
-    return h("section", { class: "settings-page", "aria-labelledby": "settings-title" },
-      h("div", { class: "detail-head" }, h("h2", { id: "settings-title", text: "Settings" }), back),
+    const browser = h("section", {}, h("h2", { class: "settings-h", text: "This browser" }),
+      h("p", { class: "small muted", text: "The theme, privacy mode, view and the folded sidebar are remembered in this browser; the defaults above apply until it chooses." }),
+      h("button", { type: "button", text: "Sign out", onclick: signOut }));
+    return h("section", { class: "settings-page", "aria-label": "Settings" },
       h("p", { class: "small muted", text: "Saved to config.toml (comments there are not kept). Changes marked \"requires restart\" take effect after ccwm restarts." }),
-      form, ignored);
+      form, ignored, browser);
   }
 
   function select(id, value, options) {
@@ -1833,7 +2241,8 @@ function startApp() {
 
   async function showSettings() {
     page = "settings";
-    settingsBtn.setAttribute("aria-current", "page");
+    setHead("Settings");
+    updateSide();
     show(h("p", { class: "muted", role: "status", text: "Loading settings…" }));
     try {
       const st = await api(`/settings${privacySuffix(priv())}`);
@@ -1846,21 +2255,20 @@ function startApp() {
 
   function showProjects() {
     page = "projects";
-    settingsBtn.removeAttribute("aria-current");
+    setHead("Projects");
     ui = null;
     renderContent();
+    updateSide();
     reload();
   }
 
-  settingsBtn.addEventListener("click", () => (page === "settings" ? showProjects() : showSettings()));
-
-  signoutBtn.addEventListener("click", async () => {
+  async function signOut() {
     try {
       await ensureFreshToken(); // an overdue token is accepted only for rotation
       await rawFetch("/auth/logout", { method: "POST" });
     } catch (_) { /* best effort */ }
     showUnauthenticated("You have signed out.");
-  });
+  }
 
   // Keep tabs in step: adopt a token another tab rotated, follow sign-in and sign-out.
   window.addEventListener("storage", (e) => {
@@ -1868,6 +2276,7 @@ function startApp() {
       const before = priv();
       prefs = readPrefs(window.localStorage);
       applyTheme();
+      updateRail();
       if (priv() !== before) privacyChanged();
       return;
     }
@@ -1884,12 +2293,12 @@ function startApp() {
     else if (changed) reconnectSoon(0);
   });
 
-  const bootstrap = parseFragmentToken(window.location.hash);
-  if (window.location.hash) {
-    // Remove the single-use fragment from the address bar and history before doing anything else.
+  // A sign-in link (`#bt=…`, §11): the single-use fragment leaves the address bar and the history
+  // before anything else, then is exchanged for a session. Only a `#bt=` fragment is removed; any
+  // other fragment is a route (or ignored).
+  function signIn(bootstrap) {
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
-  }
-  if (bootstrap) {
+    setHead(null);
     show(h("p", { class: "muted", role: "status", text: "Signing in…" }));
     fetch(`${API}/auth/exchange`, {
       method: "POST",
@@ -1904,11 +2313,16 @@ function startApp() {
         start();
       })
       .catch(() => showUnauthenticated("That sign-in link was invalid, already used, or expired."));
-  } else if (session) {
-    start();
-  } else {
-    showUnauthenticated();
   }
+
+  const bootstrap = window.location.hash.startsWith("#bt=") ? parseFragmentToken(window.location.hash) : null;
+  if (window.location.hash.startsWith("#bt=") && !bootstrap) {
+    // A malformed sign-in fragment is removed too, and never read as a route.
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+  if (bootstrap) signIn(bootstrap);
+  else if (session) start();
+  else showUnauthenticated();
 }
 
 if (typeof document !== "undefined") {

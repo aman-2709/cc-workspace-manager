@@ -501,16 +501,20 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   spacing, radii, fonts) and every existing rule moved onto them; every text colour ≥ 4.5:1 on every surface and every
   font size a token ≥ 12 px (node tests); no layout change. The icon builder and new components come with their first
   use (step 3 on).
-- [ ] **Step 3 — app shell:** sidebar, status block (sandbox, live-source line with "Why?"), notice slot, hash router
-  (only `#bt=` removed), Settings in the shell (shortcuts switch, Sign out), footer; `ui.default_view` default
-  `table`. **→ Review stop 2.**
+- [x] **Step 3 — app shell:** sidebar (counts, the rail, the fold remembered), status block (service, discovery,
+  sandbox, live-source line with "Why?", version, Theme menu, Privacy, Scan now, Sign out), notice slot (one notice by
+  severity, deferred while the pointer or focus is in the page), hash router (only `#bt=` removed), Settings in the
+  shell (Sign out), footer; the slot keeps its height and "disconnected" never waits (stop 2 review). The `table`
+  default moved to step 6 (stop 2 review). "Jump to… Ctrl K" and the Keyboard shortcuts switch
+  come with the palette and the shortcuts (step 10): until then they would control nothing. **→ Review stop 2.**
 - [ ] **Step 4 — B1:** `prompts=0|1` (default `0`) with its tests. B2 and B3 each their own commit, only if approved.
 - [ ] **Step 5 — keyed rendering:** the store by id, in-place patches, reconciliation, deferred reordering.
-- [ ] **Step 6 — Projects table:** toolbar, Filters and Sort menus, chips, column sets, row keyboard, widths.
+- [ ] **Step 6 — Projects table:** toolbar, Filters and Sort menus, chips, column sets, row keyboard, widths;
+  `ui.default_view` default `table` (from step 3, stop 2 review).
 - [ ] **Step 7 — details panel** (B3 decided first).
 - [ ] **Step 8 — Overview.**
 - [ ] **Step 9 — cards.** **→ Review stop 3.**
-- [ ] **Step 10 — palette and shortcuts.**
+- [ ] **Step 10 — palette and shortcuts** (with "Jump to… Ctrl K" and the Keyboard shortcuts switch, moved from step 3).
 - [ ] **Step 11 — validation and docs:** the full Playwright run, timings, `bench.py`, README and user-guide images,
   docs, CHANGELOG 0.4.0, version 0.4.0. **→ Review stop 4** (before/after screenshots).
 

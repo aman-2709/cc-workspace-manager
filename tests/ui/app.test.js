@@ -63,13 +63,16 @@ const {
 const storage = (v) => ({ getItem: (k) => (k === PREFS_KEY ? v : null) });
 
 test("view and theme preferences are read defensively", () => {
-  // v0.2.2: dark until this browser chooses; an explicit "system" (or light) is kept.
-  assert.deepStrictEqual(readPrefs(storage(null)), { view: "cards", theme: "dark", privacy: null });
-  assert.deepStrictEqual(readPrefs(storage('{"theme":"system"}')), { view: "cards", theme: "system", privacy: null });
-  assert.deepStrictEqual(readPrefs(storage('{"theme":"light"}')), { view: "cards", theme: "light", privacy: null });
-  assert.deepStrictEqual(readPrefs(storage('{"view":"table","theme":"dark","privacy":true}')), { view: "table", theme: "dark", privacy: true });
-  assert.deepStrictEqual(readPrefs(storage('{"view":"<img>","theme":"neon","privacy":"yes"}')), { view: "cards", theme: "dark", privacy: null });
-  assert.deepStrictEqual(readPrefs(storage("{")), { view: "cards", theme: "dark", privacy: null });
+  // v0.2.2: dark until this browser chooses; an explicit "system" (or light) is kept. v0.4: the sidebar
+  // unfolded until this browser folds it.
+  const d = { view: "cards", theme: "dark", privacy: null, folded: false };
+  assert.deepStrictEqual(readPrefs(storage(null)), d);
+  assert.deepStrictEqual(readPrefs(storage('{"theme":"system"}')), { ...d, theme: "system" });
+  assert.deepStrictEqual(readPrefs(storage('{"theme":"light"}')), { ...d, theme: "light" });
+  assert.deepStrictEqual(readPrefs(storage('{"view":"table","theme":"dark","privacy":true}')), { ...d, view: "table", privacy: true });
+  assert.deepStrictEqual(readPrefs(storage('{"view":"cards","folded":true}')), { ...d, folded: true });
+  assert.deepStrictEqual(readPrefs(storage('{"view":"<img>","theme":"neon","privacy":"yes","folded":"yes"}')), d);
+  assert.deepStrictEqual(readPrefs(storage("{")), d);
 });
 
 test("buildQuery encodes search, sort and filters and nothing else", () => {
@@ -91,7 +94,7 @@ test("switching views preserves search, sort and filters (same query for both vi
   assert.strictEqual(t.page, 0);
   assert.strictEqual(buildQuery(t, 200), buildQuery(s, 200));
   assert.strictEqual(withView(t, "cards").view, "cards");
-  assert.strictEqual(withView(t, "bogus").view, "cards");
+  assert.strictEqual(withView(t, "bogus").view, "cards", "the default view");
 });
 
 test("column sorting starts in the natural order and flips on the second click", () => {
@@ -974,4 +977,165 @@ test("a long live label ends in an ellipsis in the table cell and on cards, the 
   }
   assert.doesNotMatch(liveDescriptor({ state: "working", sessions: 2, working: 2, since: null, provenance: "reported" }, 0).title, /since/,
     "an untimed state with several sessions has no start");
+});
+
+// ---- v0.4: the app shell (REQUIREMENTS.md §23.2) ---------------------------------------------------
+const {
+  parseRoute, routeHash, currentNav, withSideFilter, isRail, liveSource, sandboxLines, noticeList, overviewSubtitle,
+  discoveryTitle, DEFAULT_ROUTE, SERVICE_TEXT, noOpenSessionsHint: hint,
+} = require("../../web/app.js");
+
+test("routes carry the page and at most the live filter; a sign-in fragment is never a route", () => {
+  assert.deepStrictEqual(parseRoute("#/overview"), { page: "overview", live: "" });
+  assert.deepStrictEqual(parseRoute("#/projects"), { page: "projects", live: "" });
+  assert.deepStrictEqual(parseRoute("#/settings"), { page: "settings", live: "" });
+  for (const live of ["waiting", "working", "open"]) {
+    assert.deepStrictEqual(parseRoute(`#/projects?live=${live}`), { page: "projects", live });
+    assert.strictEqual(routeHash(parseRoute(`#/projects?live=${live}`)), `#/projects?live=${live}`, "round trip");
+  }
+  for (const bad of [`#bt=${TOKEN}`, "#bt=", "", null, undefined, "#", "#/", "#/nope", "#projects", "/projects",
+    "#/projects?live=", "#/projects?live=bogus", "#/overview?live=waiting", "#/settings?live=open",
+    "#/projects?q=secret", "#/projects?live=waiting&q=secret", "#/projects/abc123", "#/PROJECTS", "#/projects ", " #/projects"]) {
+    assert.strictEqual(parseRoute(bad), null, String(bad));
+  }
+  assert.strictEqual(routeHash({ page: "projects", live: "" }), "#/projects");
+  assert.strictEqual(routeHash({ page: "settings", live: "waiting" }), "#/settings", "the live filter belongs to Projects only");
+  assert.ok(["overview", "projects"].includes(DEFAULT_ROUTE.page) && DEFAULT_ROUTE.live === "");
+});
+
+test("a sidebar item shows its filter alone; Projects drops the sidebar's filters and keeps the rest", () => {
+  const busy = { ...DEFAULT_QUERY, q: "api", activity: "today", dirty: true, missing: true, ignored: true, sessions: true, live: "working",
+    sort: "name", order: "asc", view: "cards", page: 4 };
+  const plain = { q: "", activity: "all", dirty: false, missing: false, ignored: false, sessions: false, page: 0, sort: "name", order: "asc", view: "cards" };
+  assert.deepStrictEqual(withSideFilter(busy, "waiting"), { ...busy, ...plain, live: "waiting" });
+  assert.deepStrictEqual(withSideFilter(busy, "uncommitted"), { ...busy, ...plain, live: "", dirty: true });
+  assert.deepStrictEqual(withSideFilter(busy, "missing"), { ...busy, ...plain, live: "", activity: "missing" });
+  assert.deepStrictEqual(withSideFilter(busy, "projects"), { ...busy, live: "", dirty: false, page: 0 }, "search and other filters stay");
+  assert.strictEqual(withSideFilter({ ...busy, activity: "missing" }, "projects").activity, "all", "Missing's filter goes");
+  // Each item is then the one the sidebar marks as current.
+  for (const item of ["waiting", "uncommitted", "missing"]) assert.strictEqual(currentNav("projects", withSideFilter(busy, item)), item);
+  assert.strictEqual(currentNav("projects", withSideFilter(busy, "projects")), "projects");
+});
+
+test("the current sidebar item", () => {
+  const q = { ...DEFAULT_QUERY };
+  assert.strictEqual(currentNav("overview", q), "overview");
+  assert.strictEqual(currentNav("settings", { ...q, dirty: true }), "settings");
+  assert.strictEqual(currentNav("projects", q), "projects");
+  assert.strictEqual(currentNav("projects", { ...q, live: "waiting" }), "waiting");
+  assert.strictEqual(currentNav("projects", { ...q, live: "working" }), "projects", "no sidebar item for Working");
+  assert.strictEqual(currentNav("projects", { ...q, dirty: true }), "uncommitted");
+  assert.strictEqual(currentNav("projects", { ...q, activity: "missing" }), "missing");
+  // Anything else narrowing the list: the list is no longer the item's.
+  for (const extra of [{ q: "x" }, { q: "  x " }, { sessions: true }, { ignored: true }, { missing: true }, { activity: "today" }, { dirty: true }]) {
+    assert.strictEqual(currentNav("projects", { ...q, live: "waiting", ...extra }), "projects", JSON.stringify(extra));
+  }
+  assert.strictEqual(currentNav("projects", { ...q, dirty: true, live: "open" }), "projects");
+  assert.strictEqual(currentNav("projects", { ...q, dirty: true, activity: "week" }), "projects");
+  assert.strictEqual(currentNav("projects", { ...q, q: "   " }), "projects");
+});
+
+test("the sidebar is a rail below 1,200 px, when folded, and below 1,600 px with the panel open", () => {
+  assert.strictEqual(isRail(1199, false, false), true);
+  assert.strictEqual(isRail(1200, false, false), false);
+  assert.strictEqual(isRail(3440, true, false), true, "folded by the user");
+  assert.strictEqual(isRail(1599, false, true), true);
+  assert.strictEqual(isRail(1600, false, true), false);
+  assert.strictEqual(isRail(900, false, true), true);
+});
+
+test("the live-source line names where live states come from; Why? only for the degraded cases", () => {
+  const recognized = liveSource({ state: "recognized" }, { received: 0 }, null, 3);
+  assert.deepStrictEqual(recognized, { text: "Live states from Claude Code · 3 open", available: true, why: null });
+  assert.strictEqual(liveSource({ state: "recognized" }, { received: 9 }, null, 0).text, "Live states from Claude Code · 0 open");
+  assert.strictEqual(liveSource({ state: "recognized" }, null, null, undefined).text, "Live states from Claude Code · 0 open");
+  for (const state of ["absent", "unreadable", null]) {
+    const hooks = liveSource({ state }, { received: 2 }, null, 1);
+    assert.strictEqual(hooks.text, "Live states from hooks only", String(state));
+    assert.strictEqual(hooks.available, true);
+    assert.deepStrictEqual(hooks.why, hint({ state }, null), "§22.10's text, unchanged");
+    const none = liveSource({ state }, { received: 0 }, null, 0);
+    assert.strictEqual(none.text, "Live states unavailable");
+    assert.strictEqual(none.available, false, "the live column, item and sections are absent");
+    assert.strictEqual(none.why.hooks, true, "hooks named as optional");
+  }
+  assert.strictEqual(liveSource(null, null, null, 0).available, false, "nothing read yet");
+  // Under the narrow rule an unreadable registry asks for a restart.
+  assert.match(liveSource({ state: "unreadable" }, { received: 0 }, { rule: "narrow" }, 0).why.text, /until ccwm restarts/);
+});
+
+test("the sandbox is said in the daemon's words, never stronger", () => {
+  assert.deepStrictEqual(sandboxLines(null), []);
+  const full = sandboxLines({ status: "fully_enforced", seccomp: "socket_denied", abi: 8 });
+  assert.deepStrictEqual(full.map((l) => [l.text, l.ok]), [["Sandbox fully enforced", true]]);
+  assert.match(full[0].title, /Landlock: fully enforced \(ABI 8\)\. Socket filter \(seccomp\): new sockets denied\./);
+  for (const [status, word] of [["partially_enforced", "partially enforced"], ["not_enforced", "not enforced"], ["unverified", "unverified"], ["brand_new", "unverified"], [undefined, "unverified"]]) {
+    const lines = sandboxLines({ status, seccomp: "socket_denied", abi: null });
+    assert.deepStrictEqual(lines.map((l) => [l.text, l.ok]), [[`Sandbox ${word}`, false]], String(status));
+    assert.doesNotMatch(lines[0].title, /ABI/, "no ABI claimed without one");
+  }
+  for (const [seccomp, word] of [["unverified", "unverified"], ["not_applied", "not applied"], ["other", "unverified"]]) {
+    const lines = sandboxLines({ status: "fully_enforced", seccomp, abi: 8 });
+    assert.deepStrictEqual(lines.map((l) => [l.text, l.ok]), [["Sandbox fully enforced", true], [`Socket filter ${word}`, false]], seccomp);
+  }
+});
+
+test("one notice at a time, most severe first: disconnected > monitoring degraded > Git", () => {
+  const degraded = { degraded: true, polled_projects: 2, advice: ["Raise the watch budget."] };
+  const git = { version: "2.30.0", status_mode: "safe", honors_no_lazy_fetch: true };
+  assert.deepStrictEqual(noticeList("live", null, null), []);
+  assert.deepStrictEqual(noticeList("connecting", { degraded: false }, { version: "2.43.0", status_mode: "hardened" }), [],
+    "connecting is not disconnected; a hardened Git says nothing");
+  assert.deepStrictEqual(noticeList("lost", degraded, git).map((n) => n.key), ["disconnected", "degraded", "git"]);
+  assert.deepStrictEqual(noticeList("live", degraded, git).map((n) => n.key), ["degraded", "git"]);
+  assert.deepStrictEqual(noticeList("lost", null, git).map((n) => n.key), ["disconnected", "git"]);
+  const [d, m, g] = noticeList("lost", degraded, git);
+  assert.deepStrictEqual(d.details, [], "disconnected has no details of its own");
+  assert.strictEqual(m.summary, degradedSummary(degraded));
+  assert.deepStrictEqual(m.details, ["Raise the watch budget."]);
+  assert.match(g.summary, /safe mode/);
+  assert.ok(g.details.length > 0, "each keeps its own details, as in v0.3.0");
+});
+
+test("the Overview's subtitle uses §9's wordings and its dash", () => {
+  assert.strictEqual(overviewSubtitle(null), "");
+  assert.strictEqual(overviewSubtitle({ total_projects: 25, uncommitted_changes: 4, uncommitted_unknown: 0, total_sessions: 112 }),
+    "25 projects · 4 with uncommitted changes · 112 recorded sessions in projects");
+  assert.strictEqual(overviewSubtitle({ total_projects: 1, uncommitted_changes: 1, uncommitted_unknown: 2, total_sessions: 1 }),
+    "1 project · — with uncommitted changes · 1 recorded session in projects");
+});
+
+test("the discovery line says when the last scan finished; its tooltip has the exact time and the unreadable folders", () => {
+  const now = new Date(2027, 0, 15, 12).getTime() / 1000; // local noon: "4 min ago" stays on one calendar day
+  assert.strictEqual(describeDiscovery({ phase: "idle", skipped: {}, last_success_at: now - 4 * 60 }, now), "Scanned 4 min ago");
+  assert.strictEqual(describeDiscovery({ phase: "idle", skipped: {}, last_success_at: now - 5 }, now), "Scanned just now");
+  assert.strictEqual(describeDiscovery({ phase: "idle", skipped: { permission: 1 }, last_success_at: now - 5 }, now), "Scanned just now, 1 folder could not be read");
+  assert.strictEqual(discoveryTitle(null), "");
+  assert.strictEqual(discoveryTitle({ phase: "idle", skipped: {}, last_success_at: null }), "");
+  assert.match(discoveryTitle({ phase: "idle", skipped: {}, last_success_at: now }), /^Last completed scan: \S/);
+  const t = discoveryTitle({ phase: "idle", skipped: { permission: 1 }, unreadable: [{ path: "~/x", reason: "permission" }], last_success_at: now });
+  assert.match(t, /^Last completed scan: .*\nCould not be read in the last scan:\n~\/x \(permission\)$/s);
+  assert.deepStrictEqual(Object.keys(SERVICE_TEXT).sort(), ["connecting", "live", "lost"]);
+});
+
+test("the disconnected notice never waits; a degraded or Git change waits while the page is engaged", () => {
+  const { noticeWaits } = require("../../web/app.js");
+  for (const engaged of [true, false]) {
+    assert.strictEqual(noticeWaits([], ["disconnected"], engaged), false, "disconnect shows at once");
+    assert.strictEqual(noticeWaits(["git"], ["disconnected", "git"], engaged), false);
+    assert.strictEqual(noticeWaits(["disconnected", "degraded"], ["degraded"], engaged), false, "reconnect clears at once");
+    assert.strictEqual(noticeWaits(["disconnected"], [], engaged), false);
+  }
+  assert.strictEqual(noticeWaits([], ["degraded"], true), true);
+  assert.strictEqual(noticeWaits(["git"], [], true), true);
+  assert.strictEqual(noticeWaits(["degraded"], ["degraded"], true), true, "the degraded notice's text changed");
+  assert.strictEqual(noticeWaits(["disconnected"], ["disconnected", "degraded"], true), true, "a degraded change behind it waits");
+  assert.strictEqual(noticeWaits([], ["degraded", "git"], false), false, "nothing engaged: at once");
+});
+
+test("the notice slot keeps its height and an opened notice drops over the page", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+  assert.match(css, /^\.notice-slot \{ position: relative; height: 2\.5rem;/m, "a fixed height, never :empty-collapsed");
+  assert.doesNotMatch(css, /\.notice-slot:empty/);
+  assert.match(css, /^\.notice-slot > \.banner \{ position: absolute;/m);
 });

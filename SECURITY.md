@@ -25,12 +25,13 @@ is enforced and tested (see `ROADMAP.md` for what has been run).
 TCP `/health` answer as identity.
 
 **Browser sign-in.** `ccwm open` obtains a random, single-use bootstrap token (valid **30 s**) over the
-Unix socket and opens `http://127.0.0.1:<port>/#bt=<token>`. The page removes the fragment
-immediately and exchanges it for a 32-byte session token (stored hashed with SHA-256, compared in
+Unix socket and opens `http://127.0.0.1:<port>/#bt=<token>`. The page removes a `#bt=` fragment
+immediately (only that one: any other fragment, such as `#/projects`, is a page of the dashboard and holds no
+search text, project id or token) and exchanges it for a 32-byte session token (stored hashed with SHA-256, compared in
 constant time, sliding 30-day expiry). Rotation is **enforced**: after 24 h (+60 s slack) a token is
 accepted only by `POST /api/v1/auth/rotate`; the previous token stays valid for 60 s. At most 10
 browser sessions are live; an 11th revokes the least recently used. Expired sessions are purged
-hourly. "Sign out" and `ccwm auth revoke-all` revoke sessions.
+hourly. "Sign out" (at the foot of the sidebar, and in Settings) and `ccwm auth revoke-all` revoke sessions.
 
 **TCP peer-UID check.** For every accepted loopback connection the daemon finds the socket of the
 client's end of the connection and serves it only if that socket belongs to the daemon's effective UID.

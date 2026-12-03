@@ -44,7 +44,7 @@ Both pools are shared by every program of your user: editors, IDEs, file manager
 
 | Symptom | Cause |
 |---|---|
-| `monitoring: none` in `ccwm status`, the DEGRADED banner, every project "polled" | no inotify instance left (`fs.inotify.max_user_instances` reached) |
+| `monitoring: none` in `ccwm status`, the "Monitoring is degraded" notice, every project "polled" | no inotify instance left (`fs.inotify.max_user_instances` reached) |
 | projects "partly watched" (normal) or "polled" (DEGRADED) | the watch budget or the kernel limit is reached |
 | "recovering overflow" | the kernel's event queue overflowed (a huge burst of changes); the next reconciliation rescans |
 

@@ -51,13 +51,74 @@
 
 * { box-sizing: border-box; }
 html { font-family: var(--font); line-height: 1.5; }
-body { margin: 0; background: var(--bg); color: var(--fg); font-size: var(--t-base); min-height: 100vh; display: flex; flex-direction: column; }
-.bar { display: flex; align-items: center; gap: 1rem; padding: 0.75rem 1.5rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.bar h1 { font-size: var(--t-md); margin: 0; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-size: var(--t-base); }
 .spacer { flex: 1; }
-main { flex: 1; padding: 1rem 1.5rem 1.5rem; max-width: 80rem; width: 100%; margin: 0 auto; }
-/* The table view uses the whole window; cards and the other pages keep the 80rem column. */
-main:has(.table-wrap), body:has(main .table-wrap) #banners { max-width: none; }
+
+/* ---- the app shell (REQUIREMENTS.md §23.2): sidebar | page ---- */
+.app { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
+.app.rail { grid-template-columns: 56px minmax(0, 1fr); }
+.app.signed-out { grid-template-columns: minmax(0, 1fr); }
+.main-col { display: flex; flex-direction: column; min-width: 0; }
+main { flex: 1; padding: var(--s5) var(--s5) var(--s6); max-width: 80rem; width: 100%; }
+/* The table view uses the whole width; cards and the other pages keep the 80rem column. */
+main:has(.table-wrap) { max-width: none; }
+main:focus { outline: none; }
+.page-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s1) var(--s3); margin-bottom: var(--s4); }
+.page-head:empty { display: none; }
+.page-head h1 { margin: 0; font-size: var(--t-lg); font-weight: 650; }
+.page-head .sub { margin: 0; color: var(--muted); font-size: var(--t-sm); }
+
+/* The sidebar: navigation, then the status block at its foot. */
+.side { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); border-right: 1px solid var(--line); background: var(--panel); }
+.brand { display: flex; align-items: center; gap: var(--s2); padding: 0 0 var(--s2) var(--s2); font-weight: 650; white-space: nowrap; }
+.brand .full { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.brand .short { display: none; }
+.nav { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.nav-end { padding-top: var(--s2); border-top: 1px solid var(--line); }
+.nav-link { display: flex; align-items: center; gap: var(--s2); min-height: 32px; padding: 0 var(--s2); border-radius: var(--r-ctl); color: var(--muted); text-decoration: none; font-weight: 500; }
+.nav-link:hover { background: var(--hover); color: var(--fg); }
+.nav-link[aria-current="page"] { background: var(--sel); color: var(--fg); }
+.nav-link .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-link .count { font-size: var(--t-xs); font-variant-numeric: tabular-nums; color: var(--muted); }
+.nav-link .count.hot { color: var(--live-approval); font-weight: 700; }
+.ico { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The status block: what the daemon reports, in its words; text wraps rather than hides. */
+.svc { margin-top: auto; display: grid; gap: 6px; padding: var(--s3) var(--s1) 0; border-top: 1px solid var(--line); font-size: var(--t-xs); color: var(--muted); }
+.svc .rows { display: grid; gap: 6px; }
+.svc .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.svc .txt { min-width: 0; overflow-wrap: anywhere; }
+.svc .mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.svc .mark[data-state="ok"] { background: var(--clean); }
+.svc .mark[data-state="bad"] { background: var(--dirty); }
+.svc .mark[data-state="wait"] { background: transparent; border: 2px solid var(--muted); }
+.faint { color: var(--faint); }
+.why { flex: none; border: none; background: none; padding: 4px 2px; font-size: var(--t-xs); color: var(--accent); text-decoration: underline dotted; }
+.why:hover { background: none; }
+.why-note { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: var(--s2); color: var(--fg); }
+.why-note p { margin: 0 0 var(--s1); }
+.why-note p:last-child { margin: 0; }
+.tools { display: grid; gap: var(--s1); margin-top: var(--s1); }
+.tool { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; padding: 0 var(--s2); font-size: var(--t-xs); }
+.tool .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.nav-link { width: 100%; border: none; background: none; font-size: var(--t-base); text-align: left; }
+button.nav-link:hover { background: var(--hover); }
+#privacy[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn-fg); }
+
+/* The rail (below 1,200 px, or folded): icons only. Labels and counts stay for screen readers. */
+.app.rail .side { padding: var(--s3) var(--s2); }
+.app.rail .brand { flex-direction: column; padding: 0 0 var(--s2); }
+.app.rail .brand .full { display: none; }
+.app.rail .brand .short { display: inline; font-size: var(--t-sm); }
+.app.rail .nav-link, .app.rail .tool { justify-content: center; padding: 0; }
+.app.rail .nav-link .label, .app.rail .nav-link .count, .app.rail .tool .label, .app.rail .svc .txt {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+.app.rail .nav-link:has(.count.hot) { color: var(--live-approval); }
+.app.rail .why, .app.rail .why-note { display: none; }
+.app.rail .svc { padding: var(--s3) 0 0; }
+.app.rail .svc .row { justify-content: center; min-height: 12px; }
+
 .muted { color: var(--muted); }
 .small { font-size: var(--t-sm); }
 code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0.1rem 0.35rem; }
@@ -70,9 +131,18 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* Banners */
-#banners { max-width: 80rem; width: 100%; margin: 0 auto; padding: 0 1.5rem; }
-.banner { margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: var(--r-panel); background: var(--warn-bg); color: var(--warn-fg); border: 1px solid var(--line); font-size: var(--t-base); }
+/* The notice slot: one notice at a time (§23.2), the others behind its toggle. It keeps one line's height
+   whether it holds a notice or not, and an opened notice drops over the page: nothing below ever moves. */
+.notice-slot { position: relative; height: 2.5rem; margin-bottom: var(--s4); }
+.app.signed-out .notice-slot { display: none; }
+.notice-slot > .banner { position: absolute; inset: 0 0 auto 0; z-index: 3; min-height: 100%; }
+.notice-slot > .banner > p { margin: 0; }
+.notice-slot > .banner > p, .notice-slot > .banner > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notice-slot > .banner[open] { max-height: 60vh; overflow: auto; box-shadow: var(--shadow); }
+.notice-slot > .banner[open] > summary { white-space: normal; }
+.notice-more { margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px solid var(--line); }
+.notice-title { font-weight: 600; }
+.banner { margin-top: 0; padding: 0.5rem 0.75rem; border-radius: var(--r-panel); background: var(--warn-bg); color: var(--warn-fg); border: 1px solid var(--line); font-size: var(--t-base); }
 .banner p { margin: 0.15rem 0; }
 .banner summary { cursor: pointer; }
 .banner[open] summary { margin-bottom: 0.25rem; }
@@ -131,7 +201,9 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 time[tabindex] { border-bottom: 1px dotted var(--muted); }
 
 /* Table */
-.table-wrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
+/* `position: relative`: the scroll box contains the cells' absolutely positioned screen-reader text, which
+   otherwise widened the document wherever the table scrolled. */
+.table-wrap { position: relative; overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
 /* min-width: the fixed-width columns take about 50rem; below 76.5rem the data columns would shrink until
    not even a word of their headers fits (26 px at a 1000 px window): the table scrolls instead. */
 table { border-collapse: collapse; width: 100%; min-width: 76.5rem; font-size: var(--t-base); table-layout: fixed; }
@@ -188,6 +260,8 @@ button.more:hover, button.more[aria-expanded="true"] { border-color: var(--line)
 .menu { position: fixed; inset: auto; margin: 0; padding: 0.25rem; min-width: 9rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r-ctl); box-shadow: var(--shadow); }
 .menu .menu-item { display: block; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; padding: 0.3rem 0.6rem; font-size: var(--t-base); color: var(--fg); }
 .menu .menu-item:hover, .menu .menu-item:focus-visible { background: var(--hover); border-color: var(--line); }
+.menu .menu-item[role="menuitemradio"] { position: relative; padding-left: 1.6rem; }
+.menu .menu-item[aria-checked="true"]::before { content: "✓"; position: absolute; left: 0.55rem; }
 
 /* The activity badge ("Today"): focusable, underlined like the other times with details; its
    tooltip is one shared popover in the top layer (app.js places it), so no card or table clips it. */
@@ -195,10 +269,6 @@ button.more:hover, button.more[aria-expanded="true"] { border-color: var(--line)
 /* As a button it keeps the text's look: no box, the colour and size of its classes (.muted, .small). */
 button.has-tip { background: none; border-width: 0 0 1px; border-radius: 0; padding: 0; line-height: inherit; }
 .tip { position: fixed; inset: auto; margin: 0; max-width: 24rem; padding: 0.35rem 0.6rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r-ctl); box-shadow: var(--shadow); font-size: var(--t-sm); white-space: pre-line; overflow: visible; }
-
-/* Header toggles */
-#privacy[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn-fg); }
-#settings-btn[aria-current="page"] { border-color: var(--accent); }
 
 /* Detail panel */
 dialog#detail { width: min(52rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--bg); color: var(--fg); }
@@ -221,6 +291,7 @@ dialog#detail::backdrop { background: rgb(0 0 0 / 0.45); }
 
 /* Settings */
 .settings-page { max-width: 52rem; }
+.settings-h { font-size: var(--t-md); margin: 1.25rem 0 0.5rem; }
 .settings fieldset { border: 1px solid var(--line); border-radius: var(--r-panel); margin: 0 0 1rem; padding: 0.75rem 1rem; display: grid; gap: 0.6rem; }
 .settings legend { font-weight: 600; padding: 0 0.3rem; }
 .settings .stack { display: grid; gap: 0.2rem; }
@@ -237,6 +308,6 @@ dialog#detail::backdrop { background: rgb(0 0 0 / 0.45); }
   button, .card { transition: border-color 120ms ease; }
 }
 @media (max-width: 40rem) {
-  main, .bar, #banners { padding-left: 0.75rem; padding-right: 0.75rem; }
+  main { padding-left: 0.75rem; padding-right: 0.75rem; }
   .toolbar input[type="search"] { min-width: 100%; }
 }

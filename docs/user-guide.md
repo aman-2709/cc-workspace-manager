@@ -24,7 +24,7 @@ Anthropic.
 |---|---|---|
 | **Linux x86_64** | everything | the release binary does not run (macOS, Windows and ARM are not supported yet) |
 | **Claude Code** | the sessions ccwm reads (`~/.claude/projects`), the resume command, the live indicator | projects come only from `CLAUDE.md` files; resume commands carry a "`claude` not found" warning |
-| **Git 2.41 or newer** (2.26–2.40: safe mode) | Git status on each project | with Git 2.26–2.40 (e.g. Ubuntu 22.04's 2.34.1), Git status runs in *safe mode*: it shows as "status unavailable" in repositories that define their own filter drivers (e.g. `git lfs install --local`) or have an attributes file of 100 MiB or more; a notice at the top of the dashboard and `ccwm doctor` say so. Older than 2.26, or no Git: no uncommitted changes are shown, and the header shows "—" for them. On a Git that ignores `GIT_NO_LAZY_FETCH` (upstream before 2.45 without the May 2024 fixes; ccwm checks this itself when it starts), partial clones (`git clone --filter=…`) also show "status unavailable" |
+| **Git 2.41 or newer** (2.26–2.40: safe mode) | Git status on each project | with Git 2.26–2.40 (e.g. Ubuntu 22.04's 2.34.1), Git status runs in *safe mode*: it shows as "status unavailable" in repositories that define their own filter drivers (e.g. `git lfs install --local`) or have an attributes file of 100 MiB or more; a notice at the top of the page and `ccwm doctor` say so. Older than 2.26, or no Git: no uncommitted changes are shown, and the Uncommitted count shows "—" for them. On a Git that ignores `GIT_NO_LAZY_FETCH` (upstream before 2.45 without the May 2024 fixes; ccwm checks this itself when it starts), partial clones (`git clone --filter=…`) also show "status unavailable" |
 | **systemd user session** | running ccwm as a service | run it in the foreground (`ccwm serve`) |
 | **jq** | the copy-paste commands of [step 6](#optional-add-claude-code-hooks) (adding the optional hooks to your Claude Code settings) | edit the settings file by hand ([live-sessions.md](live-sessions.md#turn-them-on)) |
 | **Landlock** (Linux 5.13+; 6.7+ for TCP rules, 6.12+ for scoping) | the filesystem and network sandbox | ccwm runs anyway and reports exactly what is active |
@@ -229,7 +229,7 @@ Keep `127.0.0.1` as it is: `localhost` is a different origin, and the sign-in do
 so anyone who can reach the forwarded port could use a leaked sign-in link or token through it
 ([SECURITY.md](../SECURITY.md#residual-risks)).
 
-To sign out a browser, use **Sign out** in the dashboard. `ccwm auth revoke-all` signs out every browser.
+To sign out a browser, use **Sign out** at the foot of the sidebar (or in Settings). `ccwm auth revoke-all` signs out every browser.
 
 ## 6. Live sessions
 
@@ -373,6 +373,21 @@ Or restore the backup from step 2, which also undoes any other change made to th
 
 ## 7. Everyday use
 
+**The dashboard.** A sidebar on the left: **Overview**, **Projects** (with the number of projects), **Waiting for
+me** (open sessions that need you; shown only while ccwm has live states), **Uncommitted** (projects with
+uncommitted changes), **Missing** (only when a project's folder is gone) and **Settings**. Waiting for me,
+Uncommitted and Missing open Projects with that filter alone. Below 1,200 px, or when you fold it (**Fold the
+sidebar**, remembered in this browser), the sidebar is a narrow rail of icons. Its foot says what the daemon
+reports: whether the page is connected (Running, Disconnected), the last scan, the sandbox in the daemon's own
+words, where live states come from ("Live states from Claude Code · 2 open"; "from hooks only" or "unavailable",
+with **Why?**), and the version; then **Theme**, **Privacy**, **Scan now** and **Sign out**. Each page has its own
+address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and Forward and a reload keep it.
+
+**Notices.** At most one notice shows above the page, in a space that keeps its height so nothing below it moves:
+"Live updates are disconnected" first (it shows at once), then "Monitoring is degraded", then the Git notice; the
+others are behind its **Details**. While the pointer or keyboard focus is in the page, a new monitoring or Git
+notice waits until they leave.
+
 **Find a project.** Type in the search box (name, path or branch). Sort by last activity (the default),
 last file change, latest commit, latest session or name. "All activity" narrows the list to projects active
 today or this week, inactive, dormant or missing ones.
@@ -419,11 +434,11 @@ cd -- '/home/you/dev/my-project' && claude --resume <session-id>
 
 **Copy** it (or **Copy resume** on the card or table row) and paste it into a terminal. ccwm never runs it.
 
-**Theme.** The dashboard is dark by default. **Theme** in the header switches to Light or System (follows your
-desktop); your choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
+**Theme.** The dashboard is dark by default. **Theme** at the foot of the sidebar is a menu: Dark, Light or System
+(follows your desktop); your choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
 chosen get.
 
-**Privacy mode.** **Privacy: off/on** in the header hides paths, user names, remote URLs, session titles,
+**Privacy mode.** **Privacy: off/on** at the foot of the sidebar hides paths, user names, remote URLs, session titles,
 prompts and resume commands. The server removes them before they reach the browser, so they are not just
 hidden on screen. Use it when you share your screen. The default for new browsers is in Settings.
 
@@ -445,7 +460,7 @@ the restart (nothing on disk changes).
 ccwm uses the names your desktop gave these folders (`~/.config/user-dirs.dirs`, read at start). A
 `~/Downloads` project found by a version before 0.2.2 disappears after the restart that updates ccwm.
 
-**Rescan now.** **Scan now** in the dashboard, or `ccwm scan` in a terminal.
+**Rescan now.** **Scan now** at the foot of the sidebar, or `ccwm scan` in a terminal.
 
 ## 8. Update to a new version
 
@@ -522,6 +537,6 @@ common:
 | No projects, or fewer than expected | projects come from Claude Code sessions and `CLAUDE.md` files; `ccwm status` lists sessions that belong to no project, and why. [No projects appear](troubleshooting.md#no-projects-appear) |
 | The page says "Run `ccwm open`" | the sign-in link is single-use and lives 30 s: run `ccwm open` again, and use `127.0.0.1`, not `localhost`. [Details](troubleshooting.md#the-browser-says-run-ccwm-open) |
 | No dots for open sessions | `ccwm status` should show "registry: recognized" ([step 6](#6-live-sessions)). [Live sessions show nothing](troubleshooting.md#live-sessions-show-nothing) |
-| Projects "polled" or a DEGRADED banner | inotify limits reached (shared with editors and IDEs); raising them needs an administrator. [inotify limits](troubleshooting.md#inotify-limits) |
+| Projects "polled" or a "Monitoring is degraded" notice | inotify limits reached (shared with editors and IDEs); raising them needs an administrator. [inotify limits](troubleshooting.md#inotify-limits) |
 
 Everything else: [troubleshooting.md](troubleshooting.md).

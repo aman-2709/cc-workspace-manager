@@ -61,7 +61,7 @@ not be read"). Discovery never stops because part of the tree fails.
   full `CLAUDE.md` walk. **Later launches** show the cached projects immediately and reconcile in the
   background.
 - **Reconciliation** runs every `scan_interval_secs` (default 10 minutes), never overlapping. `ccwm scan`
-  or the refresh button starts one now.
+  or **Scan now** (at the foot of the sidebar) starts one now.
 - **New projects** appear live: a new `CLAUDE.md` in a watched folder, or a new session (the session
   folders are watched). Elsewhere they appear at the next reconciliation.
 - **Missing:** a project whose folder is gone is marked *missing* (the "Missing only" filter). It is

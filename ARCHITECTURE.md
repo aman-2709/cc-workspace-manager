@@ -2367,8 +2367,8 @@ reads `#bt=`. A route never carries search text or a project id.
 returns the server's order, and a reconciliation by key moves, adds and removes elements without recreating the
 unchanged ones (focus, hover, an open menu, the selection and the panel survive). The decision whether to apply a new
 order now or offer "Order updated · Apply" is a pure function of (pointer in list, focus in list, menu open). The
-notice slot is decided the same way: one notice by severity (disconnected > degraded > Git), its height change
-deferred while the pointer or focus is in the list.
+notice slot shows one notice by severity (disconnected > degraded > Git) in a box of constant height; "disconnected"
+shows and leaves at once, a change of the other two waits while the pointer or focus is in the page.
 
 **Column sets.** A pure function maps (window width, panel open, live available) to the list of table columns; the
 renderer builds only those and sets the group rows' `colspan` from their number. A `matchMedia` listener re-renders
@@ -2386,3 +2386,46 @@ the token contrast and hue rules. `tests/ui.rs` runs every `tests/ui/*.test.js`.
 patches, no horizontal scroll, the shell's states) is checked with a Playwright script outside the repository,
 against the real daemon in `ccwm-synth`, re-run at every review stop.
 
+
+### Steps 2 and 3 as built (2026-12-03)
+
+- **Tokens (step 2, `85ffae9`).** `app.css` defines surfaces (`--bg`, `--panel`, `--raised`, `--sel`, `--hover`), lines,
+  text (`--fg`, `--muted`, `--faint`), `--accent`/`--focus`, the Git, availability, activity and live colours, the
+  type scale `--t-xs`…`--t-lg` (12–20 px), `--s1`…`--s6`, radii by role and the two font stacks, in the light block
+  and both dark blocks. Every rule uses them; the node contrast test checks every text colour on all five surfaces in
+  both themes, and a type test that every `font-size` is a token of at least 12 px.
+- **Shell (step 3).** `index.html` is `#app` (a grid: `nav#side` | the page column with `main` — `#page-head`, the
+  notice slot `#banners`, `#page` — and the footer) plus the details dialog (until step 7). The sidebar is built once
+  by `buildSide()` and updated in place by `updateSide()` (counts, visibility, `aria-current`, the status block), so an
+  open theme menu or a focused item survives every update. `isRail(width, folded, panelOpen)` sets `.rail`; the fold
+  is the `folded` preference (`ccwm.prefs`). The router is `parseRoute`/`routeHash` on `hashchange`; a sidebar item
+  that is a filter (Waiting for me, Uncommitted, Missing) goes through `withSideFilter`, so the list shows that
+  filter alone and matches the item's count; the live filter is the only filter in a route. A `#bt=` fragment is
+  removed before anything else, at load and on `hashchange` (a sign-in link opened in a signed-in tab signs in
+  again); a malformed one is removed too, any other fragment is left alone. Until step 8 the default route is
+  Projects (`DEFAULT_ROUTE`); `#/overview` shows its subtitle (`overviewSubtitle`) and the summary.
+- **Status block.** `SERVICE_TEXT[link]` (`connecting` until the first `ready`, then `live` or `lost`),
+  `describeDiscovery(status, now)` ("Scanned 4 min ago"; `discoveryTitle` holds the exact time and the unreadable
+  folders), `sandboxLines` (Landlock's `status` in its words, an unknown value as "unverified"; a second line unless
+  seccomp is `socket_denied`), `liveSource` (the three lines of §23.2; "Why?" opens `noOpenSessionsHint`'s text),
+  the version, then Theme (a `popover` menu of three `menuitemradio`s sharing `menuKeys` with the ⋯ menus; sidebar
+  menus are placed left-aligned), Privacy, Scan now, Sign out.
+- **Notices.** `noticeList(link, monitoring, git)` orders them; the slot shows the first, the rest inside its
+  `<details>`. The slot is `height: 2.5rem` whether empty or not; the notice is positioned in it (`absolute`), one line
+  with an ellipsis, and an opened one drops over the page (shadow, at most 60vh) — nothing below ever moves.
+  `renderBanners` compares a key of the list; `noticeWaits(shown, next, engaged)` lets a change in or out of
+  "disconnected" through at once and holds any other while `#page` is hovered or holds focus; `mouseleave` and
+  `focusout` on `#page` apply a held one (stop 2 review).
+- **Fixed on the way:** the sign-in opened the WebSocket twice (`saveSession` reconnected before `start` did; it now
+  rebinds only an open socket); the browser's `favicon.ico` request got a 404 (`<link rel="icon" href="data:,">`,
+  allowed by `img-src data:`); the table's screen-reader "Actions" text (`position: absolute` with no positioned
+  ancestor) widened the document wherever the table scrolled (`.table-wrap { position: relative }`).
+- **Default view.** Still `cards` (`DEFAULT_PREFS.view`, read by `readPrefs` and `withView`): the `table` default lands
+  with the new table in step 6 (stop 2 review), because the v0.3.0 table (`min-width: 76.5rem`) scrolls inside its box
+  beside the sidebar below about 1,500 px.
+- **Checked:** node tests (route parser incl. `#bt=` and history-unsafe forms, sidebar filters and the current item,
+  the rail rule, the live-source line, the sandbox words, notice order, the subtitle, the discovery line); the
+  Playwright script (scratch, against the real daemon in `ccwm-synth`): 14 scenarios at 900–3,440 px, every
+  live-source state (registry read, absent, unreadable, hooks only), privacy, disconnect and reconnect (the
+  disconnected notice at once with the pointer over the list, the list and the slot not moving), notice order with a degraded
+  monitor, routes across clicks, Back and reload, the theme menu by mouse and keyboard, the fold remembered.
