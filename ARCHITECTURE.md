@@ -595,7 +595,9 @@ client receives the variant of its subscription.
   untitled), resume{session_id, command, cwd, via_continuation, warnings[]}}`. Prompts are read from the session
   file at request time (4 MiB window, redacted, 2,000 characters) unless "Store prompt text" is on and a cached
   prompt exists. Warning codes: `claude_not_found`, `claude_unverified`, `resume_unsupported`, `cwd_missing`,
-  `no_cwd`, `continuation_not_indexed`.
+  `no_cwd`, `continuation_not_indexed`. **v0.4 (§23.9 B1):** `prompts=0|1`, default `0`: without `prompts=1` no
+  session file is opened, nothing is cached and both prompts are `{state: "not_requested"}` (not even a cached
+  prompt is returned); another value is a 400; privacy mode keeps `hidden` whatever the flag.
 - `GET /settings?privacy=` → `{config, restart_required[], effective{roots, session_dir, config_path,
   default_exclusions, home_only_exclusions, hidden_excluded, max_depth, same_file_system}, ignored[{id, name,
   display_path}]}`; `PUT /settings` (Origin) with a partial config object → the same; 400 with the validation
@@ -2429,3 +2431,23 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   live-source state (registry read, absent, unreadable, hooks only), privacy, disconnect and reconnect (the
   disconnected notice at once with the pointer over the list, the list and the slot not moving), notice order with a degraded
   monitor, routes across clicks, Back and reload, the theme menu by mouse and keyboard, the fold remembered.
+
+### Step 4 as built (2026-12-03): B1
+- **API.** `SessionsQuery.prompts`, parsed by the same `flag` as `privacy` (`1`/`true`, `0`/`false`, absent = `0`;
+  anything else, an empty value or a repeated key is a 400). `session_view(r, privacy, prompts)` decides in this
+  order: privacy mode → `hidden`; no `prompts=1` → `PromptView::not_requested()` for the last prompt and, for an
+  untitled session, the first, without opening the file, reading the cache or offering one to the writer; otherwise
+  the v0.3.0 path (cached text, else a bounded read, cached when "Store prompt text" is on).
+- **UI.** Copy resume asks without the flag, so copying a command no longer reads a session file. The v0.3.0
+  details dialog asks `prompts=1` as it opens until step 7's "Show last prompt" replaces it. `promptStateText` says
+  "The last prompt is read only when you ask for it." for `not_requested`.
+- **Checked:** `tests/sessions_api.rs`: no canary prompt in any response without `prompts=1` (absent, `0`, `false`,
+  `limit` 1 and 10) and both prompts in the ones with it; privacy wins over `prompts=1`; with "Store prompt text"
+  on, listings without the flag cache nothing, a `prompts=1` listing caches, and a later listing without it shows
+  no text; a FIFO in the session file's place gives `not_requested` (the reader's `O_NONBLOCK` and regular-file
+  check make a read show `unreadable`; a 5 s bound and a releasing writer keep a blocking regression from hanging);
+  a removed file gives `not_requested`, and `unreadable` with the flag; `prompts=2`, `yes`, empty and repeated are
+  400. Breaking the flag (always reading) fails three of the four new tests. Existing prompt tests, test 5's
+  traced reads and acceptance 8's prompt read ask `prompts=1`. Node: `not_requested`. Playwright (`prompts-b1`):
+  Copy resume sends no `prompts` and copies the command; the dialog asks `prompts=1` and shows the last prompt
+  (failing when the dialog's flag is removed); all 15 scenarios pass.

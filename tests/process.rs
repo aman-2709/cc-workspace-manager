@@ -1332,7 +1332,10 @@ fn acceptance_5_no_external_network_connections() {
             .as_str()
             .unwrap()
             .to_string();
-        d.get_json(&token, &format!("/api/v1/projects/{id}/sessions?limit=10"));
+        d.get_json(
+            &token,
+            &format!("/api/v1/projects/{id}/sessions?limit=10&prompts=1"),
+        );
     }
     let status = socket_call(&env, "service.status");
     assert_eq!(
@@ -1508,7 +1511,7 @@ fn m3_acceptance_sessions_resume_privacy_and_acceptance_2_8_10() {
     let alpha_id = alpha["id"].as_str().unwrap();
     let sessions = d.get_json(
         &token,
-        &format!("/api/v1/projects/{alpha_id}/sessions?limit=2"),
+        &format!("/api/v1/projects/{alpha_id}/sessions?limit=2&prompts=1"),
     );
     let latest = &sessions["items"][0];
     assert_eq!(latest["id"], "22222222-3333-4444-8555-666666666666");
@@ -1539,7 +1542,10 @@ fn m3_acceptance_sessions_resume_privacy_and_acceptance_2_8_10() {
     );
     assert_eq!(older["resume"]["via_continuation"], true);
     let so_id = so["id"].as_str().unwrap();
-    let s = d.get_json(&token, &format!("/api/v1/projects/{so_id}/sessions"));
+    let s = d.get_json(
+        &token,
+        &format!("/api/v1/projects/{so_id}/sessions?prompts=1"),
+    );
     let item = &s["items"][0];
     assert_eq!(
         item["last_prompt"]["text"], "SYNTHETIC suggestion the user accepted",
@@ -1838,7 +1844,7 @@ fn acceptance_8_canaries_in_malformed_oversized_and_unreadable_session_files_sta
         indexed + 1,
         "the unreadable file is listed, not indexed (the rest are the fixture corpus): {st}"
     );
-    // The detail panel reads the prompt on demand from the file with the bad lines.
+    // The detail panel reads the prompt on demand (`prompts=1`) from the file with the bad lines.
     let page = d.get_json(&token, "/api/v1/projects?limit=200");
     let alpha = project_by_name(&page, "alpha")["id"]
         .as_str()
@@ -1846,7 +1852,7 @@ fn acceptance_8_canaries_in_malformed_oversized_and_unreadable_session_files_sta
         .to_string();
     let sessions = d.get_json(
         &token,
-        &format!("/api/v1/projects/{alpha}/sessions?limit=10"),
+        &format!("/api/v1/projects/{alpha}/sessions?limit=10&prompts=1"),
     );
     assert!(
         sessions

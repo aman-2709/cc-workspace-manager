@@ -269,7 +269,8 @@ pub fn git_detail(g: &GitRow, privacy: Privacy) -> GitDetail {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PromptView {
     /// `found`, `none` (no genuine prompt in the window read), `unreadable` (the session file
-    /// could not be read) or `hidden` (privacy mode).
+    /// could not be read), `hidden` (privacy mode) or `not_requested` (v0.4: the listing was
+    /// asked without `prompts=1`, so the file was not read; §23.9 B1).
     pub state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -281,8 +282,16 @@ pub struct PromptView {
 
 impl PromptView {
     pub fn hidden() -> Self {
+        Self::without_text("hidden")
+    }
+
+    pub fn not_requested() -> Self {
+        Self::without_text("not_requested")
+    }
+
+    fn without_text(state: &'static str) -> Self {
         Self {
-            state: "hidden",
+            state,
             text: None,
             truncated: false,
             at: None,

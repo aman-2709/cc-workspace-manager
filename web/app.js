@@ -392,6 +392,8 @@ function promptStateText(p, kind) {
   switch (p.state) {
     case "found": return "";
     case "hidden": return `The ${kind} is hidden in privacy mode.`;
+    // v0.4 (§23.9 B1): the listing was asked without prompts=1, so the file was not read.
+    case "not_requested": return `The ${kind} is read only when you ask for it.`;
     case "unreadable": return "The session file could not be read (it may have been deleted).";
     default: return p.whole_file === false
       ? `No ${kind} found in the part of the session file that was read (4 MiB).`
@@ -2086,7 +2088,8 @@ function startApp() {
     try {
       const [d, s] = await Promise.all([
         api(`/projects/${id}${privacySuffix(priv())}`),
-        api(`/projects/${id}/sessions?limit=1${privacySuffix(priv(), "&")}`),
+        // Until step 7's "Show last prompt", the v0.3.0 dialog shows the prompts as it opens.
+        api(`/projects/${id}/sessions?limit=1&prompts=1${privacySuffix(priv(), "&")}`),
       ]);
       if (detailFor !== p) return;
       detailDlg.replaceChildren(detailView(d, s));

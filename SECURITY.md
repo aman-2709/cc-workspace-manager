@@ -248,8 +248,8 @@ never watched, so its writes never count as activity.
 with `O_NOFOLLOW`. The parser declares only the fields it needs (REQUIREMENTS.md §7.1): tool results, API
 payloads, tool inputs, attachment bodies, queue contents and account/organization ids are skipped by the JSON
 parser without being materialized. ccwm stores aggregates only (times, first/last cwd, title, branch, version,
-continuation links); prompt text is read from the session file when you open a project's details (a bounded
-4 MiB window), redacted, cut to 2,000 characters and not stored — unless you turn on "Store prompt text", which
+continuation links); prompt text is read from the session file only when the sessions listing is asked for it
+(`prompts=1`, v0.4; the details view asks, copying a resume command does not) (a bounded 4 MiB window), redacted, cut to 2,000 characters and not stored — unless you turn on "Store prompt text", which
 caches the redacted last prompt in ccwm's database. Turning it off first forbids caching inside the database
 writer (so a prompt read still in flight cannot be stored afterwards), then deletes the cache. Deletions of
 session data (turning the setting off, "Clear session index") overwrite the deleted content (`secure_delete`) and

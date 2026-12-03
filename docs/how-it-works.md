@@ -216,7 +216,8 @@ The rules behind the arrows:
 - **Claude Code's session files:** an allowlist of fields, such as the session id, working folder,
   timestamps, AI title, Git branch, Claude Code version, and the structural markers of an interrupt or a turn's
   end. Files are read incrementally. Tool results, Claude's replies and attachments are never read. The last
-  prompt is read only when you open a project's details, and it is redacted.
+  prompt is read only when you open a project's details (copying a resume command reads none), and it is
+  redacted.
 - **Claude Code's session registry:** of each `<pid>.json`, the pid, session id, working folder, start times,
   kind, entry point, status and what it waits for. Names, paths and identifiers in the file are skipped
   unread; other entries of the folder are never opened.

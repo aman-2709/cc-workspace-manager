@@ -139,5 +139,5 @@ each.
 Session files are parsed incrementally (a checkpoint per file: device, inode, size, offset, mtime), with an
 8 MiB line cap. Only allowlisted fields are read (REQUIREMENTS.md §7.1). Stored: times, first and last
 cwd, the latest AI title (redacted), branch, Claude Code version, continuation links. Prompts are read
-from the file on demand and never stored unless you enable "Store prompt text". When a ccwm upgrade
+from the file only when the details ask for them (`prompts=1`, v0.4) and never stored unless you enable "Store prompt text". When a ccwm upgrade
 changes the parsing rules, the session index is rebuilt from the files on the next start.

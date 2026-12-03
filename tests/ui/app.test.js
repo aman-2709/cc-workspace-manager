@@ -275,6 +275,9 @@ test("resume warnings, durations and prompt states read as sentences", () => {
   assert.match(promptStateText({ state: "none", whole_file: false }, "last prompt"), /4 MiB/);
   assert.match(promptStateText({ state: "none", whole_file: true }, "first prompt"), /No first prompt recorded/);
   assert.match(promptStateText({ state: "unreadable" }, "last prompt"), /could not be read/);
+  // v0.4, B1: never "No last prompt recorded" for a prompt that was not read.
+  assert.strictEqual(promptStateText({ state: "not_requested" }, "last prompt"), "The last prompt is read only when you ask for it.");
+  assert.strictEqual(promptStateText({ state: "not_requested", whole_file: null }, "first prompt"), "The first prompt is read only when you ask for it.");
 });
 
 test("the discovery scope is explained in plain language, without hidden paths", () => {
