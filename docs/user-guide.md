@@ -29,7 +29,7 @@ Anthropic.
 | **jq** | the copy-paste commands of [step 6](#optional-add-claude-code-hooks) (adding the optional hooks to your Claude Code settings) | edit the settings file by hand ([live-sessions.md](live-sessions.md#turn-them-on)) |
 | **Landlock** (Linux 5.13+; 6.7+ for TCP rules, 6.12+ for scoping) | the filesystem and network sandbox | ccwm runs anyway and reports exactly what is active |
 
-Tested on Ubuntu 24.04 (kernel 7.0, systemd 255, Git 2.43) with Claude Code 2.1.332. Nothing else has been
+Tested on Ubuntu 24.04 (kernel 7.0, systemd 255, Git 2.43) with Claude Code 2.1.335. Nothing else has been
 tested yet.
 
 `ccwm doctor` checks all of this once ccwm is installed: the daemon, systemd, lingering, the port, inotify
@@ -46,8 +46,8 @@ The release is one static binary (no runtime libraries) plus two scripts.
 
    ```bash
    mkdir ccwm-download && cd ccwm-download
-   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.2/ccwm-0.2.2-x86_64-unknown-linux-musl.tar.gz
-   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.2/SHA256SUMS
+   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.3.0/ccwm-0.3.0-x86_64-unknown-linux-musl.tar.gz
+   curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.3.0/SHA256SUMS
    ```
 
 2. Check the download:
@@ -59,7 +59,7 @@ The release is one static binary (no runtime libraries) plus two scripts.
    Expected:
 
    ```
-   ccwm-0.2.2-x86_64-unknown-linux-musl.tar.gz: OK
+   ccwm-0.3.0-x86_64-unknown-linux-musl.tar.gz: OK
    ```
 
    Anything other than `OK` means the file is damaged or not the one released: delete it and download again.
@@ -69,17 +69,17 @@ The release is one static binary (no runtime libraries) plus two scripts.
 3. Unpack and install:
 
    ```bash
-   tar -xzf ccwm-0.2.2-x86_64-unknown-linux-musl.tar.gz
-   cd ccwm-0.2.2-x86_64-unknown-linux-musl
+   tar -xzf ccwm-0.3.0-x86_64-unknown-linux-musl.tar.gz
+   cd ccwm-0.3.0-x86_64-unknown-linux-musl
    scripts/install.sh
    ```
 
    Expected (with your own home directory):
 
    ```
-   Installed /home/you/.local/bin/ccwm (ccwm 0.2.2)
+   Installed /home/you/.local/bin/ccwm (ccwm 0.3.0)
    Installed /home/you/.config/systemd/user/ccwm.service
-   ccwm 0.2.2 (running). Open the dashboard with `ccwm open`.
+   ccwm 0.3.0 (running). Open the dashboard with `ccwm open`.
    It starts when you log in. To start it at boot, before you log in, enable lingering: `loginctl enable-linger you` (may need administrator authorization).
    Next: ccwm open
    ```
@@ -163,7 +163,7 @@ ccwm daemon 0.3.0 (commit …) running, port 8765, up 2m
   discovery: idle, last scan 2026-11-27 09:00:11, next scan 2026-11-27 09:10:11
   monitoring: inotify, 46 watches (budget 16384), projects: 25 watched, 0 partly watched, 0 polled
   git: /usr/bin/git 2.43.0 (status: hardened)
-  claude: verified 2.1.332 (Claude Code) (resume supported: true)
+  claude: verified 2.1.335 (Claude Code) (resume supported: true)
   open sessions: 1 (1 working)
   registry: recognized, 1 file(s): 1 accepted; read 2026-11-27 09:01:40
   hooks (fallback): none received (optional; live state comes from Claude Code's session registry)
