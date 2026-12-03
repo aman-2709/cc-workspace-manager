@@ -5,7 +5,7 @@ ends with `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D 
 ROADMAP.md + CLAUDE.md updated; one local commit; a report; then **wait for go-ahead** (M1 was pre-approved to
 start immediately; later milestones are not).
 
-Current position: **v0.2.0 is released** (tag `v0.2.0`, annotated, at `9f997b8`; the GitHub release "ccwm v0.2.0" published 2026-11-28; the repository is public; `origin/main` at `405d105`, all seen 2026-11-28 with `gh` and `git ls-remote`). **v0.2.1** is committed and tagged (`v0.2.1`). **v0.2.2** (older Git, user folders) is committed and tagged (`v0.2.2`, annotated, at `516dc9e`). The registry inspector is committed on `main` (`f720aa5`). **v0.3.0** (Claude Code's session registry as the indicator's first source, below) is **merged and tagged** (2026-12-03, the maintainer: CI passed on the branch; PR #1 merged into `main` at `2dac5c5`, tag `v0.3.0` there — seen in the local refs; the tag-triggered release workflow not seen by a session).
+Current position: **v0.2.0 is released** (tag `v0.2.0`, annotated, at `9f997b8`; the GitHub release "ccwm v0.2.0" published 2026-11-28; the repository is public; `origin/main` at `405d105`, all seen 2026-11-28 with `gh` and `git ls-remote`). **v0.2.1** is committed and tagged (`v0.2.1`). **v0.2.2** (older Git, user folders) is committed and tagged (`v0.2.2`, annotated, at `516dc9e`). The registry inspector is committed on `main` (`f720aa5`). **v0.3.0** (Claude Code's session registry as the indicator's first source, below) is **merged and tagged** (2026-12-03, the maintainer: CI passed on the branch; PR #1 merged into `main` at `2dac5c5`, tag `v0.3.0` there — seen in the local refs; the GitHub release "ccwm v0.3.0" (`ccwm-0.3.0-x86_64-unknown-linux-musl.tar.gz`, `SHA256SUMS`) published 2026-12-03 02:11 UTC — seen with `gh` 2026-12-03).
 
 ---
 
@@ -480,8 +480,7 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
   working at once, needs your answer, Esc, a restart restoring the states, "· 2 open", suspend/resume). A4: `sessions/`
   persists with no Claude Code running.
 - [x] **Maintainer (2026-12-03):** CI passed on the branch; merged into `main` (`2dac5c5`, PR #1); tagged `v0.3.0`.
-- [ ] **Maintainer:** the release workflow (tag-triggered; not seen by a session)
-  (docs/release-checklist.md)
+- [x] **Maintainer:** the release workflow: the GitHub release "ccwm v0.3.0" (`ccwm-0.3.0-x86_64-unknown-linux-musl.tar.gz`, `SHA256SUMS`) published 2026-12-03 02:11 UTC — seen with `gh` 2026-12-03
 
 ---
 

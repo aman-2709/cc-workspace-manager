@@ -3,7 +3,7 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.3.0] — unreleased
+## [0.3.0] — 2026-12-02
 
 The live session indicator reads Claude Code's own session registry first (REQUIREMENTS.md §22): it needs no
 setup, and hooks become an optional fallback. Tested on the same environment as 0.2.2 (Linux x86_64, Ubuntu
@@ -104,7 +104,7 @@ suspend and resume.
   real `claude` was not run by the tests: `claude agents --json` (the cross-check) and Claude Code's handling of
   an empty `sessions` folder were not traced.
 
-## [0.2.2] — unreleased
+## [0.2.2] — 2026-11-29
 
 Fixes found testing 0.2.1 on a second machine with an older Git (Ubuntu 22.04, Git 2.34.1), where every
 project said "status disabled, Git too old to harden". Tested on the same environment as 0.2.1 (Linux

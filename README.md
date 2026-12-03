@@ -31,17 +31,17 @@ If you use Claude Code across many projects, it gets hard to remember where each
 Linux x86_64 only for now (one static binary). Download the release and its checksum file, verify, install, open:
 
 ```bash
-curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.2/ccwm-0.2.2-x86_64-unknown-linux-musl.tar.gz
-curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.2.2/SHA256SUMS
+curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.3.0/ccwm-0.3.0-x86_64-unknown-linux-musl.tar.gz
+curl -fLO https://github.com/aman-2709/cc-workspace-manager/releases/download/v0.3.0/SHA256SUMS
 sha256sum -c SHA256SUMS
-tar -xzf ccwm-0.2.2-x86_64-unknown-linux-musl.tar.gz
-cd ccwm-0.2.2-x86_64-unknown-linux-musl && scripts/install.sh
+tar -xzf ccwm-0.3.0-x86_64-unknown-linux-musl.tar.gz
+cd ccwm-0.3.0-x86_64-unknown-linux-musl && scripts/install.sh
 ccwm open
 ```
 
 `install.sh` puts `ccwm` in `~/.local/bin` and starts it as a systemd user service. It needs no root. Live session states need nothing to turn on: see the [user guide](docs/user-guide.md#6-live-sessions).
 
-> **Status: v0.2.2.** Tested on Ubuntu 24.04 (kernel 7.0, systemd 255, Git 2.43) with Claude Code 2.1.332; Git status with Git 2.26–2.40 (safe mode) tested against upstream Git 2.26.0, 2.34.1 and 2.40.1 built from source. See the [CHANGELOG](CHANGELOG.md) for what has not been run yet.
+> **Status: v0.3.0.** Tested on Ubuntu 24.04 (kernel 7.0, systemd 255, Git 2.43) with Claude Code 2.1.335 (live session states without hooks; the session registry's format also checked on 2.1.332 and 2.1.334); Git status with Git 2.26–2.40 (safe mode) tested against upstream Git 2.26.0, 2.34.1 and 2.40.1 built from source. See the [CHANGELOG](CHANGELOG.md) for what has not been run yet.
 
 ## Privacy and security
 
