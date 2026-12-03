@@ -1545,7 +1545,7 @@ the background session (left to the maintainer: it changes Claude Code's state).
   Playwright's headless Chromium on a synthetic daemon (`/tmp/ccwm-hdr`, removed) at 1,000, 1,280, 1,400 and
   1,920 px: no header's text past its cell; two-line headers at 1,000–1,400; the table scrolls at 1,000 only
   (77rem scrolled at 1,280; 76rem left "Latest session" 1 px into its padding at 1,000). Node test of the rules.
-  Later the same day the Claude column grew by 5rem and the minimum with it (81.5rem; below).
+  (The Claude column was widened to 20rem with an 81.5rem minimum for a few hours, then reverted: below.)
 - **The 2.1.334 snapshot (the maintainer's, 2026-12-02):** the format ccwm reads unchanged; four differences in
   skipped fields (REQUIREMENTS.md §22.2). `tests/fixtures/registry/2.1.334/` (generated from the 2.1.332 set:
   version, `formerNames` with zero to two `{name, sessionId, until}` entries, `parkedJobId` in `bg` and one
@@ -1565,12 +1565,22 @@ the background session (left to the maintainer: it changes Claude Code's state).
   its cell, the table scrolls at 1,000 and 1,280. Cards: at the narrowest (19rem) the longest label ran 15 px past
   the card's content and was cut off; `.live-line .live-label` now ends it in an ellipsis (checked: inside, with
   the ellipsis; shorter labels unchanged).
+- **Follow-up (maintainer, 2026-12-02):** the table must fit at 1,280 px again: `.col-live` back to 15rem, `table`
+  `min-width` back to 76.5rem; `td > .live` takes the card rule (`max-width: 100%`, the label `min-width: 0`,
+  `overflow: hidden`, `text-overflow: ellipsis`). Hours for every timed state (`timedLabel`: `IN_HOURS` gone).
+  `liveDescriptor` adds "; <state> since <time>" to a several-session tooltip of a timed state (the label's
+  minutes may be cut off; a one-session tooltip already had "since"). Checked on a synthetic daemon in headless
+  Chromium, the labels put into the first row's Claude cell: at 1,000/1,280/1,400/1,920 px "Working (background
+  task) · 59 min · 12 open", "… · 23 h · 12 open" and "Needs your answer · 59 min · 12 open" end at the cell's
+  content edge with an ellipsis; "Needs approval · 3 min · 2 open" and "Working (background task) · 3 h" fit
+  whole (3–45 px to spare); no header past its cell; the table scrolls at 1,000 only. Cards at 19rem as before.
+  Mutations caught: hours for the background state only; no start time in the several-session tooltip.
 - **A5 (the maintainer, 2026-12-02, Claude Code 2.1.334):** `strace` of the real `claude agents --json`: 8 opens
   of the session files for reading, no write under `~/.claude`. `--help` (pinned by
   `cli::tests::the_cross_check_help_says_what_was_verified`), SECURITY.md, docs/live-sessions.md, the CHANGELOG
   and REQUIREMENTS.md §22.8 say "verified on 2.1.334: writes nothing under the config directory".
 - **Not run:** the real-home check (the maintainer's, next), the A4 hand check (maintainer). The 2.1.334
-  snapshot was run by the maintainer (above); CI passed on the branch before this change.
+  snapshot was run by the maintainer (above); CI passed on the branch before these changes.
 
 ## 14. Decisions log and remaining open items
 

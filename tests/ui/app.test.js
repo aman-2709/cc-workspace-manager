@@ -403,7 +403,7 @@ test("the tooltip names where the state comes from; the approval note only with 
     "an unknown source is not named");
 });
 
-test("Needs approval and Needs your answer count whole minutes from entering the state", () => {
+test("Needs approval and Needs your answer count whole minutes, then whole hours, from entering the state", () => {
   for (const [state, label] of [["needs_approval", "Needs approval"], ["needs_input", "Needs your answer"]]) {
     assert.strictEqual(timedLabel(state, 1000, 1000), label);
     assert.strictEqual(timedLabel(state, 1000, 1059), label);
@@ -412,7 +412,9 @@ test("Needs approval and Needs your answer count whole minutes from entering the
     assert.strictEqual(timedLabel(state, 1000, 900), label, "a clock behind the server's");
     assert.strictEqual(timedLabel(state, null, 5000), label);
     assert.strictEqual(liveDescriptor(one(state), 1000 + 180).label, `${label} · 3 min`);
-    assert.strictEqual(timedLabel(state, 1000, 1000 + 75 * 60), `${label} · 75 min`, "minutes, never hours");
+    assert.strictEqual(timedLabel(state, 1000, 1000 + 60 * 60 - 1), `${label} · 59 min`);
+    assert.strictEqual(timedLabel(state, 1000, 1000 + 75 * 60), `${label} · 1 h`, "hours from the first full hour");
+    assert.strictEqual(timedLabel(state, 1000, 1000 + 3 * 3600 + 59 * 60), `${label} · 3 h`, "whole hours");
   }
   // Each counts from its own time: an answer due since 1000 with an approval field set elsewhere.
   assert.strictEqual(liveDescriptor(one("needs_input", { needs_approval_since: 0 }), 1000 + 120).label, "Needs your answer · 2 min");
@@ -425,7 +427,8 @@ test("several sessions: the counts per state in the tooltip and the accessible n
   assert.strictEqual(liveCounts(live), "3 open sessions: 1 needs approval, 1 working, 1 waiting for input");
   const d = liveDescriptor(live, 500 + 120);
   assert.strictEqual(d.label, "Needs approval · 2 min · 3 open");
-  assert.match(d.title, /^3 open sessions: 1 needs approval, 1 working, 1 waiting for input\. From Claude Code hooks\. Claude Code does not report/);
+  assert.match(d.title, /^3 open sessions: 1 needs approval, 1 working, 1 waiting for input; needs approval since \S.*\. From Claude Code hooks\. Claude Code does not report/,
+    "with several sessions, when the timed state began (the label's minutes may be cut short)");
   assert.strictEqual(
     liveCounts({ sessions: 6, needs_approval: 1, needs_input: 1, working: 1, working_background: 1, waiting: 1, unknown: 1 }),
     "6 open sessions: 1 needs approval, 1 needs your answer, 1 working, 1 working on a background task, 1 waiting for input, 1 state unknown",
@@ -733,7 +736,7 @@ test("session counts say \"recorded\", never \"open\", with the tooltip explaini
   assert.match(js, /title: RECORDED_TIP, text: s\.count/, "the card's second line has the tooltip");
   assert.doesNotMatch(js, /"sessions in projects"|field\("Sessions", /, "the old wording is gone");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
-  assert.match(css, /\.col-live \{ width: 20rem;/, "the Claude column holds \"Working (background task) · 59 min · 12 open\" (measured in a browser)");
+  assert.match(css, /\.col-live \{ width: 15rem;/, "the Claude column holds \"Needs approval · 3 min · 2 open\"; longer labels end in an ellipsis");
 });
 
 // ---- v0.2.1: last activity (REQUIREMENTS.md §5.3/§5.4) ------------------------------------------
@@ -900,9 +903,11 @@ test("table headers wrap within their column instead of overflowing into the nex
   assert.match(css, /^th, td \{[^}]*\}/m);
   assert.doesNotMatch(css.match(/^th, td \{([^}]*)\}/m)[1], /nowrap/, "nor through the shared rule");
   // Below a width, the table scrolls in its wrapper instead of squeezing the data columns.
-  assert.match(css, /^table \{[^}]*min-width: 81\.5rem;[^}]*table-layout: fixed;/m);
+  assert.match(css, /^table \{[^}]*min-width: 76\.5rem;[^}]*table-layout: fixed;/m);
   assert.match(css, /^\.table-wrap \{[^}]*overflow-x: auto;/m, "the wrapper scrolls");
 });
+
+const LIVE_WORDS_RE = { needs_approval: "needs approval", needs_input: "needs your answer", working_background: "working on a background task" };
 
 // ---- v0.3.0: how long a background task has been running ---------------------------------------
 test("Working (background task) counts minutes, then whole hours, from the earliest entry", () => {
@@ -930,14 +935,28 @@ test("Working (background task) counts minutes, then whole hours, from the earli
     `${label} · 1 h`, "what the counter computes from the element's data");
 });
 
-test("a long live label fits: the table's Claude column is wide enough, a narrow card ends it in an ellipsis", () => {
+test("a long live label ends in an ellipsis in the table cell and on cards, the tooltip holding the whole state", () => {
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
-  // Measured in headless Chromium (ARCHITECTURE.md §13q): "Working (background task) · 59 min · 12 open"
-  // needs about 18.5rem; the table's minimum width grew by the same 5rem as the column.
-  assert.match(css, /^table \{[^}]*min-width: 81\.5rem;/m);
-  assert.match(css, /^\.live-line \.live \{ max-width: 100%; \}/m, "the card's live line never pushes past the card");
-  assert.match(css, /^\.live-line \.live-label \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; \}/m, "the label shrinks with an ellipsis");
+  // The table fits at 1,280 px again (checked in headless Chromium, ARCHITECTURE.md §13q).
+  assert.match(css, /^table \{[^}]*min-width: 76\.5rem;/m);
+  assert.match(css, /^\.col-live \{ width: 15rem;/m);
+  assert.match(css, /^\.live-line \.live, td > \.live \{ max-width: 100%; \}/m, "the indicator never runs past its card or cell");
+  assert.match(css, /^\.live-line \.live-label, td > \.live \.live-label \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; \}/m,
+    "the label shrinks with an ellipsis");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /h\("p", \{ class: "line live-line" \}, live\)/, "the card's live line has the class");
-  assert.match(js, /const el = h\("span", \{ class: d\.cls, title: d\.title \}/, "the full state stays in the tooltip");
+  assert.match(js, /h\("td", \{\}, liveEl\(p\.live\)\)/, "the table's indicator is a direct child of its cell");
+  assert.match(js, /const el = h\("span", \{ class: d\.cls, title: d\.title \}/, "the tooltip is on the indicator");
+  // Whatever the label says, the tooltip says too: the state, the count, and when a timed state began.
+  for (const [state, key] of [["needs_approval", "needs_approval_since"], ["needs_input", "needs_input_since"], ["working_background", "working_background_since"]]) {
+    const at = 10_000;
+    const one = liveDescriptor({ state, sessions: 1, [state]: 1, since: at, [key]: at, provenance: "reported" }, at + 2 * 3600);
+    assert.match(one.label, / · 2 h$/);
+    assert.match(one.title, new RegExp(`^Claude Code session: ${LIVE_WORDS_RE[state]} since \\S`), state);
+    const two = liveDescriptor({ state, sessions: 2, [state]: 1, waiting: 1, since: null, [key]: at, provenance: "reported" }, at + 59 * 60);
+    assert.match(two.label, / · 59 min · 2 open$/);
+    assert.match(two.title, new RegExp(`^2 open sessions: .*; ${LIVE_WORDS_RE[state]} since \\S`), state);
+  }
+  assert.doesNotMatch(liveDescriptor({ state: "working", sessions: 2, working: 2, since: null, provenance: "reported" }, 0).title, /since/,
+    "an untimed state with several sessions has no start");
 });

@@ -87,10 +87,10 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 
 /* One line, ellipsized: everything on a card stays on its row, so all cards have the same height. */
 .line { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 0; }
-/* A card's live line: on the narrowest cards (19rem) the longest label ("Working (background task) ·
-   59 min · 2 open") ends in an ellipsis instead of being cut off; the tooltip holds the state. */
-.live-line .live { max-width: 100%; }
-.live-line .live-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A long live label in a card's live line or the table's Claude cell ends in "…" instead of running
+   out of it; the tooltip holds the whole state (liveDescriptor). */
+.live-line .live, td > .live { max-width: 100%; }
+.live-line .live-label, td > .live .live-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Paths lose their *beginning* when too long, at a "/" ("…/deep/project"): app.js fits the text
    to the width (monospace makes characters countable); the full path is in the tooltip. */
 .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; color: var(--muted); }
@@ -128,9 +128,9 @@ time[tabindex] { border-bottom: 1px dotted var(--muted); }
 
 /* Table */
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
-/* min-width: the fixed-width columns take about 55rem; below 81.5rem the data columns would shrink until
+/* min-width: the fixed-width columns take about 50rem; below 76.5rem the data columns would shrink until
    not even a word of their headers fits (26 px at a 1000 px window): the table scrolls instead. */
-table { border-collapse: collapse; width: 100%; min-width: 81.5rem; font-size: 0.88rem; table-layout: fixed; }
+table { border-collapse: collapse; width: 100%; min-width: 76.5rem; font-size: 0.88rem; table-layout: fixed; }
 th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
 /* A header longer than its column ("Latest commit" in a narrow window) wraps instead of running
    into the next header; headers align on their last line. Columns that must stay on one line say so
@@ -158,9 +158,9 @@ td .actions button { flex: none; }
 .dot[data-status="today"] { background: var(--today); } .dot[data-status="recent"] { background: var(--recent); }
 .dot[data-status="inactive"] { background: var(--inactive); } .dot[data-status="dormant"] { background: var(--dormant); }
 .pager { display: flex; gap: 0.75rem; align-items: center; justify-content: flex-end; margin-top: 0.75rem; }
-/* The Claude column holds "Working (background task) · 59 min · 12 open" (about 18.5rem; "Needs
-   your answer · 59 min · 2 open" already needed more than the 15rem it had) at any table width. */
-.col-live { width: 20rem; white-space: nowrap; }
+/* The Claude column holds "Needs approval · 3 min · 2 open"; a longer label ("Working (background
+   task) · 59 min · 2 open") ends in "…" (below), the tooltip holding the whole state. */
+.col-live { width: 15rem; white-space: nowrap; }
 
 /* The session activity indicator (REQUIREMENTS.md §21.8): the dot is decorative (aria-hidden),
    the label carries the meaning; colour and motion only repeat it. */

@@ -4,14 +4,15 @@ ccwm shows, per project, whether a Claude Code session is open there and what it
 
 | Dot | Label | Meaning |
 |---|---|---|
-| magenta, steady | **Needs approval** (from the first minute: **Needs approval · N min**) | Claude waits for you to approve a tool use or a network request |
-| magenta, steady | **Needs your answer** (from the first minute: **Needs your answer · N min**) | Claude asked you something and waits for your answer |
+| magenta, steady | **Needs approval** (from the first minute: **Needs approval · N min**, from the first hour: **· N h**) | Claude waits for you to approve a tool use or a network request |
+| magenta, steady | **Needs your answer** (from the first minute: **Needs your answer · N min**, from the first hour: **· N h**) | Claude asked you something and waits for your answer |
 | purple, pulsing | **Working** | Claude is working on a turn |
 | purple, steady | **Working (background task)** (from the first minute: **· N min**, from the first hour: **· N h**) | the turn has ended, a background task it started still runs (a dev server can, for hours) |
 | teal, steady | **Waiting for input** | the session is open; Claude waits for your next prompt |
 | hollow gray ring | **Session open** | the session's process runs, what it is doing is not known |
 
-The label is text; the dot only repeats it (its colour and pulse carry no extra meaning, and the pulse stops
+A label too long for its place (the table's "Claude" column, a narrow card) ends in "…"; the tooltip always
+holds the whole state. The label is text; the dot only repeats it (its colour and pulse carry no extra meaning, and the pulse stops
 when your system asks for reduced motion). Every colour has at least 4.5:1 contrast in both themes, and the
 magenta is kept well apart from the orange of uncommitted changes. On cards the state has a line of its own
 under the project name. With several sessions in one project the most urgent state is shown with the number of

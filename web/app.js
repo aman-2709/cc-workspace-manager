@@ -186,12 +186,10 @@ const LIVE_CLASS = {
   working_background: "working-background", waiting: "waiting", unknown: "unknown",
 };
 // The states whose label counts the time since the earliest entry into them (§21.8, §22.5): the
-// field of the aggregate that holds it. The urgent states count minutes; a background task (a dev
-// server can hold it for hours) minutes, then whole hours.
+// field of the aggregate that holds it. Minutes, then whole hours.
 const TIMED_SINCE = {
   needs_approval: "needs_approval_since", needs_input: "needs_input_since", working_background: "working_background_since",
 };
-const IN_HOURS = new Set(["working_background"]);
 // Where a state comes from (§22.5), named in the tooltip.
 const PROVENANCE = {
   reported: "Reported by Claude Code", hook: "From Claude Code hooks", recorded: "From the session file",
@@ -204,12 +202,11 @@ const LIVE_FILTERS = [["waiting", "Waiting for me"], ["working", "Working"], ["o
 const LIVE_STATS = { waiting: "waiting_for_me", working: "working", open: "open" };
 
 // A timed state's label ("Needs approval", "Needs your answer", "Working (background task)"), and
-// from the first full minute since `since` "… · N min"; a background task from the first full hour
-// "… · N h".
+// from the first full minute since `since` "… · N min", from the first full hour "… · N h".
 function timedLabel(state, since, now) {
   const m = typeof since === "number" ? Math.floor(Math.max(0, now - since) / 60) : 0;
   if (m < 1) return LIVE_LABEL[state];
-  return `${LIVE_LABEL[state]} · ${IN_HOURS.has(state) && m >= 60 ? `${Math.floor(m / 60)} h` : `${m} min`}`;
+  return `${LIVE_LABEL[state]} · ${m >= 60 ? `${Math.floor(m / 60)} h` : `${m} min`}`;
 }
 
 // The visible label of a project's (or one session's) indicator: the most urgent state; for a
@@ -232,13 +229,18 @@ function liveCounts(live) {
 }
 
 // What a project's (or one session's) indicator shows: its classes, its visible label and the
-// text of its tooltip and accessible name: the state (or the counts), where the state comes from,
-// and with a hook's "needs approval" what hooks cannot see. `null` without an open session.
+// text of its tooltip and accessible name: the state (or the counts, and when a timed state began),
+// where the state comes from, and with a hook's "needs approval" what hooks cannot see. `null`
+// without an open session. The tooltip holds everything the label says, so a label cut short
+// ("…" in a narrow cell or card) loses nothing.
 function liveDescriptor(live, now) {
   if (!live || !LIVE_LABEL[live.state]) return null;
   const label = liveLabel(live, now);
-  const since = typeof live.since === "number" ? ` since ${new Date(live.since * 1000).toLocaleTimeString()}` : "";
-  const notes = [live.sessions > 1 ? liveCounts(live) : `Claude Code session: ${LIVE_WORDS[live.state]}${since}`];
+  const clock = (t) => new Date(t * 1000).toLocaleTimeString();
+  const since = typeof live.since === "number" ? ` since ${clock(live.since)}` : "";
+  const timed = live[TIMED_SINCE[live.state]];
+  const began = typeof timed === "number" ? `; ${LIVE_WORDS[live.state]} since ${clock(timed)}` : "";
+  const notes = [live.sessions > 1 ? `${liveCounts(live)}${began}` : `Claude Code session: ${LIVE_WORDS[live.state]}${since}`];
   if (PROVENANCE[live.provenance]) notes.push(PROVENANCE[live.provenance]);
   if (live.state === "needs_approval" && live.provenance === "hook") notes.push(APPROVAL_NOTE);
   return { cls: `live live--${LIVE_CLASS[live.state]}`, label, title: notes.join(". ") };
