@@ -387,6 +387,11 @@ fn scan(
                 parsed.push((f.clone(), checkpoint, *aggregate));
             }
             Ok(Outcome::Unchanged) => {}
+            Ok(Outcome::Raced) => {
+                tracing::debug!(
+                    "a session file was truncated while it was read; read again next time"
+                );
+            }
             Err(e) => tracing::debug!(error = %e, "a session file could not be read"),
         }
     }

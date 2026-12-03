@@ -87,6 +87,10 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 
 /* One line, ellipsized: everything on a card stays on its row, so all cards have the same height. */
 .line { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 0; }
+/* A long live label in a card's live line or the table's Claude cell ends in "…" instead of running
+   out of it; the tooltip holds the whole state (liveDescriptor). */
+.live-line .live, td > .live { max-width: 100%; }
+.live-line .live-label, td > .live .live-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Paths lose their *beginning* when too long, at a "/" ("…/deep/project"): app.js fits the text
    to the width (monospace makes characters countable); the full path is in the tooltip. */
 .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; color: var(--muted); }
@@ -124,10 +128,15 @@ time[tabindex] { border-bottom: 1px dotted var(--muted); }
 
 /* Table */
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
-table { border-collapse: collapse; width: 100%; font-size: 0.88rem; table-layout: fixed; }
+/* min-width: the fixed-width columns take about 50rem; below 76.5rem the data columns would shrink until
+   not even a word of their headers fits (26 px at a 1000 px window): the table scrolls instead. */
+table { border-collapse: collapse; width: 100%; min-width: 76.5rem; font-size: 0.88rem; table-layout: fixed; }
 th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
-th { background: var(--card); font-weight: 600; white-space: nowrap; }
-th button { background: none; border: none; padding: 0; font-weight: 600; }
+/* A header longer than its column ("Latest commit" in a narrow window) wraps instead of running
+   into the next header; headers align on their last line. Columns that must stay on one line say so
+   with their own class (their rem widths hold their headers). */
+th { background: var(--card); font-weight: 600; vertical-align: bottom; overflow-wrap: break-word; }
+th button { background: none; border: none; padding: 0; font-weight: 600; text-align: left; }
 th button[aria-current="true"] { color: var(--accent); }
 tbody tr:last-child td { border-bottom: none; }
 td .line { max-width: 100%; }
@@ -149,16 +158,19 @@ td .actions button { flex: none; }
 .dot[data-status="today"] { background: var(--today); } .dot[data-status="recent"] { background: var(--recent); }
 .dot[data-status="inactive"] { background: var(--inactive); } .dot[data-status="dormant"] { background: var(--dormant); }
 .pager { display: flex; gap: 0.75rem; align-items: center; justify-content: flex-end; margin-top: 0.75rem; }
-/* The Claude column holds "Needs approval · 59 min · 2 open" at any table width. */
+/* The Claude column holds "Needs approval · 3 min · 2 open"; a longer label ("Working (background
+   task) · 59 min · 2 open") ends in "…" (below), the tooltip holding the whole state. */
 .col-live { width: 15rem; white-space: nowrap; }
 
 /* The session activity indicator (REQUIREMENTS.md §21.8): the dot is decorative (aria-hidden),
    the label carries the meaning; colour and motion only repeat it. */
 .live { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; font-size: 0.82rem; flex: none; }
 .live-dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; flex: none; box-sizing: border-box; }
-.live--needs-approval .live-dot { background: var(--live-approval); }
-.live--needs-approval .live-label { color: var(--live-approval); font-weight: 600; }
+/* The urgent states share magenta; a background task is the purple of working, steady. */
+.live--needs-approval .live-dot, .live--needs-input .live-dot { background: var(--live-approval); }
+.live--needs-approval .live-label, .live--needs-input .live-label { color: var(--live-approval); font-weight: 600; }
 .live--working .live-dot { background: var(--live-working); animation: live-pulse 2s ease-in-out infinite; }
+.live--working-background .live-dot { background: var(--live-working); }
 .live--waiting .live-dot { background: var(--live-waiting); }
 .live--unknown .live-dot { background: transparent; border: 2px solid var(--live-idle); }
 @keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }

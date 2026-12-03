@@ -101,6 +101,9 @@ pub struct Tracker {
     session_lock: tokio::sync::Mutex<()>,
     /// v0.2: the activity indicator, set once by the daemon ([`Self::set_presence`]).
     presence: std::sync::OnceLock<Arc<crate::presence::Presence>>,
+    /// v0.3: a change of Claude Code's session registry was signalled ([`Self::run_registry`]).
+    /// One stored permit: changes during a read make exactly one more read.
+    registry_wake: Notify,
 }
 
 impl Tracker {
@@ -147,6 +150,7 @@ impl Tracker {
             live: Mutex::new(live),
             session_lock: tokio::sync::Mutex::new(()),
             presence: std::sync::OnceLock::new(),
+            registry_wake: Notify::new(),
         })
     }
 
@@ -177,26 +181,88 @@ impl Tracker {
             .filter(|t| !t.missing)
             .map(|t| (t.path, t.id))
             .collect();
-        let results: Vec<(String, std::result::Result<String, &'static str>)> =
-            tokio::task::spawn_blocking(move || {
-                wanted
-                    .into_iter()
-                    .map(|(sid, cwd)| {
-                        let r: std::result::Result<String, &'static str> =
-                            match ctx.resolve(Some(&cwd)) {
-                                Ok(root) => root
-                                    .to_str()
-                                    .and_then(|r| by_path.get(r).cloned())
-                                    .ok_or(crate::presence::store::NOT_REGISTERED),
-                                Err(u) => Err(u.as_str()),
-                            };
-                        (sid, r)
-                    })
-                    .collect()
-            })
-            .await
-            .map_err(|e| crate::error::Error::new(format!("session resolution failed: {e}")))?;
+        let results: Vec<(
+            crate::presence::proc::Identity,
+            std::result::Result<String, &'static str>,
+        )> = tokio::task::spawn_blocking(move || {
+            wanted
+                .into_iter()
+                .map(|(key, cwd)| {
+                    let r: std::result::Result<String, &'static str> = match ctx.resolve(Some(&cwd))
+                    {
+                        Ok(root) => root
+                            .to_str()
+                            .and_then(|r| by_path.get(r).cloned())
+                            .ok_or(crate::presence::store::NOT_REGISTERED),
+                        Err(u) => Err(u.as_str()),
+                    };
+                    (key, r)
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| crate::error::Error::new(format!("session resolution failed: {e}")))?;
         presence.assign(seq, results);
+        Ok(())
+    }
+
+    // ---- the session registry (v0.3, REQUIREMENTS.md §22.7) ----------------------------------
+
+    /// Ask the monitor to watch Claude Code's session registry. The daemon calls it before the
+    /// monitor runs, so the watch comes first in the budget; [`Self::run_registry`] asks again
+    /// while the directory exists without a watch.
+    pub async fn watch_registry(&self) {
+        if let Some(cfg) = &self.settings.sessions {
+            let dir = cfg.config_dir.join(crate::claude::registry::DIR);
+            let _ = self.monitor.send(Cmd::WatchRegistry(dir)).await;
+        }
+    }
+
+    /// Read the registry when the monitor signals a change ([`Signal::Registry`]), and every
+    /// [`SWEEP_INTERVAL`](crate::presence::SWEEP_INTERVAL) together with the presence sweep (the
+    /// only intake without a watch; one timer for both), until `stop`. A task of its own: a read
+    /// never waits behind a walk in the signal queue.
+    pub async fn run_registry(self: Arc<Self>, mut stop: watch::Receiver<bool>) {
+        let mut tick = tokio::time::interval(crate::presence::SWEEP_INTERVAL);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let sweep = tokio::select! {
+                biased;
+                () = crate::events::until_stopped(&mut stop) => break,
+                () = self.registry_wake.notified() => false,
+                _ = tick.tick() => true,
+            };
+            if let Err(e) = self.read_registry(sweep).await {
+                tracing::warn!(error = %e, "reading Claude Code's session registry failed");
+            }
+        }
+    }
+
+    /// One read of the registry on a blocking thread (with `sweep`, after the presence sweep);
+    /// new processes get their projects, and a directory that exists without a watch (it
+    /// appeared after the start, was created again, or a limit refused it) is asked for one.
+    async fn read_registry(self: &Arc<Self>, sweep: bool) -> Result<()> {
+        let Some(presence) = self.presence.get() else {
+            return Ok(());
+        };
+        let p = Arc::clone(presence);
+        let resolve = tokio::task::spawn_blocking(move || {
+            if sweep {
+                p.sweep_and_read_registry()
+            } else {
+                p.refresh_registry()
+            }
+        })
+        .await
+        .map_err(|e| crate::error::Error::new(format!("registry read failed: {e}")))?;
+        if resolve {
+            self.resolve_open_sessions().await?;
+        }
+        if presence.registry_status().state == Some("recognized")
+            && !self.monitor_state.registry_watched()
+        {
+            self.watch_registry().await;
+        }
         Ok(())
     }
 
@@ -989,7 +1055,7 @@ impl Tracker {
         // up after the next such signal, at the latest at the next scan.)
         let rebalance = !matches!(
             s,
-            Signal::Activity { .. } | Signal::Git { .. } | Signal::Rescan
+            Signal::Activity { .. } | Signal::Git { .. } | Signal::Rescan | Signal::Registry
         );
         let departed = matches!(s, Signal::Vanished { .. } | Signal::Moved { .. });
         match s {
@@ -1029,6 +1095,7 @@ impl Tracker {
                 self.rescan_all.store(true, Ordering::Relaxed);
                 self.request_refresh();
             }
+            Signal::Registry => self.registry_wake.notify_one(),
             Signal::Sessions(dirs) => {
                 for row in self.ingest_sessions(Some(dirs)).await? {
                     if row.inserted || row.revived {

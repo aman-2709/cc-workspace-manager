@@ -270,15 +270,15 @@ enum Cmd {
         now: i64,
         reply: Reply<Vec<String>>,
     },
-    /// Insert or replace an open session of the activity indicator (§21.7). Best effort: no
-    /// reply (the hook's acknowledgement never waits for the database).
+    /// Insert or replace an open process of the activity indicator and the session it holds
+    /// (§21.7, §22.11). Best effort: no reply (the hook's acknowledgement never waits for the
+    /// database).
     PutOpenSession {
-        id: String,
         open: crate::presence::store::Open,
     },
-    /// Delete open sessions (closed, gone, or not restorable at start). Best effort.
+    /// Delete open processes (closed, gone, or not restorable at start). Best effort.
     DeleteOpenSessions {
-        ids: Vec<String>,
+        ids: Vec<crate::presence::proc::Identity>,
     },
     Flush {
         reply: Reply<()>,
@@ -541,18 +541,16 @@ impl Writer {
         self.call(|reply| Cmd::ClearPromptCache { reply }).await
     }
 
-    /// Persist an open session (best effort: dropped with a warning when the queue is full; the
-    /// session then returns with its next hook event after a restart).
-    pub fn put_open_session(&self, id: &str, open: &crate::presence::store::Open) {
-        self.send_best_effort(Cmd::PutOpenSession {
-            id: id.to_string(),
-            open: open.clone(),
-        });
+    /// Persist an open process and its session (best effort: dropped with a warning when the
+    /// queue is full; the process then returns with its next hook event, or from the registry,
+    /// after a restart).
+    pub fn put_open_session(&self, open: &crate::presence::store::Open) {
+        self.send_best_effort(Cmd::PutOpenSession { open: open.clone() });
     }
 
-    /// Delete persisted open sessions (best effort, like [`Self::put_open_session`]; a row left
+    /// Delete persisted open processes (best effort, like [`Self::put_open_session`]; a row left
     /// behind is dropped at the next start, when its process is gone).
-    pub fn delete_open_sessions(&self, ids: Vec<String>) {
+    pub fn delete_open_sessions(&self, ids: Vec<crate::presence::proc::Identity>) {
         if !ids.is_empty() {
             self.send_best_effort(Cmd::DeleteOpenSessions { ids });
         }
@@ -887,15 +885,15 @@ fn execute(tx: &rusqlite::Transaction<'_>, cmd: Cmd, store_prompts: &AtomicBool)
                 .map_err(|e| db_err("clear open sessions", &e))?;
             Ok(affected)
         }),
-        Cmd::PutOpenSession { id, open } => {
+        Cmd::PutOpenSession { open } => {
             let _ = savepoint(tx, |c| {
                 c.execute(
                     "INSERT INTO open_sessions (session_id, pid, pid_start, boot_id, first_cwd, opened_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                     ON CONFLICT(session_id) DO UPDATE SET pid = excluded.pid,
-                       pid_start = excluded.pid_start, boot_id = excluded.boot_id",
+                     ON CONFLICT(pid, pid_start, boot_id) DO UPDATE SET
+                       session_id = excluded.session_id, first_cwd = excluded.first_cwd",
                     params![
-                        id,
+                        open.session_id,
                         open.identity.pid,
                         i64::try_from(open.identity.start).unwrap_or(i64::MAX),
                         open.identity.boot_id,
@@ -912,11 +910,17 @@ fn execute(tx: &rusqlite::Transaction<'_>, cmd: Cmd, store_prompts: &AtomicBool)
         Cmd::DeleteOpenSessions { ids } => {
             let _ = savepoint(tx, |c| {
                 let mut st = c
-                    .prepare_cached("DELETE FROM open_sessions WHERE session_id = ?1")
+                    .prepare_cached(
+                        "DELETE FROM open_sessions WHERE pid = ?1 AND pid_start = ?2 AND boot_id = ?3",
+                    )
                     .map_err(|e| db_err("prepare delete open session", &e))?;
                 for id in &ids {
-                    st.execute(params![id])
-                        .map_err(|e| db_err("delete open session", &e))?;
+                    st.execute(params![
+                        id.pid,
+                        i64::try_from(id.start).unwrap_or(i64::MAX),
+                        id.boot_id
+                    ])
+                    .map_err(|e| db_err("delete open session", &e))?;
                 }
                 Ok(())
             })
@@ -1036,13 +1040,13 @@ fn store_sessions(c: &Connection, sessions: &[SessionStore]) -> Result<Vec<Strin
         c.execute(
             "INSERT INTO session_file_checkpoints
                (session_id, dev, ino, size, offset, mtime_ns, lines, malformed, oversized, unknown,
-                foreign_id, partial)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                foreign_id, partial, tail_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(session_id) DO UPDATE SET dev = excluded.dev, ino = excluded.ino,
                size = excluded.size, offset = excluded.offset, mtime_ns = excluded.mtime_ns,
                lines = excluded.lines, malformed = excluded.malformed, oversized = excluded.oversized,
                unknown = excluded.unknown, foreign_id = excluded.foreign_id,
-               partial = excluded.partial",
+               partial = excluded.partial, tail_hash = excluded.tail_hash",
             params![
                 s.id,
                 int(k.dev),
@@ -1055,7 +1059,8 @@ fn store_sessions(c: &Connection, sessions: &[SessionStore]) -> Result<Vec<Strin
                 int(n.oversized),
                 int(n.unknown),
                 int(n.foreign),
-                k.partial
+                k.partial,
+                k.tail_hash
             ],
         )
         .map_err(|e| db_err("store checkpoint", &e))?;

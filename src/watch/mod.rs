@@ -9,6 +9,7 @@
 
 pub mod tree;
 
+use crate::claude::registry;
 use crate::clock::Clock;
 use crate::db::writer::{EventKind as FileEventKind, FileEvent};
 use crate::discovery::exclusions::Exclusions;
@@ -34,6 +35,11 @@ pub const FALLBACK_BUDGET: usize = 8192;
 const RENAME_PAIRING: Duration = Duration::from_millis(200);
 /// Directories created in a sibling-detection area are watched this many levels deep.
 const PARENT_AREA_LEVELS: u8 = 1;
+/// Claude Code's session registry is read after this much quiet (REQUIREMENTS.md §22.7)…
+pub const REGISTRY_QUIET: Duration = Duration::from_millis(100);
+/// …and at most this long after the first change of a burst, so a directory written to without
+/// pause is still read at least twice a second.
+pub const REGISTRY_MAX_WAIT: Duration = Duration::from_millis(500);
 
 pub fn read_max_user_watches() -> Option<u64> {
     std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches")
@@ -105,6 +111,10 @@ pub enum Cmd {
     /// Watch exactly these session directories (Claude Code's `projects/` first, then its
     /// `<encoded-dir>` children), non-recursively; others watched for sessions are dropped.
     WatchSessions(Vec<PathBuf>),
+    /// Watch Claude Code's session registry (`<config dir>/sessions`, REQUIREMENTS.md §22.7),
+    /// non-recursively. Sent again while it has no watch (the directory appeared later, or a
+    /// limit refused it): idempotent. A newly added watch is followed by one read.
+    WatchRegistry(PathBuf),
     /// Internal: a walk of a directory created at runtime finished. `rules_out_of_date`: it met
     /// an ignore file that the project's rules do not hold ([`Tree::rules_out_of_date`]).
     Walked {
@@ -141,6 +151,9 @@ pub enum Signal {
     /// Session files changed in these `<encoded-dir>` directories (debounced); Claude Code's
     /// `projects/` directory itself in the list means "every session".
     Sessions(Vec<PathBuf>),
+    /// Claude Code's session registry changed: read it ([`REGISTRY_QUIET`],
+    /// [`REGISTRY_MAX_WAIT`]). Never activity.
+    Registry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +163,8 @@ pub enum Owner {
     Parent(u8),
     /// Claude Code's session directories (`projects/` and its children).
     Sessions,
+    /// Claude Code's session registry (`sessions/`).
+    Registry,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -171,6 +186,8 @@ pub struct MonitorStatus {
     pub pending_projects: usize,
     /// Session directories watched (live session updates; otherwise found at each scan).
     pub session_watches: usize,
+    /// Claude Code's session registry has a watch (live states; otherwise read every 5 s).
+    pub registry_watch: bool,
     /// `.gitignore` / `.git/info/exclude` files not read because of a limit (per file, per
     /// project or across projects), over all projects (their rules do not apply; see
     /// [`tree::MAX_GITIGNORE_BYTES`] and [`tree::MAX_GITIGNORE_PATTERNS_TOTAL`]).
@@ -210,6 +227,11 @@ impl SharedMonitor {
     /// `(monitoring, reason)` of a project; `None` if it is not monitored (ignored, missing, new).
     pub fn of(&self, id: &str) -> Option<(Monitoring, Option<PollReason>)> {
         self.0.lock().ok()?.projects.get(id).copied()
+    }
+
+    /// Whether Claude Code's session registry has a watch (the tracker asks for one otherwise).
+    pub fn registry_watched(&self) -> bool {
+        self.0.lock().is_ok_and(|g| g.registry_watch)
     }
 
     /// The subtrees to poll for a partly watched project; `None`: poll the whole project.
@@ -399,6 +421,10 @@ pub struct Monitor {
     sessions_root: Option<PathBuf>,
     /// Session directories with changes not yet signalled, and when the first one came.
     session_pending: Option<(Instant, HashSet<PathBuf>)>,
+    /// Claude Code's session registry (from the last `WatchRegistry`).
+    registry_dir: Option<PathBuf>,
+    /// A registry change not yet signalled: when the first and the last change of the burst came.
+    registry_pending: Option<(Instant, Instant)>,
 }
 
 impl Monitor {
@@ -447,6 +473,8 @@ impl Monitor {
             dirty: true,
             sessions_root: None,
             session_pending: None,
+            registry_dir: None,
+            registry_pending: None,
         };
         let mut m = m;
         m.publish();
@@ -494,7 +522,11 @@ impl Monitor {
             .session_pending
             .as_ref()
             .map(|(t, _)| *t + self.settings.debounce);
-        [debounce, rename, sessions].into_iter().flatten().min()
+        let registry = self.registry_pending.map(registry_due);
+        [debounce, rename, sessions, registry]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     // ---- commands -------------------------------------------------------------------------------
@@ -516,6 +548,7 @@ impl Monitor {
             Cmd::Retry { id, roots, dirs } => self.retry(&id, &roots, &dirs),
             Cmd::OverflowRecovered => self.recovering = false,
             Cmd::WatchSessions(dirs) => self.watch_sessions(dirs),
+            Cmd::WatchRegistry(dir) => self.watch_registry(dir),
             Cmd::Walked {
                 owner,
                 tree,
@@ -542,6 +575,25 @@ impl Monitor {
             if self.add_watch(d, Owner::Sessions).is_err() {
                 break; // a limit: the rest is found at each reconciliation
             }
+        }
+    }
+
+    /// The registry's watch comes before project watches in the budget (the daemon asks for it
+    /// before the first plan). If it is refused, the tracker's 5 s read is the intake, and it
+    /// asks again.
+    fn watch_registry(&mut self, dir: PathBuf) {
+        if let Some(old) = self.registry_dir.take() {
+            if old != dir && self.watches.get(&old) == Some(&Owner::Registry) {
+                self.drop_watch(&old);
+            }
+        }
+        let had = self.watches.contains_key(&dir);
+        let added =
+            self.add_watch(&dir, Owner::Registry).is_ok() && self.watches.contains_key(&dir);
+        self.registry_dir = Some(dir);
+        if added && !had {
+            // Changes between the tracker's last read and this watch are not lost.
+            self.registry_touched(Instant::now());
         }
     }
 
@@ -800,8 +852,15 @@ impl Monitor {
                         half.to = ev.paths.into_iter().next();
                     }
                     // A watched directory moved itself (`IN_MOVE_SELF`): its parent's watch
-                    // reports the rename, if the parent is watched.
-                    (RenameMode::From, None) => {}
+                    // reports the rename, if the parent is watched. The registry's own watch
+                    // would follow the moved directory: forget it, so a new one is asked for.
+                    (RenameMode::From, None) => {
+                        for p in ev.paths {
+                            if self.registry_dir.as_ref() == Some(&p) {
+                                self.on_change(Change::Removed(p));
+                            }
+                        }
+                    }
                     _ => {
                         for p in ev.paths {
                             if p.exists() {
@@ -922,7 +981,7 @@ impl Monitor {
         if path.to_str().is_none() {
             return; // non-UTF-8 names are never tracked
         }
-        if self.on_session_change(&path, &change) {
+        if self.on_registry_change(&path, &change) || self.on_session_change(&path, &change) {
             return;
         }
         match self.project_of(&path) {
@@ -968,6 +1027,42 @@ impl Monitor {
             .1
             .insert(dir);
         true
+    }
+
+    /// A change of Claude Code's session registry: debounce it into a [`Signal::Registry`].
+    /// `true` if the path is the registry or in it (nothing else may handle it: never activity).
+    /// Only names of registry files count; other entries (Claude Code keeps a marker there that
+    /// viewers refresh) cause no read.
+    fn on_registry_change(&mut self, path: &Path, change: &Change) -> bool {
+        let Some(dir) = self.registry_dir.clone() else {
+            return false;
+        };
+        if path == dir {
+            match change {
+                // Its parent is watched (for another reason) and it appeared: watch it.
+                Change::Created { dir: true, .. } => {
+                    let _ = self.add_watch(&dir, Owner::Registry);
+                }
+                // Removed or moved away: the kernel dropped the watch (or it follows the moved
+                // directory). The tracker asks for a new one when the directory is back.
+                Change::Removed(_) | Change::Created { .. } => self.forget_below(&dir),
+                Change::Modified(_) => {}
+            }
+            self.registry_touched(Instant::now());
+            return true;
+        }
+        if path.parent() != Some(dir.as_path()) {
+            return false;
+        }
+        if path.file_name().and_then(registry::pid_of).is_some() {
+            self.registry_touched(Instant::now());
+        }
+        true
+    }
+
+    fn registry_touched(&mut self, now: Instant) {
+        let first = self.registry_pending.map_or(now, |(first, _)| first);
+        self.registry_pending = Some((first, now));
     }
 
     fn on_project_root(&mut self, id: &str, change: &Change) {
@@ -1172,6 +1267,13 @@ impl Monitor {
                 self.signal(Signal::Sessions(dirs));
             }
         }
+        if self
+            .registry_pending
+            .is_some_and(|p| now >= registry_due(p))
+        {
+            self.registry_pending = None;
+            self.signal(Signal::Registry);
+        }
         let due: Vec<String> = self
             .pending
             .iter()
@@ -1318,6 +1420,10 @@ impl Monitor {
                 .values()
                 .filter(|o| **o == Owner::Sessions)
                 .count(),
+            registry_watch: self
+                .registry_dir
+                .as_ref()
+                .is_some_and(|d| self.watches.contains_key(d)),
             ignore_files_skipped,
             ignore_rules_limited,
             degraded: !has_backend || polled > 0 || self.recovering,
@@ -1337,6 +1443,12 @@ impl Monitor {
         v.sort_by(|a, b| a.0.cmp(&b.0));
         v
     }
+}
+
+/// When a registry burst (first change, last change) is read: [`REGISTRY_QUIET`] after the last
+/// change, but no later than [`REGISTRY_MAX_WAIT`] after the first.
+fn registry_due((first, last): (Instant, Instant)) -> Instant {
+    (last + REGISTRY_QUIET).min(first + REGISTRY_MAX_WAIT)
 }
 
 fn is_dir(p: &Path) -> bool {

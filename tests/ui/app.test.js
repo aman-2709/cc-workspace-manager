@@ -351,17 +351,24 @@ test("Missing only is its own server flag; the commit column shows a dash when t
 
 // ---- v0.2: the session activity indicator (REQUIREMENTS.md §21.8) ------------------------------
 const {
-  approvalLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, LIVE_FILTERS, APPROVAL_NOTE,
+  timedLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
 } = require("../../web/app.js");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const one = (state, extra = {}) => ({ state, sessions: 1, needs_approval: 0, working: 0, waiting: 0, unknown: 0, [state]: 1, since: 1000, needs_approval_since: state === "needs_approval" ? 1000 : null, ...extra });
+const one = (state, extra = {}) => ({
+  state, sessions: 1, needs_approval: 0, needs_input: 0, working: 0, working_background: 0, waiting: 0, unknown: 0, [state]: 1,
+  since: 1000, needs_approval_since: state === "needs_approval" ? 1000 : null, needs_input_since: state === "needs_input" ? 1000 : null,
+  working_background_since: state === "working_background" ? 1000 : null,
+  provenance: "hook", ...extra,
+});
 
 test("each state has its class, its label and a tooltip that names it", () => {
   const want = {
     needs_approval: ["live live--needs-approval", "Needs approval", /needs approval since .*Claude Code does not report an approval/],
+    needs_input: ["live live--needs-input", "Needs your answer", /^Claude Code session: needs your answer since /],
     working: ["live live--working", "Working", /^Claude Code session: working since /],
+    working_background: ["live live--working-background", "Working (background task)", /^Claude Code session: working on a background task since /],
     waiting: ["live live--waiting", "Waiting for input", /^Claude Code session: waiting for input since /],
     unknown: ["live live--unknown", "Session open", /^Claude Code session: state unknown since /],
   };
@@ -374,34 +381,72 @@ test("each state has its class, its label and a tooltip that names it", () => {
   // No open session, or a state this page does not know: nothing.
   assert.strictEqual(liveDescriptor(null, 0), null);
   assert.strictEqual(liveDescriptor({ state: "dancing", sessions: 1 }, 0), null);
-  // Without a time, no "since".
-  assert.strictEqual(liveDescriptor(one("working", { since: null }), 0).title, "Claude Code session: working");
+  // Without a time, no "since"; without a known source, none named.
+  assert.strictEqual(liveDescriptor(one("working", { since: null, provenance: undefined }), 0).title, "Claude Code session: working");
 });
 
-test("Needs approval counts whole minutes from the permission prompt", () => {
-  assert.strictEqual(approvalLabel(1000, 1000), "Needs approval");
-  assert.strictEqual(approvalLabel(1000, 1059), "Needs approval");
-  assert.strictEqual(approvalLabel(1000, 1060), "Needs approval · 1 min");
-  assert.strictEqual(approvalLabel(1000, 1000 + 59 * 60 + 59), "Needs approval · 59 min");
-  assert.strictEqual(approvalLabel(1000, 900), "Needs approval", "a clock behind the server's");
-  assert.strictEqual(approvalLabel(null, 5000), "Needs approval");
-  assert.strictEqual(liveDescriptor(one("needs_approval"), 1000 + 180).label, "Needs approval · 3 min");
+test("the tooltip names where the state comes from; the approval note only with a hook's state", () => {
+  assert.deepStrictEqual(PROVENANCE, {
+    reported: "Reported by Claude Code", hook: "From Claude Code hooks", recorded: "From the session file",
+    process: "The process runs; its state is not known",
+  });
+  for (const [provenance, words] of Object.entries(PROVENANCE)) {
+    const title = liveDescriptor(one("working", { since: null, provenance }), 0).title;
+    assert.strictEqual(title, `Claude Code session: working. ${words}`, provenance);
+  }
+  const approval = (provenance) => liveDescriptor(one("needs_approval", { since: null, provenance }), 1000).title;
+  assert.strictEqual(approval("hook"), `Claude Code session: needs approval. From Claude Code hooks. ${APPROVAL_NOTE}`);
+  assert.strictEqual(approval("reported"), "Claude Code session: needs approval. Reported by Claude Code",
+    "the registry reports an approval: no note");
+  assert.doesNotMatch(liveDescriptor(one("needs_input"), 1000).title, /does not report/, "only needs approval has the note");
+  assert.strictEqual(liveDescriptor(one("waiting", { provenance: "bogus", since: null }), 0).title, "Claude Code session: waiting for input",
+    "an unknown source is not named");
+});
+
+test("Needs approval and Needs your answer count whole minutes, then whole hours, from entering the state", () => {
+  for (const [state, label] of [["needs_approval", "Needs approval"], ["needs_input", "Needs your answer"]]) {
+    assert.strictEqual(timedLabel(state, 1000, 1000), label);
+    assert.strictEqual(timedLabel(state, 1000, 1059), label);
+    assert.strictEqual(timedLabel(state, 1000, 1060), `${label} · 1 min`);
+    assert.strictEqual(timedLabel(state, 1000, 1000 + 59 * 60 + 59), `${label} · 59 min`);
+    assert.strictEqual(timedLabel(state, 1000, 900), label, "a clock behind the server's");
+    assert.strictEqual(timedLabel(state, null, 5000), label);
+    assert.strictEqual(liveDescriptor(one(state), 1000 + 180).label, `${label} · 3 min`);
+    assert.strictEqual(timedLabel(state, 1000, 1000 + 60 * 60 - 1), `${label} · 59 min`);
+    assert.strictEqual(timedLabel(state, 1000, 1000 + 75 * 60), `${label} · 1 h`, "hours from the first full hour");
+    assert.strictEqual(timedLabel(state, 1000, 1000 + 3 * 3600 + 59 * 60), `${label} · 3 h`, "whole hours");
+  }
+  // Each counts from its own time: an answer due since 1000 with an approval field set elsewhere.
+  assert.strictEqual(liveDescriptor(one("needs_input", { needs_approval_since: 0 }), 1000 + 120).label, "Needs your answer · 2 min");
+  assert.strictEqual(liveDescriptor(one("working"), 1000 + 600).label, "Working", "working on a turn: no minutes");
   assert.match(APPROVAL_NOTE, /approved that is still running shows here until it finishes/);
 });
 
 test("several sessions: the counts per state in the tooltip and the accessible name", () => {
-  const live = { state: "needs_approval", sessions: 3, needs_approval: 1, working: 1, waiting: 1, unknown: 0, since: null, needs_approval_since: 500 };
+  const live = { state: "needs_approval", sessions: 3, needs_approval: 1, working: 1, waiting: 1, unknown: 0, since: null, needs_approval_since: 500, provenance: "hook" };
   assert.strictEqual(liveCounts(live), "3 open sessions: 1 needs approval, 1 working, 1 waiting for input");
   const d = liveDescriptor(live, 500 + 120);
   assert.strictEqual(d.label, "Needs approval · 2 min · 3 open");
-  assert.match(d.title, /^3 open sessions: 1 needs approval, 1 working, 1 waiting for input\. Claude Code does not report/);
+  assert.match(d.title, /^3 open sessions: 1 needs approval, 1 working, 1 waiting for input; needs approval since \S.*\. From Claude Code hooks\. Claude Code does not report/,
+    "with several sessions, when the timed state began (the label's minutes may be cut short)");
+  assert.strictEqual(
+    liveCounts({ sessions: 6, needs_approval: 1, needs_input: 1, working: 1, working_background: 1, waiting: 1, unknown: 1 }),
+    "6 open sessions: 1 needs approval, 1 needs your answer, 1 working, 1 working on a background task, 1 waiting for input, 1 state unknown",
+    "most urgent first");
+  assert.strictEqual(liveDescriptor({ state: "needs_input", sessions: 2, needs_input: 2, needs_input_since: 0, provenance: "reported" }, 300).label,
+    "Needs your answer · 5 min · 2 open");
   assert.strictEqual(liveCounts({ sessions: 2, waiting: 1, unknown: 1 }), "2 open sessions: 1 waiting for input, 1 state unknown");
   assert.doesNotMatch(liveDescriptor({ ...live, state: "working", needs_approval: 0, working: 2 }, 0).title, /does not report/);
 });
 
 test("a session's state in the detail panel is a one-session aggregate", () => {
-  assert.deepStrictEqual(sessionLive({ state: "working", since: 7 }), { state: "working", sessions: 1, working: 1, since: 7, needs_approval_since: null });
+  assert.deepStrictEqual(sessionLive({ state: "working", since: 7, provenance: "reported" }),
+    { state: "working", sessions: 1, working: 1, since: 7, provenance: "reported", needs_approval_since: null, needs_input_since: null, working_background_since: null });
   assert.strictEqual(sessionLive({ state: "needs_approval", since: 9 }).needs_approval_since, 9);
+  assert.strictEqual(sessionLive({ state: "needs_input", since: 9 }).needs_input_since, 9);
+  assert.strictEqual(sessionLive({ state: "needs_input", since: 9 }).needs_approval_since, null);
+  assert.match(liveDescriptor(sessionLive({ state: "working_background", since: null, provenance: "reported" }), 0).title,
+    /working on a background task\. Reported by Claude Code$/);
   assert.strictEqual(sessionLive(null), null);
   assert.strictEqual(sessionLive({ state: "?" }), null);
 });
@@ -491,7 +536,11 @@ test("each indicator colour has 4.5:1 contrast; needs approval is far from the d
     ["live-approval", "live-working", "live-waiting", "live-idle"].map((v) => t.chosen[v]),
     "both ways to the dark theme use the same colours");
   assert.match(css, /\.live--waiting \.live-dot \{ background: var\(--live-waiting\); \}/);
-  assert.match(css, /\.live--needs-approval \.live-label \{ color: var\(--live-approval\);/);
+  assert.match(css, /\.live--needs-approval \.live-label, \.live--needs-input \.live-label \{ color: var\(--live-approval\); font-weight: 600; \}/,
+    "needs your answer is the magenta of needs approval");
+  assert.match(css, /\.live--needs-approval \.live-dot, \.live--needs-input \.live-dot \{ background: var\(--live-approval\); \}/);
+  assert.match(css, /\.live--working-background \.live-dot \{ background: var\(--live-working\); \}/,
+    "a background task is the purple of working");
 });
 
 test("the stylesheet pulses only `working`, stops it under reduced motion, and the dot is decorative", () => {
@@ -499,6 +548,7 @@ test("the stylesheet pulses only `working`, stops it under reduced motion, and t
   assert.match(css, /\.live--working \.live-dot \{[^}]*animation: live-pulse 2s ease-in-out infinite/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.live--working \.live-dot \{ animation: none; \}/);
   assert.doesNotMatch(css.replace(/\.live--working \.live-dot \{[^}]*\}/, ""), /live-pulse 2s/, "nothing else pulses");
+  assert.doesNotMatch(css.match(/\.live--working-background \.live-dot \{[^}]*\}/)[0], /animation/, "a background task is steady");
   assert.match(css, /\.live--unknown \.live-dot \{[^}]*border: 2px solid/, "unknown is a hollow ring");
   assert.match(css, /\.col-live \{ width: [0-9.]+rem;/, "the Claude column has a width in rem");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
@@ -663,9 +713,11 @@ test("the live label: the most urgent state, its minutes, and \"· N open\" only
 
 test("the minute counter rebuilds the label with liveLabel, so the count survives it", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  const refresh = js.match(/function refreshApprovalLabels\(\) \{[\s\S]*?\n  \}/)[0];
+  const refresh = js.match(/function refreshTimedLabels\(\) \{[\s\S]*?\n  \}/)[0];
   assert.match(refresh, /liveLabel\(/, "the counter uses the shared function");
-  assert.doesNotMatch(refresh, /approvalLabel\(/, "not the minutes alone (that would drop \"· N open\")");
+  assert.doesNotMatch(refresh, /timedLabel\(/, "not the minutes alone (that would drop \"· N open\")");
+  assert.match(refresh, /\[TIMED_SINCE\[state\]\]: Number\(el\.dataset\.timedSince\)/, "every timed state, each with its own time");
+  assert.match(js, /setInterval\(refreshTimedLabels, /);
   assert.match(refresh, /sessions: Number\(el\.dataset\.open\)/, "with the open count kept on the element");
   assert.match(js, /el\.dataset\.open = String\(live\.sessions \|\| 1\)/);
   // Simulate what the counter computes three minutes later for a project with two open sessions.
@@ -684,7 +736,7 @@ test("session counts say \"recorded\", never \"open\", with the tooltip explaini
   assert.match(js, /title: RECORDED_TIP, text: s\.count/, "the card's second line has the tooltip");
   assert.doesNotMatch(js, /"sessions in projects"|field\("Sessions", /, "the old wording is gone");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
-  assert.match(css, /\.col-live \{ width: 15rem;/, "the Claude column holds \"Needs approval · 59 min · 2 open\"");
+  assert.match(css, /\.col-live \{ width: 15rem;/, "the Claude column holds \"Needs approval · 3 min · 2 open\"; longer labels end in an ellipsis");
 });
 
 // ---- v0.2.1: last activity (REQUIREMENTS.md §5.3/§5.4) ------------------------------------------
@@ -806,4 +858,105 @@ test("uncommitted changes show '—' while any status is unknown, never a mislea
   const some = uncommittedStat({ uncommitted_changes: 2, uncommitted_unknown: 1 });
   assert.strictEqual(some.text, "—");
   assert.strictEqual(some.title, "Not known exactly: at least 2; Git status is unavailable for 1 project.");
+});
+
+test("noOpenSessionsHint: none open with the registry read, else why not and the optional hooks", () => {
+  const { noOpenSessionsHint } = require("../../web/app.js");
+  const narrow = { rule: "narrow" };
+  assert.deepStrictEqual(noOpenSessionsHint({ state: "recognized" }, narrow),
+    { text: "No open Claude Code sessions.", hooks: false });
+  const absent = noOpenSessionsHint({ state: "absent" }, null);
+  assert.match(absent.text, /sessions folder does not exist yet/);
+  assert.strictEqual(absent.hooks, true);
+  // Unreadable: a restart only under the narrow rule (§22.9); otherwise `ccwm status`.
+  const missed = noOpenSessionsHint({ state: "unreadable" }, narrow);
+  assert.match(missed.text, /created again after ccwm started/);
+  assert.match(missed.text, /ccwm restart/);
+  assert.strictEqual(missed.hooks, true);
+  for (const other of [{ rule: "broad" }, { rule: "covered" }, null, undefined]) {
+    const u = noOpenSessionsHint({ state: "unreadable" }, other);
+    assert.match(u.text, /cannot be read \(ccwm status says more\)/, JSON.stringify(other));
+    assert.doesNotMatch(u.text, /restart/);
+    assert.strictEqual(u.hooks, true);
+  }
+  // Not read (no config directory, an older daemon, the status not loaded yet).
+  for (const r of [null, undefined, {}, { state: null }]) {
+    const n = noOpenSessionsHint(r, null);
+    assert.match(n.text, /has not read/, JSON.stringify(r));
+    assert.strictEqual(n.hooks, true);
+  }
+  // Never the old "no session reports yet" wording: hooks are no longer the only source.
+  for (const st of ["recognized", "absent", "unreadable", null]) {
+    assert.doesNotMatch(noOpenSessionsHint({ state: st }, narrow).text, /session reports/i);
+  }
+});
+
+// ---- v0.3.0: table headers never run into each other ------------------------------------------------
+test("table headers wrap within their column instead of overflowing into the next", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+  const th = css.match(/^th \{([^}]*)\}/m);
+  assert.ok(th, "a rule for th");
+  assert.doesNotMatch(th[1], /white-space: nowrap/, "a long header wraps");
+  assert.match(th[1], /overflow-wrap: break-word/, "even a single long word stays in its column");
+  assert.match(th[1], /vertical-align: bottom/, "one- and two-line headers share their last line");
+  assert.match(css, /^th button \{[^}]*text-align: left;/m, "a wrapped sort header stays left-aligned (buttons center)");
+  assert.match(css, /^th, td \{[^}]*\}/m);
+  assert.doesNotMatch(css.match(/^th, td \{([^}]*)\}/m)[1], /nowrap/, "nor through the shared rule");
+  // Below a width, the table scrolls in its wrapper instead of squeezing the data columns.
+  assert.match(css, /^table \{[^}]*min-width: 76\.5rem;[^}]*table-layout: fixed;/m);
+  assert.match(css, /^\.table-wrap \{[^}]*overflow-x: auto;/m, "the wrapper scrolls");
+});
+
+const LIVE_WORDS_RE = { needs_approval: "needs approval", needs_input: "needs your answer", working_background: "working on a background task" };
+
+// ---- v0.3.0: how long a background task has been running ---------------------------------------
+test("Working (background task) counts minutes, then whole hours, from the earliest entry", () => {
+  const label = "Working (background task)";
+  const at = 1000;
+  for (const [after, want] of [
+    [0, label], [59, label], [60, `${label} · 1 min`], [59 * 60 + 59, `${label} · 59 min`],
+    [60 * 60, `${label} · 1 h`], [2 * 3600 - 1, `${label} · 1 h`], [5 * 3600 + 59 * 60, `${label} · 5 h`],
+    [-100, label],
+  ]) assert.strictEqual(timedLabel("working_background", at, at + after), want, `after ${after} s`);
+  assert.strictEqual(timedLabel("working_background", null, at + 7200), label, "no time: no duration");
+  // One session, and with the count (the earliest background task's time, whatever leads).
+  assert.strictEqual(liveDescriptor(one("working_background"), 1000 + 3 * 3600).label, `${label} · 3 h`);
+  assert.strictEqual(liveLabel({ state: "working_background", sessions: 2, working_background_since: at }, at + 90 * 60),
+    `${label} · 1 h · 2 open`);
+  // The detail panel's one-session aggregate carries it too.
+  assert.strictEqual(sessionLive({ state: "working_background", since: 9 }).working_background_since, 9);
+  assert.strictEqual(liveDescriptor(sessionLive({ state: "working_background", since: at }), at + 120).label, `${label} · 2 min`);
+  // Working on a turn is not timed, even with a since.
+  assert.strictEqual(liveLabel({ state: "working", sessions: 1, since: at, working_background_since: at }, at + 7200), "Working");
+  // The counter on the page refreshes it like the urgent states.
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /working_background: "working_background_since"/, "a timed state");
+  assert.strictEqual(liveLabel({ state: "working_background", working_background_since: at, sessions: Number("1") }, at + 3700),
+    `${label} · 1 h`, "what the counter computes from the element's data");
+});
+
+test("a long live label ends in an ellipsis in the table cell and on cards, the tooltip holding the whole state", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+  // The table fits at 1,280 px again (checked in headless Chromium, ARCHITECTURE.md §13q).
+  assert.match(css, /^table \{[^}]*min-width: 76\.5rem;/m);
+  assert.match(css, /^\.col-live \{ width: 15rem;/m);
+  assert.match(css, /^\.live-line \.live, td > \.live \{ max-width: 100%; \}/m, "the indicator never runs past its card or cell");
+  assert.match(css, /^\.live-line \.live-label, td > \.live \.live-label \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; \}/m,
+    "the label shrinks with an ellipsis");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /h\("p", \{ class: "line live-line" \}, live\)/, "the card's live line has the class");
+  assert.match(js, /h\("td", \{\}, liveEl\(p\.live\)\)/, "the table's indicator is a direct child of its cell");
+  assert.match(js, /const el = h\("span", \{ class: d\.cls, title: d\.title \}/, "the tooltip is on the indicator");
+  // Whatever the label says, the tooltip says too: the state, the count, and when a timed state began.
+  for (const [state, key] of [["needs_approval", "needs_approval_since"], ["needs_input", "needs_input_since"], ["working_background", "working_background_since"]]) {
+    const at = 10_000;
+    const one = liveDescriptor({ state, sessions: 1, [state]: 1, since: at, [key]: at, provenance: "reported" }, at + 2 * 3600);
+    assert.match(one.label, / · 2 h$/);
+    assert.match(one.title, new RegExp(`^Claude Code session: ${LIVE_WORDS_RE[state]} since \\S`), state);
+    const two = liveDescriptor({ state, sessions: 2, [state]: 1, waiting: 1, since: null, [key]: at, provenance: "reported" }, at + 59 * 60);
+    assert.match(two.label, / · 59 min · 2 open$/);
+    assert.match(two.title, new RegExp(`^2 open sessions: .*; ${LIVE_WORDS_RE[state]} since \\S`), state);
+  }
+  assert.doesNotMatch(liveDescriptor({ state: "working", sessions: 2, working: 2, since: null, provenance: "reported" }, 0).title, /since/,
+    "an untimed state with several sessions has no start");
 });

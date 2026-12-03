@@ -66,6 +66,8 @@ either); the home directory is used in its canonical form everywhere.
 **Landlock (best effort, reported).** Applied on the main thread while the process is single-threaded
 (verified via `/proc/self/task`, else reported `not_enforced`), then verified from a runtime worker
 thread and a blocking-pool thread. Reads only under the discovery roots, the Claude config directory
+(v0.3: only its `projects/` and `sessions/` when no discovery root contains it and both exist at start;
+`ccwm status` says `covered`, `narrow` or `broad`; see "Your Claude Code credentials" under the residual risks)
 and system paths; writes only under ccwm's directories; TCP `connect` denied and `bind` limited to the
 configured port (ABI ≥ 4); abstract Unix sockets and signals scoped (ABI ≥ 6). The active set is in
 the startup log and `GET /api/v1/service/status` (`sandbox`), including read rules that are `/` or an
@@ -292,7 +294,8 @@ socket). Unlike Git, which gets an empty environment, these two calls inherit th
 the session-IPC variables (they need `PATH` and `HOME`). ccwm sets `DISABLE_AUTOUPDATER`,
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and `DISABLE_TELEMETRY` for these two calls as a best-effort request;
 their effect is Claude Code's, not verified by ccwm. Security acceptance test 5 allows exactly these two `claude`
-invocations. **Without Landlock** (an older kernel, or a report that is not `fully_enforced`) these two calls run
+invocations (it covers the daemon; the one other `claude` call, v0.3's opt-in `ccwm doctor --cross-check`, is
+made by the CLI, see below). **Without Landlock** (an older kernel, or a report that is not `fully_enforced`) these two calls run
 the real `claude` binary without the filesystem and TCP confinement, with your rights; the tests use a fake
 `claude`, so side effects of the real binary (for example on `~/.claude`) are not covered by them, and neither is
 the real binary's behaviour under the seccomp filter: if it needs a socket or a socket pair to print its version,
@@ -310,7 +313,7 @@ written into `config.toml` by hand; the sandbox report then lists it as a broad 
 Saves are serialized from merge to apply, and the page sends only the fields you changed, so a stale Settings tab
 cannot revert a change made elsewhere.
 
-**Session activity indicator (v0.2, opt-in; [docs/session-hooks.md](docs/session-hooks.md)).** `ccwm hook
+**Session activity indicator: hooks (v0.2; an optional fallback from v0.3; [docs/live-sessions.md](docs/live-sessions.md)).** `ccwm hook
 <Event>` runs as you, from the Claude Code hooks you add; it reads the event's JSON from stdin with an allowlist
 (event, session id, working folder, prompt id, `source`, `notification_type`; the prompt, Claude's reply and the
 tool fields are skipped unread), reads no environment variable but `CLAUDE_PID` and those that locate ccwm's
@@ -331,6 +334,24 @@ payload of the indicator holds states, counts and times only (no path, pid, id o
 unchanged. From session files the ingest reads six more top-level fields (`promptId`, `rowSource`,
 `interruptedMessageId`, `toolDenialKind`, `isAbortedMidStream`, `subtype`) to see the ends of a turn no hook
 reports; no message text.
+
+**Session registry (v0.3; REQUIREMENTS.md §22).** The daemon reads the file Claude Code keeps for each running
+process in `<config dir>/sessions/`: only entries named `<digits>.json`, regular files owned by you (no symlink
+followed), at most 64 KiB each and 512 per pass, through an allowlist (pid, session id, working folder, start
+time, kind, entry point, state); names, paths and identifiers in those files are skipped without being decoded.
+It never opens the directory's other entries, never writes anything of Claude Code's and never touches the
+marker files Claude Code keeps there. The files are untrusted input from your own user, like hook reports, but
+with **weaker proof**: a hook report is tied to its Claude Code process by the parent walk, a file only names
+a pid. The daemon accepts a file only if that pid is a live process of your user whose `argv[0]` is Claude
+Code's and that is the process that wrote it (its start time, REQUIREMENTS.md §22.4), so a forged file can at
+most give a wrong state to a real Claude Code process of yours — which a process running as you could affect
+anyway. The state is display only: no decision of ccwm depends on it. The working folder is handled like a hook's
+(resolved, never opened for content, never logged). **`ccwm doctor --cross-check`** (opt-in) is the one `claude`
+call outside the daemon's sandbox: the CLI runs your `claude agents --json` once, with your rights (absolute path,
+10 s, output at most 4 MiB, stdin closed, no session-IPC variables) and prints only counts and the names of the
+fields that differ. `claude agents --json` was **verified on 2.1.334: writes nothing under the config directory** (the
+maintainer's `strace` of the real command, 2026-12-02: it opened the session files for reading, 8 opens, and
+wrote nothing under `~/.claude`); `ccwm doctor --help` says so. A later Claude Code may differ.
 
 **Dependencies.** `cargo-deny` bans HTTP/TLS client and DNS resolver crates (`deny.toml`). Note:
 axum's WebSocket support enables the `connect` feature of `tokio-tungstenite` (a WebSocket *client*
@@ -438,7 +459,18 @@ entry point). ccwm never calls it, it adds no crate to the tree, and Landlock de
   filter, which lets the daemon and its children create no socket at all after startup and is tested on
   its own (`tests/sandbox.rs`).
 
-- **A process of your own user can report false sessions** (v0.2): same-user processes are outside the
+- **Your Claude Code credentials are readable by the daemon in the default setup** (v0.3, stated
+  plainly). With the default discovery root (your home directory), the daemon's read rule covers Claude
+  Code's config directory, `.credentials.json` included: Landlock rules only grant, so a rule for home cannot
+  leave a subdirectory out. (With the config directory outside every root, ccwm grants only its `projects/`
+  and `sessions/`; `ccwm status` shows which case applies.) What bounds it is that the daemon has no way to
+  send it anywhere: once its listeners are bound it can create no socket of any kind (seccomp, with no
+  exception), Landlock denies TCP `connect` and allows `bind` on its own port only, it starts no program but
+  `git` and `claude --version|--help` (which inherit all of that), and its API is loopback-only behind a token,
+  the peer-UID check and Host/Origin checks. Keeping the config directory out under a home root (a rule per
+  child of home) is on the roadmap (REQUIREMENTS.md §18).
+
+- **A process of your own user can report false sessions** (v0.2; v0.3: or write a false registry file): same-user processes are outside the
   threat model, and a child can name itself `claude`. The process walk stops stale or garbage pids and reports
   from outside a Claude Code process tree; it is no defence against a process running as you. At worst the
   indicator shows a wrong state (it is never activity and registers no project).

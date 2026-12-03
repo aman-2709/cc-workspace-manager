@@ -12,7 +12,7 @@ Anthropic.
 3. [Try it once without a service](#3-try-it-once-without-a-service)
 4. [Run it as a user service](#4-run-it-as-a-user-service)
 5. [Open the dashboard and sign in](#5-open-the-dashboard-and-sign-in)
-6. [Turn on the live session indicator](#6-turn-on-the-live-session-indicator)
+6. [Live sessions](#6-live-sessions)
 7. [Everyday use](#7-everyday-use)
 8. [Update to a new version](#8-update-to-a-new-version)
 9. [Uninstall](#9-uninstall)
@@ -26,14 +26,14 @@ Anthropic.
 | **Claude Code** | the sessions ccwm reads (`~/.claude/projects`), the resume command, the live indicator | projects come only from `CLAUDE.md` files; resume commands carry a "`claude` not found" warning |
 | **Git 2.41 or newer** (2.26–2.40: safe mode) | Git status on each project | with Git 2.26–2.40 (e.g. Ubuntu 22.04's 2.34.1), Git status runs in *safe mode*: it shows as "status unavailable" in repositories that define their own filter drivers (e.g. `git lfs install --local`) or have an attributes file of 100 MiB or more; a notice at the top of the dashboard and `ccwm doctor` say so. Older than 2.26, or no Git: no uncommitted changes are shown, and the header shows "—" for them. On a Git that ignores `GIT_NO_LAZY_FETCH` (upstream before 2.45 without the May 2024 fixes; ccwm checks this itself when it starts), partial clones (`git clone --filter=…`) also show "status unavailable" |
 | **systemd user session** | running ccwm as a service | run it in the foreground (`ccwm serve`) |
-| **jq** | the copy-paste commands of [step 6](#6-turn-on-the-live-session-indicator) (adding the hooks to your Claude Code settings) | edit the settings file by hand ([session-hooks.md](session-hooks.md#turn-it-on)) |
+| **jq** | the copy-paste commands of [step 6](#optional-add-claude-code-hooks) (adding the optional hooks to your Claude Code settings) | edit the settings file by hand ([live-sessions.md](live-sessions.md#turn-them-on)) |
 | **Landlock** (Linux 5.13+; 6.7+ for TCP rules, 6.12+ for scoping) | the filesystem and network sandbox | ccwm runs anyway and reports exactly what is active |
 
 Tested on Ubuntu 24.04 (kernel 7.0, systemd 255, Git 2.43) with Claude Code 2.1.332. Nothing else has been
 tested yet.
 
 `ccwm doctor` checks all of this once ccwm is installed: the daemon, systemd, lingering, the port, inotify
-limits, Git, `claude`, Claude Code's session folder, the hooks, file permissions, and the sandbox. It only
+limits, Git, `claude`, Claude Code's session folder and session registry, the hooks, file permissions, and the sandbox. It only
 suggests fixes; it never changes anything.
 
 ## 2. Install
@@ -159,13 +159,16 @@ Expected, roughly:
 
 ```
 systemd: ccwm.service active (enabled)
-ccwm daemon 0.2.2 (commit …) running, port 8765, up 2m
+ccwm daemon 0.3.0 (commit …) running, port 8765, up 2m
   discovery: idle, last scan 2026-11-27 09:00:11, next scan 2026-11-27 09:10:11
   monitoring: inotify, 46 watches (budget 16384), projects: 25 watched, 0 partly watched, 0 polled
-  git: /usr/bin/git 2.43.0 (hardened status: true)
+  git: /usr/bin/git 2.43.0 (status: hardened)
   claude: verified 2.1.332 (Claude Code) (resume supported: true)
-  hooks: no hook event since the daemon started (opt-in: `ccwm hooks print`)
+  open sessions: 1 (1 working)
+  registry: recognized, 1 file(s): 1 accepted; read 2026-11-27 09:01:40
+  hooks (fallback): none received (optional; live state comes from Claude Code's session registry)
   sandbox: fully_enforced (abi 8, filesystem true, network tcp_only, seccomp socket_denied)
+  claude config folder: covered by the discovery root /home/you (readable in full)
   sessions: ok (120 files, 120 indexed; 4 not in a project)
 ```
 
@@ -228,16 +231,35 @@ so anyone who can reach the forwarded port could use a leaked sign-in link or to
 
 To sign out a browser, use **Sign out** in the dashboard. `ccwm auth revoke-all` signs out every browser.
 
-## 6. Turn on the live session indicator
+## 6. Live sessions
 
-The indicator shows, per project, whether a Claude Code session is open there and what it is doing:
-**Needs approval**, **Working**, **Waiting for input**. It is **opt-in**: it needs hooks in your Claude Code
-settings, and **ccwm never reads or edits Claude Code's settings files**. You add the hooks yourself.
+The dashboard shows, per project, whether a Claude Code session is open there and what it is doing:
+**Needs approval**, **Needs your answer**, **Working**, **Working (background task)**, **Waiting for input**,
+or **Session open**. **There is nothing to turn on**: Claude Code keeps a small file per running session in its
+config folder (`~/.claude/sessions/`), and ccwm reads it. Check it with:
+
+```bash
+ccwm status | grep -E 'open sessions|registry'
+```
+
+```
+  open sessions: 1 (1 working)
+  registry: recognized, 1 file(s): 1 accepted; read …
+```
+
+"registry: absent" means Claude Code has not written the folder yet (it does when a session starts). How it
+works, what is checked, and what it cannot see: [live-sessions.md](live-sessions.md).
+
+### Optional: add Claude Code hooks
+
+Hooks are a fallback for sessions the registry does not cover (a Claude Code that writes no registry file).
+With a Claude Code that keeps the registry you can skip this. **ccwm never reads or edits Claude Code's settings
+files**: you add the hooks yourself.
 
 The steps below merge ccwm's hooks into your user settings file (every project) without touching your
 existing hooks or any other setting. They need `jq`. To use the hooks in one project only, use the same
-steps with that project's `.claude/settings.local.json`. How the hooks work, and what they cannot see:
-[session-hooks.md](session-hooks.md).
+steps with that project's `.claude/settings.local.json`. How the hooks work:
+[live-sessions.md](live-sessions.md#hooks-optional).
 
 1. Name the settings file (Claude Code reads `$CLAUDE_CONFIG_DIR` instead of `~/.claude` when it is set):
 
@@ -260,7 +282,7 @@ steps with that project's `.claude/settings.local.json`. How the hooks work, and
    ```
 
    If `jq` reports a parse error, stop here: the file is not plain JSON, and the merge below would fail. Edit
-   it by hand instead ([session-hooks.md](session-hooks.md#turn-it-on) says how).
+   it by hand instead ([live-sessions.md](live-sessions.md#turn-them-on) says how).
 
 4. Save ccwm's hooks to a file:
 
@@ -323,13 +345,13 @@ steps with that project's `.claude/settings.local.json`. How the hooks work, and
    ```
 
    ```
-     hooks: 1 open session(s) (0 needs approval, 1 working, 0 waiting, 0 unknown), last event …
+     hooks (fallback): last event …; 3 received, 0 stale, 0 from session files, refused: none
    ```
 
    The project's card shows **Working**. `ccwm hooks events --follow` shows every event as it arrives, and
    why one was refused, if any.
 
-### Turn it off
+### Remove the hooks
 
 Remove exactly the entries you added (it uses the `ccwm-hooks.json` from step 4; if you no longer have it,
 run `ccwm hooks print > ccwm-hooks.json` again with the same ccwm):
@@ -366,8 +388,8 @@ bring back missing or hidden ones (**Show missing**, **Show hidden**).
 (Claude Code deletes them after 30 days without activity by default), while only the live line under a
 project's name ("Working", or "Working · 2 open" with several) says that a session is open right now.
 
-**See what needs you.** With the indicator on, projects with an open session come first: needs approval,
-then working, then waiting. The toolbar filters **Waiting for me**, **Working** and **Open** show only
+**See what needs you.** Projects with an open session come first: needs approval or your answer, then
+working, then waiting. The toolbar filters **Waiting for me**, **Working** and **Open** show only
 those. Settings → "Show live sessions first" turns the ordering off.
 
 **Cards or table.** Switch with **Cards** / **Table**. A card shows the project's name, its activity
@@ -499,7 +521,7 @@ common:
 | `port 8765 is already in use` (exit code 10) | another program uses the port: pick another in Settings or `config.toml` (`[server] port`), then `ccwm restart`. [Port already in use](troubleshooting.md#port-already-in-use) |
 | No projects, or fewer than expected | projects come from Claude Code sessions and `CLAUDE.md` files; `ccwm status` lists sessions that belong to no project, and why. [No projects appear](troubleshooting.md#no-projects-appear) |
 | The page says "Run `ccwm open`" | the sign-in link is single-use and lives 30 s: run `ccwm open` again, and use `127.0.0.1`, not `localhost`. [Details](troubleshooting.md#the-browser-says-run-ccwm-open) |
-| No dots for open sessions | the indicator is opt-in: add the hooks ([step 6](#6-turn-on-the-live-session-indicator)), start a **new** session, then watch `ccwm hooks events --follow`. [The session activity indicator shows nothing](troubleshooting.md#the-session-activity-indicator-shows-nothing) |
+| No dots for open sessions | `ccwm status` should show "registry: recognized" ([step 6](#6-live-sessions)). [Live sessions show nothing](troubleshooting.md#live-sessions-show-nothing) |
 | Projects "polled" or a DEGRADED banner | inotify limits reached (shared with editors and IDEs); raising them needs an administrator. [inotify limits](troubleshooting.md#inotify-limits) |
 
 Everything else: [troubleshooting.md](troubleshooting.md).

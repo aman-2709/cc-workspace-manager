@@ -3,6 +3,107 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — unreleased
+
+The live session indicator reads Claude Code's own session registry first (REQUIREMENTS.md §22): it needs no
+setup, and hooks become an optional fallback. Tested on the same environment as 0.2.2 (Linux x86_64, Ubuntu
+24.04, kernel 7.0, systemd 255, Git 2.43.0); the registry's format was verified with Claude Code 2.1.332 on the
+maintainer's machine with a structure-only inspector (unchanged in 2.1.334), and the tests use synthetic registry
+files and fake Claude Code processes. **Verified on 2.1.335** on the maintainer's machine, without hooks: an
+approval turns to Working at once, Needs your answer, Esc, a ccwm restart restoring every state, "· 2 open",
+suspend and resume.
+
+### Added
+- **Live session states without hooks.** Each running Claude Code process keeps
+  `<config folder>/sessions/<pid>.json` with its current state; ccwm watches that folder (100 ms of quiet, at
+  most 500 ms while it keeps changing; also read every 5 s) and shows each state as Claude Code reports it.
+  After a ccwm restart every open session shows its state at once. Only an allowlist of fields is read (pid,
+  session id, working folder, start times, kind, entry point, status, what it waits for); names, paths and
+  identifiers are skipped undecoded, other entries of the folder are never opened, and a file counts only when
+  its process runs, is yours, is Claude Code and is the process that wrote it (the start time it records must
+  match; a file left by a crash or naming a reused pid shows nothing). ([docs/live-sessions.md](docs/live-sessions.md))
+- **Two new states:** **Needs your answer** (magenta, with minutes, in "Waiting for me": Claude asked you
+  something) and **Working (background task)** (purple, steady, in "Working": the turn ended, a background task
+  still runs), with how long it has run: "· N min", from the first hour "· N h".
+- **Hours after the first hour** on "Needs approval" and "Needs your answer" too ("Needs approval · 2 h"; was
+  "· 120 min"). With several open sessions the tooltip also says when the state began.
+- **Where a state comes from**, in its tooltip: "Reported by Claude Code" (the registry), "From Claude Code
+  hooks", "From the session file", or "The process runs; its state is not known". The API's `live` objects
+  carry it as `provenance`, with the new counts `needs_input` and `working_background` and, on projects,
+  `working_background_since`.
+- **`ccwm status`** has a registry line (recognized / absent / unreadable, files accepted and refused by reason,
+  values this ccwm does not know, other entries) and a "claude config folder" line (which read rule applies);
+  the hooks line is now "hooks (fallback)", and with no hook event it says hooks are optional and, by the
+  registry's state, where live state comes from (`ccwm doctor` the same; it no longer calls the indicator
+  opt-in). `/api/v1/service/status` has a `registry` object.
+- **`ccwm doctor`** reports the registry and the config folder's read rule (a warning, with `ccwm restart` as the
+  fix, when the sessions folder was created again after the start).
+- **`ccwm doctor --cross-check`** (opt-in): runs your own `claude agents --json` once, from the command line
+  and outside the daemon's sandbox (10 s, 4 MiB), and compares it with what the daemon read; it prints counts and
+  the names of the fields that differ per pid, never a folder, a name or a session id. Whether
+  `claude agents --json`: verified on 2.1.334: writes nothing under the config directory.
+- When the "Open" filter shows nothing, the page says why: no open session ("No open Claude Code sessions."), or
+  the registry is absent or unreadable (with the restart hint where it applies), and names the hooks as optional.
+
+### Changed
+- **The registry wins over hooks** for a process that has a registry file; hooks (and the session-file facts)
+  apply only to processes without one. Without either, a running Claude Code process shows "Session open".
+  Nothing times out.
+- **Open sessions are tracked per Claude Code process** (database migration 8): a second terminal on the same
+  session is a record of its own ("· 2 open"), each ends only its own, and an event of another session from the
+  same process moves the process to it. "· N open" counts processes. Only processes known from hooks are kept
+  in the database; the registry is read again at start.
+- **Limits by kind:** 256 interactive and, apart from them, 64 non-interactive Claude Code processes (was 256
+  sessions of either kind), so a fan-out of `claude -p` runs never keeps an interactive session out; the
+  overflow is counted by kind in `ccwm status` and `ccwm doctor`.
+- **Claude Code's config folder outside the discovery roots** (a `CLAUDE_CONFIG_DIR` elsewhere, or other
+  roots) is no longer readable in full: the daemon reads only its `projects` and `sessions` folders when both
+  exist at start ("narrow"), the whole folder otherwise ("broad"); under the default home root nothing changes
+  ("covered"). A `sessions` folder deleted and created again while ccwm runs is then unreadable until a restart (Claude Code keeps the folder when no session runs: verified on 2.1.335),
+  and `ccwm status`, `ccwm doctor` and the dashboard say so.
+- **Session files rewritten in place are read again from the start** (database migration 7): each checkpoint
+  keeps a hash of the bytes before its offset, and a file replaced or truncated during a read is read again.
+- The live session docs moved to [docs/live-sessions.md](docs/live-sessions.md) (`docs/session-hooks.md` points
+  there). The release archive no longer ships `docs/plans/` (development plans).
+
+### Fixed
+- **Table headers no longer run into each other** ("Latest commit" over "Latest session" in a window about
+  1,400 px wide): a header longer than its column wraps onto a second line, and below about 1,220 px the table
+  scrolls sideways instead of squeezing its columns until not even one word of a header fits.
+- **Long live labels no longer run out of their place**: in the table's Claude column ("Needs your answer ·
+  59 min · 2 open" ran into the Path column) and on the narrowest cards a long label ends in "…"; the tooltip
+  holds the whole state.
+
+### Known limits
+- A Claude Code in another PID namespace (a container) is not found; a registry file from one is stopped only by
+  the user, process-name and start-time checks.
+- A start time recorded without `procStart` is checked against the wall clock (2 s margin; counted in
+  `ccwm doctor`): a clock step forward of more than 2 s after a session started would refuse that session.
+- In the default "covered" case the daemon can read everything in Claude Code's config folder, credentials
+  included; what keeps it there is that the daemon cannot send anything anywhere (SECURITY.md).
+- Sessions known from hooks only keep the limits of 0.2 (an approval is not reported, nor one inside a
+  subagent).
+
+### Upgrading and going back
+- **The database schema changes** (migrations 7 and 8: a hash in each session checkpoint; open sessions kept
+  per Claude Code process). A 0.2.x ccwm started on a database that 0.3.0 has opened **refuses to start**:
+  it exits with status 1 and `database schema version 8 is newer than this ccwm supports (6); refusing to
+  open it`, and changes nothing in the database (verified with a 0.2.2 build). As a systemd service it is
+  restarted until the start limit (10 starts in 10 minutes) and then shows as `failed` in
+  `ccwm status` and `systemctl --user status ccwm`. To go back to 0.2.x, restore a copy of
+  `~/.local/share/ccwm/ccwm.db` taken before the upgrade, or move that file away and let 0.2.x start with a
+  fresh database (projects are found again; hidden projects and settings in `config.toml` are kept).
+- **A future downgrade fails once.** From 0.3.0 on, ccwm exits with code **12** when its database comes from a
+  newer ccwm, and the systemd unit lists 12 in `RestartPreventExitStatus=` next to 10 and 11, so the service is
+  not restarted over and over. `scripts/install.sh` writes the new unit; after upgrading another way, run
+  `ccwm service install`.
+
+### Not run
+- CI on the last steps, a release build, the release workflow, and the check on the maintainer's machine with a
+  real Claude Code (the step 0 sequence against ccwm, and a suspend and resume) — the maintainer's steps. The
+  real `claude` was not run by the tests: `claude agents --json` (the cross-check) and Claude Code's handling of
+  an empty `sessions` folder were not traced.
+
 ## [0.2.2] — unreleased
 
 Fixes found testing 0.2.1 on a second machine with an older Git (Ubuntu 22.04, Git 2.34.1), where every

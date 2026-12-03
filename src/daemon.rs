@@ -128,9 +128,13 @@ pub fn serve(args: &ServeArgs) -> Result<()> {
         state: canon(&dirs.state),
         runtime: canon(&dirs.runtime),
     };
+    let canonical_roots: Vec<PathBuf> = roots.iter().map(|r| canon(r)).collect();
+    // How much of Claude Code's config directory the daemon may read (REQUIREMENTS.md §22.9).
+    let config_access = sandbox::ConfigDirAccess::decide(&canonical_roots, &canon(&session_dir));
     let policy = sandbox::daemon_policy(
-        &roots.iter().map(|r| canon(r)).collect::<Vec<_>>(),
+        &canonical_roots,
         &canon(&session_dir),
+        &config_access,
         &canonical_dirs,
         config.server.port,
     );
@@ -150,6 +154,7 @@ pub fn serve(args: &ServeArgs) -> Result<()> {
     let mut report =
         sandbox::apply(&policy).unwrap_or_else(|e| SandboxReport::disabled(e.to_string()));
     report.flag_broad_reads(&policy.read, &canon(&home));
+    report.record_config_dir(config_access);
 
     // Only now (single-threaded so far) start the runtime and everything that spawns threads.
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -385,17 +390,28 @@ async fn run(p: Prepared) -> Result<()> {
     );
 
     // v0.2: the activity indicator's open sessions, restored before the socket accepts events.
-    let presence = Arc::new(crate::presence::Presence::new(
-        crate::presence::proc::ProcFs::default(),
-        uid,
-        std::process::id(),
-        Arc::clone(&writer),
-        Arc::clone(&clock),
-        notifier.clone(),
-    ));
+    // v0.3: Claude Code's session registry is read first (REQUIREMENTS.md §21.7, §22.7): what
+    // it reports is known at once, and only processes it does not know are restored as unknown.
+    let presence = Arc::new(
+        crate::presence::Presence::new(
+            crate::presence::proc::ProcFs::default(),
+            uid,
+            std::process::id(),
+            Arc::clone(&writer),
+            Arc::clone(&clock),
+            notifier.clone(),
+        )
+        .with_registry(&canonical_session_dir, uid),
+    );
     presence.set_show_noninteractive(file_config.indicator.show_noninteractive);
     presence.set_live_first(file_config.indicator.live_first);
     tracker.set_presence(Arc::clone(&presence));
+    {
+        let p = Arc::clone(&presence);
+        if let Err(e) = tokio::task::spawn_blocking(move || p.refresh_registry()).await {
+            tracing::warn!(error = %e, "cannot read Claude Code's session registry");
+        }
+    }
     match presence.restore(&reader).await {
         Ok((0, 0)) => {}
         Ok((restored, dropped)) => {
@@ -447,6 +463,9 @@ async fn run(p: Prepared) -> Result<()> {
         "listening on http://127.0.0.1:{port} (run `ccwm open` to sign in)"
     );
 
+    // The registry's watch first in the budget (REQUIREMENTS.md §22.7): queued before the
+    // monitor runs and before the first plan.
+    tracker.watch_registry().await;
     let (stop_tx, stop_rx) = watch::channel(false);
     let ipc = tokio::spawn(crate::ipc::server::serve(
         socket,
@@ -459,7 +478,7 @@ async fn run(p: Prepared) -> Result<()> {
         tokio::spawn(Arc::clone(&tracker).run_reconciler(stop_rx.clone())),
         tokio::spawn(Arc::clone(&tracker).run_signals(signals_rx, stop_rx.clone())),
         tokio::spawn(Arc::clone(&service).run_publisher(changes, stop_rx.clone())),
-        tokio::spawn(Arc::clone(&presence).run_sweeper(stop_rx.clone())),
+        tokio::spawn(Arc::clone(&tracker).run_registry(stop_rx.clone())),
     ];
 
     let purge = {

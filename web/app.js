@@ -172,29 +172,53 @@ function buildQuery(state, limit, cursor, privacy) {
 // The server sends states, counts and times only (the same in privacy mode); the dot is
 // decorative, the label is text, and the tooltip gives the details.
 
-const LIVE_LABEL = { needs_approval: "Needs approval", working: "Working", waiting: "Waiting for input", unknown: "Session open" };
-const LIVE_WORDS = { needs_approval: "needs approval", working: "working", waiting: "waiting for input", unknown: "state unknown" };
-const LIVE_CLASS = { needs_approval: "needs-approval", working: "working", waiting: "waiting", unknown: "unknown" };
+// Most urgent first (§22.6): the order of the counts in a tooltip.
+const LIVE_LABEL = {
+  needs_approval: "Needs approval", needs_input: "Needs your answer", working: "Working",
+  working_background: "Working (background task)", waiting: "Waiting for input", unknown: "Session open",
+};
+const LIVE_WORDS = {
+  needs_approval: "needs approval", needs_input: "needs your answer", working: "working",
+  working_background: "working on a background task", waiting: "waiting for input", unknown: "state unknown",
+};
+const LIVE_CLASS = {
+  needs_approval: "needs-approval", needs_input: "needs-input", working: "working",
+  working_background: "working-background", waiting: "waiting", unknown: "unknown",
+};
+// The states whose label counts the time since the earliest entry into them (§21.8, §22.5): the
+// field of the aggregate that holds it. Minutes, then whole hours.
+const TIMED_SINCE = {
+  needs_approval: "needs_approval_since", needs_input: "needs_input_since", working_background: "working_background_since",
+};
+// Where a state comes from (§22.5), named in the tooltip.
+const PROVENANCE = {
+  reported: "Reported by Claude Code", hook: "From Claude Code hooks", recorded: "From the session file",
+  process: "The process runs; its state is not known",
+};
+// Only hooks miss an approval (the registry reports it): shown only with a hook's state.
 const APPROVAL_NOTE = "Claude Code does not report an approval: a tool you approved that is still running shows here until it finishes.";
 // The toolbar filters: the `live` query value and the button's text.
 const LIVE_FILTERS = [["waiting", "Waiting for me"], ["working", "Working"], ["open", "Open"]];
 const LIVE_STATS = { waiting: "waiting_for_me", working: "working", open: "open" };
 
-// "Needs approval", and from the first full minute since `since` "Needs approval · N min".
-function approvalLabel(since, now) {
+// A timed state's label ("Needs approval", "Needs your answer", "Working (background task)"), and
+// from the first full minute since `since` "… · N min", from the first full hour "… · N h".
+function timedLabel(state, since, now) {
   const m = typeof since === "number" ? Math.floor(Math.max(0, now - since) / 60) : 0;
-  return m >= 1 ? `${LIVE_LABEL.needs_approval} · ${m} min` : LIVE_LABEL.needs_approval;
+  if (m < 1) return LIVE_LABEL[state];
+  return `${LIVE_LABEL[state]} · ${m >= 60 ? `${Math.floor(m / 60)} h` : `${m} min`}`;
 }
 
-// The visible label of a project's (or one session's) indicator: the most urgent state; for
-// "needs approval", from the first full minute, "· N min"; with more than one open session,
+// The visible label of a project's (or one session's) indicator: the most urgent state; for a
+// timed state, from the first full minute, "· N min" (or "· N h"); with more than one open session,
 // "· N open" ("Working · 2 open", "Needs approval · 3 min · 2 open"). The only place a label is
 // built: the first render and the minute counter both call it.
 // With the state unknown and several sessions open, the count is the label: "2 sessions open"
 // (not "Session open · 2 open").
 function liveLabel(live, now) {
   if (live.state === "unknown" && live.sessions > 1) return `${live.sessions} sessions open`;
-  const base = live.state === "needs_approval" ? approvalLabel(live.needs_approval_since, now) : LIVE_LABEL[live.state];
+  const since = TIMED_SINCE[live.state];
+  const base = since ? timedLabel(live.state, live[since], now) : LIVE_LABEL[live.state];
   return live.sessions > 1 ? `${base} · ${live.sessions} open` : base;
 }
 
@@ -205,20 +229,29 @@ function liveCounts(live) {
 }
 
 // What a project's (or one session's) indicator shows: its classes, its visible label and the
-// text of its tooltip and accessible name. `null` without an open session to show.
+// text of its tooltip and accessible name: the state (or the counts, and when a timed state began),
+// where the state comes from, and with a hook's "needs approval" what hooks cannot see. `null`
+// without an open session. The tooltip holds everything the label says, so a label cut short
+// ("…" in a narrow cell or card) loses nothing.
 function liveDescriptor(live, now) {
   if (!live || !LIVE_LABEL[live.state]) return null;
-  const approval = live.state === "needs_approval";
   const label = liveLabel(live, now);
-  const since = typeof live.since === "number" ? ` since ${new Date(live.since * 1000).toLocaleTimeString()}` : "";
-  const detail = live.sessions > 1 ? liveCounts(live) : `Claude Code session: ${LIVE_WORDS[live.state]}${since}`;
-  return { cls: `live live--${LIVE_CLASS[live.state]}`, label, title: approval ? `${detail}. ${APPROVAL_NOTE}` : detail };
+  const clock = (t) => new Date(t * 1000).toLocaleTimeString();
+  const since = typeof live.since === "number" ? ` since ${clock(live.since)}` : "";
+  const timed = live[TIMED_SINCE[live.state]];
+  const began = typeof timed === "number" ? `; ${LIVE_WORDS[live.state]} since ${clock(timed)}` : "";
+  const notes = [live.sessions > 1 ? `${liveCounts(live)}${began}` : `Claude Code session: ${LIVE_WORDS[live.state]}${since}`];
+  if (PROVENANCE[live.provenance]) notes.push(PROVENANCE[live.provenance]);
+  if (live.state === "needs_approval" && live.provenance === "hook") notes.push(APPROVAL_NOTE);
+  return { cls: `live live--${LIVE_CLASS[live.state]}`, label, title: notes.join(". ") };
 }
 
 // One session's state (the detail panel) as a one-session aggregate.
 function sessionLive(s) {
   if (!s || !LIVE_LABEL[s.state]) return null;
-  return { state: s.state, sessions: 1, [s.state]: 1, since: s.since, needs_approval_since: s.state === "needs_approval" ? s.since : null };
+  const live = { state: s.state, sessions: 1, [s.state]: 1, since: s.since, provenance: s.provenance };
+  for (const [state, key] of Object.entries(TIMED_SINCE)) live[key] = s.state === state ? s.since : null;
+  return live;
 }
 
 // A toolbar filter's text, with its count when the summary has one.
@@ -227,6 +260,28 @@ function liveFilterLabel(value, stats) {
   if (!f) return "";
   const n = stats && stats.live && stats.live[LIVE_STATS[value]];
   return typeof n === "number" ? `${f[1]} (${n})` : f[1];
+}
+
+// The "no open session" state of a live filter (REQUIREMENTS.md §22.10), from the service
+// status's `registry` and `sandbox.config_dir`: `{ text, hooks }`, where `hooks` asks for the
+// optional-hooks sentence. Registry recognized: there is simply none open. Absent or unreadable
+// (or not read): the indicator lacks its first source, so say so and offer hooks.
+function noOpenSessionsHint(registry, configDir) {
+  const state = registry && registry.state;
+  if (state === "recognized") return { text: "No open Claude Code sessions.", hooks: false };
+  if (state === "unreadable") {
+    const restart = configDir && configDir.rule === "narrow";
+    return {
+      text: restart
+        ? "Claude Code's sessions folder was created again after ccwm started and cannot be read until ccwm restarts (ccwm restart)."
+        : "Claude Code's sessions folder cannot be read (ccwm status says more).",
+      hooks: true,
+    };
+  }
+  if (state === "absent") {
+    return { text: "Claude Code's sessions folder does not exist yet: Claude Code creates it when a session starts.", hooks: true };
+  }
+  return { text: "ccwm has not read Claude Code's sessions folder.", hooks: true };
 }
 
 // `?privacy=1` for the detail and status endpoints.
@@ -628,7 +683,7 @@ if (typeof module !== "undefined") {
     plural, describeUnreadable, degradedSummary, truncatePath, calendarDaysAgo,
     withServerDefaults, privacySuffix, sessionParts, sessionSummary, resumeWarningText, durationText, promptStateText,
     describeScope, settingsPatch, changedSettings, restartNote, commitText,
-    approvalLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, LIVE_FILTERS, APPROVAL_NOTE,
+    timedLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, noOpenSessionsHint, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
     changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
@@ -670,6 +725,8 @@ function startApp() {
   let status = null;
   let monitoring = null;
   let gitStatus = null; // the service status's `git` (the Git notice)
+  let registryStatus = null; // the service status's `registry` (the "no open session" hint)
+  let configDirAccess = null; // the service status's `sandbox.config_dir` (same)
   let rotating = null;
   let ws = null;
   let wsAttempt = 0;
@@ -1041,20 +1098,24 @@ function startApp() {
       h("span", { class: "live-dot", "aria-hidden": "true" }),
       h("span", { class: "live-label", text: d.label }),
       h("span", { class: "sr-only", text: `. ${d.title}` }));
-    if (live.state === "needs_approval" && typeof live.needs_approval_since === "number") {
-      el.dataset.approvalSince = String(live.needs_approval_since);
+    const since = TIMED_SINCE[live.state];
+    if (since && typeof live[since] === "number") {
+      el.dataset.state = live.state;
+      el.dataset.timedSince = String(live[since]);
       el.dataset.open = String(live.sessions || 1);
     }
     return el;
   }
 
-  // "Needs approval · N min" counts up without a reload; built by `liveLabel`, like the first
-  // render, so it keeps its "· N open".
-  function refreshApprovalLabels() {
-    for (const el of document.querySelectorAll(".live[data-approval-since]")) {
+  // "Needs approval · N min", "Needs your answer · N min" and "Working (background task) · N min"
+  // (· N h) count up without a reload; built by `liveLabel`, like the first render, so they keep
+  // their "· N open".
+  function refreshTimedLabels() {
+    for (const el of document.querySelectorAll(".live[data-timed-since]")) {
       const label = el.querySelector(".live-label");
-      if (!label) continue;
-      const live = { state: "needs_approval", needs_approval_since: Number(el.dataset.approvalSince), sessions: Number(el.dataset.open) };
+      const state = el.dataset.state;
+      if (!label || !TIMED_SINCE[state]) continue;
+      const live = { state, [TIMED_SINCE[state]]: Number(el.dataset.timedSince), sessions: Number(el.dataset.open) };
       label.textContent = liveLabel(live, now());
     }
   }
@@ -1272,14 +1333,23 @@ function startApp() {
     syncLiveFilters();
   }
 
+  // An empty list under a live filter with no session open: the "no open session" state.
+  function noOpenSessionsShown() {
+    return Boolean(state.live && stats && stats.live && stats.live.open === 0);
+  }
+
   function emptyState() {
     const scanning = status && status.phase === "scanning";
     const filtered = (state.q || "").trim() || state.activity !== "all" || state.dirty || state.sessions || state.live;
-    if (state.live && stats && stats.live && stats.live.open === 0) {
-      // Nothing reports yet: the indicator is opt-in (Claude Code hooks the user adds).
-      return h("section", { class: "state" }, h("h2", { text: "No open Claude Code session" }),
-        h("p", {}, "No session reports yet: ", h("code", { text: "ccwm hooks print" }),
-          " prints the Claude Code hooks that send them (you add them to your Claude Code settings)."));
+    if (noOpenSessionsShown()) {
+      const hint = noOpenSessionsHint(registryStatus, configDirAccess);
+      const section = h("section", { class: "state" }, h("h2", { text: "No open Claude Code session" }),
+        h("p", { text: hint.text }));
+      if (hint.hooks) {
+        section.append(h("p", {}, "Hooks are optional: ", h("code", { text: "ccwm hooks print" }),
+          " prints Claude Code hooks that report sessions too (you add them to your Claude Code settings)."));
+      }
+      return section;
     }
     if (filtered) {
       return h("section", { class: "state" }, h("h2", { text: "No projects match" }),
@@ -1374,7 +1444,10 @@ function startApp() {
       const svc = await api(`/service/status${privacySuffix(priv())}`);
       monitoring = svc.monitoring;
       gitStatus = svc.git;
+      registryStatus = svc.registry || null;
+      configDirAccess = (svc.sandbox && svc.sandbox.config_dir) || null;
       renderBanners();
+      if (page === "projects" && ui && items.length === 0 && noOpenSessionsShown()) renderContent(); // its hint
     } catch (_) { /* the socket or the next reload reports problems */ }
   }
 
@@ -1475,7 +1548,7 @@ function startApp() {
     clearInterval(rotationTimer);
     rotationTimer = setInterval(() => { ensureFreshToken(); }, ROTATION_CHECK_MS);
     clearInterval(liveTimer);
-    liveTimer = setInterval(refreshApprovalLabels, 30 * 1000);
+    liveTimer = setInterval(refreshTimedLabels, 30 * 1000);
   }
 
   async function setIgnored(p, ignored) {

@@ -160,6 +160,9 @@ pub struct SandboxReport {
     pub daemon_probes: DaemonProbes,
     /// Read rules that are `/` or an ancestor of the home directory (read confinement is weak).
     pub broad_read_rules: Vec<String>,
+    /// How much of Claude Code's config directory the daemon may read (REQUIREMENTS.md §22.9);
+    /// `None` while filesystem access is not confined (then it may read everything).
+    pub config_dir: Option<ConfigDirAccess>,
     /// Kinds of access that are not confined.
     pub unconfined: Vec<&'static str>,
     /// Kinds of access whose protection was applied but whose probe failed for an unexpected
@@ -186,6 +189,7 @@ impl SandboxReport {
             seccomp: SECCOMP_INACTIVE,
             daemon_probes: DaemonProbes::default(),
             broad_read_rules: Vec::new(),
+            config_dir: None,
             unconfined: Vec::new(),
             unverified: Vec::new(),
             notes: vec![reason.into()],
@@ -237,6 +241,7 @@ impl SandboxReport {
     fn downgrade(&mut self, note: String) {
         self.status = "not_enforced";
         self.filesystem = false;
+        self.config_dir = None;
         self.network = "none";
         self.abstract_unix_socket = false;
         self.signal = false;
@@ -252,7 +257,10 @@ impl SandboxReport {
     fn unverify(&mut self, kinds: &[&'static str], note: String) {
         for kind in kinds {
             match *kind {
-                "filesystem" => self.filesystem = false,
+                "filesystem" => {
+                    self.filesystem = false;
+                    self.config_dir = None;
+                }
                 "tcp" => self.network = UNVERIFIED,
                 "abstract_unix_socket" => self.abstract_unix_socket = false,
                 "signal" => self.signal = false,
@@ -373,6 +381,11 @@ impl SandboxReport {
     }
 
     /// Note read rules that make read confinement meaningless or weak (M1.1, finding M2).
+    /// The config directory's read rule, claimed only while filesystem access is confined.
+    pub fn record_config_dir(&mut self, access: ConfigDirAccess) {
+        self.config_dir = self.filesystem.then_some(access);
+    }
+
     pub fn flag_broad_reads(&mut self, read: &[PathBuf], home: &Path) {
         let broad = broad_read_rules(read, home);
         if broad.is_empty() {
@@ -525,6 +538,7 @@ pub fn report_from(
         seccomp: SECCOMP_INACTIVE,
         daemon_probes: DaemonProbes::default(),
         broad_read_rules: Vec::new(),
+        config_dir: None,
         unconfined: Vec::new(),
         unverified: Vec::new(),
         notes: Vec::new(),
@@ -562,15 +576,71 @@ pub fn report_from(
 
 /// The allow-list for the daemon (§11.5). The config file is read before the sandbox is applied,
 /// so its directory is deliberately **not** granted.
+/// How much of Claude Code's config directory the daemon may read (REQUIREMENTS.md §22.9),
+/// decided at start, before the sandbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "rule", rename_all = "snake_case")]
+pub enum ConfigDirAccess {
+    /// A discovery root holds it (the default home root does): no rule of its own, and the
+    /// daemon may read all of it — `.credentials.json` included (SECURITY.md).
+    Covered { root: PathBuf },
+    /// Only its `projects/` and `sessions/`, the directories that existed at start: one created
+    /// again later cannot be read until ccwm restarts.
+    Narrow,
+    /// The whole directory (`projects/` or `sessions/` did not exist at start).
+    Broad,
+}
+
+/// The sub-directories of the config directory the daemon reads (sessions, the registry).
+const CONFIG_DIR_READS: [&str; 2] = [
+    crate::claude::locate::PROJECTS_DIR,
+    crate::claude::registry::DIR,
+];
+
+impl ConfigDirAccess {
+    /// `roots` and `config_dir` canonical. Covered by the most specific root that holds the
+    /// directory; narrow when both of its read sub-directories are real directories (a symlink
+    /// is not: the readers never follow one); broad otherwise.
+    pub fn decide(roots: &[PathBuf], config_dir: &Path) -> Self {
+        if let Some(root) = roots
+            .iter()
+            .filter(|r| config_dir.starts_with(r))
+            .max_by_key(|r| r.as_os_str().len())
+        {
+            return Self::Covered { root: root.clone() };
+        }
+        let real_dir =
+            |name: &str| std::fs::symlink_metadata(config_dir.join(name)).is_ok_and(|m| m.is_dir());
+        if CONFIG_DIR_READS.iter().all(|n| real_dir(n)) {
+            Self::Narrow
+        } else {
+            Self::Broad
+        }
+    }
+
+    /// The read rules it needs beyond the roots.
+    fn rules(&self, config_dir: &Path) -> Vec<PathBuf> {
+        match self {
+            Self::Covered { .. } => Vec::new(),
+            Self::Narrow => CONFIG_DIR_READS
+                .iter()
+                .map(|n| config_dir.join(n))
+                .collect(),
+            Self::Broad => vec![config_dir.to_path_buf()],
+        }
+    }
+}
+
 pub fn daemon_policy(
     roots: &[PathBuf],
     session_dir: &Path,
+    access: &ConfigDirAccess,
     dirs: &crate::paths::Dirs,
     tcp_port: u16,
 ) -> Policy {
     let mut read: Vec<PathBuf> = SYSTEM_READ_PATHS.iter().map(PathBuf::from).collect();
     read.extend(roots.iter().cloned());
-    read.push(session_dir.to_path_buf());
+    read.extend(access.rules(session_dir));
     Policy {
         read,
         read_write: dirs.created().iter().map(|p| p.to_path_buf()).collect(),
@@ -956,21 +1026,114 @@ mod tests {
     }
 
     #[test]
+    fn the_config_dir_rule_is_decided_from_the_roots_and_what_exists() {
+        let t = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(t.path()).unwrap();
+        let config = base.join("home/.claude");
+        std::fs::create_dir_all(&config).unwrap();
+        let decide = |roots: &[PathBuf]| ConfigDirAccess::decide(roots, &config);
+        let home = base.join("home");
+        // A root that holds it covers it, the most specific one; the directory itself counts.
+        assert_eq!(
+            decide(&[base.clone(), home.clone(), base.join("other")]),
+            ConfigDirAccess::Covered { root: home.clone() }
+        );
+        assert_eq!(
+            decide(std::slice::from_ref(&config)),
+            ConfigDirAccess::Covered {
+                root: config.clone()
+            }
+        );
+        // Prefix by component, never by string: `hom` and `home/.cla` do not hold `home/.claude`.
+        let roots = [base.join("hom"), base.join("home/.cla")];
+        assert_eq!(decide(&roots), ConfigDirAccess::Broad);
+        // Not covered: narrow only when both `projects/` and `sessions/` are real directories.
+        assert_eq!(decide(&[]), ConfigDirAccess::Broad, "neither exists");
+        std::fs::create_dir(config.join("projects")).unwrap();
+        assert_eq!(decide(&[]), ConfigDirAccess::Broad, "no sessions/");
+        std::fs::write(config.join("sessions"), b"").unwrap();
+        assert_eq!(decide(&[]), ConfigDirAccess::Broad, "sessions is a file");
+        std::fs::remove_file(config.join("sessions")).unwrap();
+        std::fs::create_dir(base.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(base.join("elsewhere"), config.join("sessions")).unwrap();
+        assert_eq!(
+            decide(&[]),
+            ConfigDirAccess::Broad,
+            "a symlink is never a narrow rule (its target would be granted)"
+        );
+        std::fs::remove_file(config.join("sessions")).unwrap();
+        std::fs::create_dir(config.join("sessions")).unwrap();
+        assert_eq!(decide(&[]), ConfigDirAccess::Narrow);
+        // A missing config directory: broad (a rule on a missing path is skipped by `apply`).
+        assert_eq!(
+            ConfigDirAccess::decide(&[], &base.join("nowhere")),
+            ConfigDirAccess::Broad
+        );
+        // Its JSON: the rule, and the root only when covered.
+        assert_eq!(
+            serde_json::to_value(ConfigDirAccess::Narrow).unwrap(),
+            serde_json::json!({"rule": "narrow"})
+        );
+        assert_eq!(
+            serde_json::to_value(ConfigDirAccess::Covered { root: home }).unwrap()["rule"],
+            "covered"
+        );
+    }
+
+    #[test]
+    fn the_config_dir_rule_is_claimed_only_while_filesystem_access_is_confined() {
+        let mut off = SandboxReport::disabled("x");
+        off.record_config_dir(ConfigDirAccess::Narrow);
+        assert_eq!(off.config_dir, None);
+        let mut on = enforced_v8();
+        on.record_config_dir(ConfigDirAccess::Narrow);
+        assert_eq!(on.config_dir, Some(ConfigDirAccess::Narrow));
+        // A disproof or an inconclusive probe withdraws it with the filesystem claim.
+        let mut wrote = on.clone();
+        wrote.record_daemon_probes(PROBE_ALLOWED, PROBE_DENIED);
+        assert_eq!(wrote.config_dir, None);
+        let mut odd = on.clone();
+        odd.record_daemon_probes("error:Other", PROBE_DENIED);
+        assert!(!odd.filesystem);
+        assert_eq!(odd.config_dir, None);
+    }
+
+    #[test]
     fn daemon_policy_contents_without_any_config_dir_grant() {
         let dirs =
             crate::paths::Dirs::resolve(&crate::paths::EnvVars::default(), Path::new("/home/u"));
+        let covered = ConfigDirAccess::Covered {
+            root: PathBuf::from("/home/u"),
+        };
         let p = daemon_policy(
             &[PathBuf::from("/home/u")],
             Path::new("/home/u/.claude"),
+            &covered,
             &dirs,
             8765,
         );
-        let mut want: Vec<PathBuf> = SYSTEM_READ_PATHS.iter().map(PathBuf::from).collect();
-        want.extend([PathBuf::from("/home/u"), PathBuf::from("/home/u/.claude")]);
+        let system: Vec<PathBuf> = SYSTEM_READ_PATHS.iter().map(PathBuf::from).collect();
+        let mut want = system.clone();
+        want.push(PathBuf::from("/home/u"));
         assert_eq!(
             p.read, want,
-            "exactly the system paths, roots and session dir"
+            "exactly the system paths and roots: the root covers the config directory"
         );
+        // §22.9: narrow reads only `projects/` and `sessions/`, broad the whole directory.
+        let config = Path::new("/c/claude");
+        let read = |access: &ConfigDirAccess| {
+            daemon_policy(&[PathBuf::from("/r")], config, access, &dirs, 8765).read
+        };
+        let mut want = system.clone();
+        want.extend([
+            PathBuf::from("/r"),
+            PathBuf::from("/c/claude/projects"),
+            PathBuf::from("/c/claude/sessions"),
+        ]);
+        assert_eq!(read(&ConfigDirAccess::Narrow), want);
+        let mut want = system.clone();
+        want.extend([PathBuf::from("/r"), PathBuf::from("/c/claude")]);
+        assert_eq!(read(&ConfigDirAccess::Broad), want);
         // Default environment: no `$XDG_RUNTIME_DIR`, so the runtime directory falls back into
         // the state directory, which is then written (created) too.
         assert_eq!(
@@ -988,7 +1151,13 @@ mod tests {
             },
             Path::new("/home/u"),
         );
-        let p2 = daemon_policy(&[], Path::new("/home/u/.claude"), &with_runtime, 8765);
+        let p2 = daemon_policy(
+            &[],
+            Path::new("/home/u/.claude"),
+            &ConfigDirAccess::Broad,
+            &with_runtime,
+            8765,
+        );
         assert!(
             !p2.read_write.contains(&with_runtime.state),
             "the unused state directory is not writable: {:?}",

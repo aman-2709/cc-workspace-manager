@@ -1350,8 +1350,9 @@ async fn missing_projects_can_be_listed_alone_and_forgotten() {
 }
 
 /// v0.1.0 review L3: in privacy mode the service status keeps no sandbox note (they repeat the
-/// broad read rules, and a rule that could not be added names its path), only their number;
-/// and a failed settings save does not name the configuration file. Both are there without
+/// broad read rules, and a rule that could not be added names its path), only their number,
+/// nor the discovery root that covers Claude Code's config directory (§22.9: its rule stays);
+/// and a failed settings save does not name the configuration file. All are there without
 /// privacy mode (the control).
 #[tokio::test]
 async fn privacy_mode_hides_sandbox_notes_and_the_path_in_a_failed_settings_save() {
@@ -1362,6 +1363,10 @@ async fn privacy_mode_hides_sandbox_notes_and_the_path_in_a_failed_settings_save
         &[PathBuf::from("/home/CANARY-BROAD"), PathBuf::from("/usr")],
         Path::new("/home/CANARY-BROAD/u"),
     );
+    // Set directly: `record_config_dir` claims nothing for a report that confines nothing.
+    report.config_dir = Some(cc_workspace_manager::sandbox::ConfigDirAccess::Covered {
+        root: PathBuf::from("/home/CANARY-ROOT"),
+    });
     let e = common::env_with_sandbox(report).await;
     let token = e.login().await;
     let status = |query: &'static str| {
@@ -1381,7 +1386,15 @@ async fn privacy_mode_hides_sandbox_notes_and_the_path_in_a_failed_settings_save
         private["sandbox"]["broad_read_rules"],
         serde_json::json!([])
     );
+    assert_eq!(
+        private["sandbox"]["config_dir"],
+        serde_json::json!({"rule": "covered"})
+    );
     let full = status("").await;
+    assert_eq!(
+        full["sandbox"]["config_dir"],
+        serde_json::json!({"rule": "covered", "root": "/home/CANARY-ROOT"})
+    );
     let notes = full["sandbox"]["notes"].to_string();
     assert!(
         notes.contains("/srv/CANARY-RULE") && notes.contains("/home/CANARY-BROAD"),

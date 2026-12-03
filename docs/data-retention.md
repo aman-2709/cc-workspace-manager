@@ -12,8 +12,9 @@ ccwm stores an **index**, never copies of your work. Everything is in `~/.local/
 | Git summary per project: branch, upstream, counts, up to 200 file paths per list, latest commit (hash, subject, author, time), remote URL **without credentials** | the next refresh replaces it; deleted with the project |
 | Session aggregates: id, file path, first/last cwd, start/last activity, AI title (redacted, ≤ 300 characters), branch, version, entrypoint, continuation links, unassigned reason, parse checkpoint | the session file disappears, **Clear session index**, or a parser upgrade (rebuilt from the files) |
 | Last prompt text (redacted, ≤ 2,000 characters) | **only if "Store prompt text" is on**; turning it off deletes it |
-| Open sessions of the activity indicator (v0.2, only with its hooks added): session id, the Claude Code process (pid, start time, boot id), the session's first working folder, when it opened — **no** prompt, state or text | the session closes (its `SessionEnd`, or its process exits), **Clear session index**, or a reboot (dropped at the next start) |
+| Open sessions known from hooks (v0.2, only with the optional hooks added): session id, the Claude Code process (pid, start time, boot id), the session's first working folder, when it opened — **no** prompt, state or text | the session closes (its `SessionEnd`, or its process exits), **Clear session index**, or a reboot (dropped at the next start) |
 | The last 256 hook events (`ccwm hooks events`): time, event name, session id, outcome | in the daemon's memory only; gone at a restart |
+| What Claude Code's session registry says (v0.3): per running process, its session id, working folder and state, and the last read's counts | in the daemon's memory only; read again at every start |
 | Hidden ("ignored") paths | you unhide them |
 | Browser sessions: SHA-256 of the token, timestamps | 30 days after last use, sign-out, `ccwm auth revoke-all`, or LRU beyond 10 |
 

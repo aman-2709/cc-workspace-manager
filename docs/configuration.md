@@ -39,7 +39,7 @@ be widened afterwards.
 | `ui.default_view` | `cards` | `cards`, `table` | yes | live |
 | `ui.theme` | `dark` (v0.2.2; was `system`) | `system`, `light`, `dark`: the theme of a browser that has not chosen one in the header | yes | live |
 | `ui.privacy` | `false` | bool (privacy-mode default for new browsers) | yes | live |
-| `indicator.show_noninteractive` | `false` | bool: show `claude -p` and SDK sessions in the [session activity indicator](session-hooks.md) | yes | live |
+| `indicator.show_noninteractive` | `false` | bool: show `claude -p` and SDK sessions in the [live sessions](live-sessions.md) | yes | live |
 | `indicator.live_first` | `true` | bool: projects with an open Claude Code session come first in the listing (needs approval, working, waiting, open), then the chosen sort | yes | live |
 
 The Settings page accepts only the keys marked "yes". The others (`watch.debounce_ms`,

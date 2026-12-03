@@ -207,9 +207,11 @@ impl World {
 
 /// The names in `dir`, sorted.
 /// The files Git tracks under docs/ in this checkout (what `package-release.sh` ships).
+/// What the release archive ships of `docs/`: every file Git tracks there, without
+/// `docs/plans/` (the script's rule, by the same pathspec).
 fn tracked_docs() -> Vec<String> {
     let out = Command::new("git")
-        .args(["ls-files", "--", "docs"])
+        .args(["ls-files", "--", "docs", ":(exclude)docs/plans"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .unwrap();
@@ -773,8 +775,22 @@ fn the_release_archive_verifies_is_reproducible_and_installs_from_its_own_layout
             format!("{name}/{path}"),
         )
     };
-    // docs/ is every file Git tracks there (the script's rule); the rest is pinned here.
+    // docs/ is every file Git tracks there but docs/plans/ (the script's rule); the rest is
+    // pinned here.
     let docs = tracked_docs();
+    assert!(
+        listing.lines().all(|l| !l.contains("/docs/plans")),
+        "no development plan ships: {listing}"
+    );
+    let plans = Command::new("git")
+        .args(["ls-files", "--", "docs/plans"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(
+        !plans.stdout.is_empty(),
+        "the check above means something only while a plan is tracked"
+    );
     for must in [
         "docs/user-guide.md",
         "docs/images/demo.gif",

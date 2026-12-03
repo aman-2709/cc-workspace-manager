@@ -161,6 +161,8 @@ pub struct ServiceStatus {
     pub queues: Queues,
     /// v0.2: the session activity indicator (§21.10): counts and times only.
     pub hooks: HooksStatus,
+    /// v0.3: Claude Code's session registry, its last read (§22.10): counts and a time only.
+    pub registry: crate::presence::RegistryStatus,
 }
 
 /// `GET /settings` (and the `PUT` response).
@@ -1037,6 +1039,10 @@ impl Service {
             }
             if let Some(o) = v.get_mut("sandbox").and_then(|s| s.as_object_mut()) {
                 o.insert("broad_read_rules".into(), serde_json::json!([]));
+                // The discovery root that covers Claude Code's config directory (§22.9).
+                if let Some(c) = o.get_mut("config_dir").and_then(|c| c.as_object_mut()) {
+                    c.remove("root");
+                }
                 // The notes can name paths too (the broad read rules again, a rule that could
                 // not be added): only their number is kept (v0.1.0 review L3).
                 let hidden = o
@@ -1072,6 +1078,7 @@ impl Service {
                 websocket_clients: self.hub.clients(),
             },
             hooks: self.presence.status(),
+            registry: self.presence.registry_status(),
         }
     }
 
@@ -1095,6 +1102,20 @@ impl Service {
             self.control(Control::ResolveSessions);
         }
         Ok(serde_json::json!({ "accepted": true }))
+    }
+
+    /// `registry.view` for `ccwm doctor --cross-check` (REQUIREMENTS.md §22.8), Unix socket only:
+    /// the registry read **now** (a change in flight is not waited for by the watch's debounce),
+    /// and what it accepted. A process it opened is resolved to its project as after any read.
+    pub async fn registry_view(&self) -> Result<crate::presence::RegistryView, ApiError> {
+        let p = Arc::clone(&self.presence);
+        let resolve = tokio::task::spawn_blocking(move || p.refresh_registry())
+            .await
+            .map_err(ApiError::internal)?;
+        if resolve {
+            self.control(Control::ResolveSessions);
+        }
+        Ok(self.presence.registry_view())
     }
 
     /// The counters and debug log of hook events (`ccwm hooks events`): names, times and session

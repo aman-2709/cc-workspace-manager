@@ -6,8 +6,14 @@
 //! §13k), plus the boot id. Every read is bounded. A `cmdline` can hold a prompt (`claude -p
 //! "…"`): it is read to find `argv[0]` and a few options, then dropped — never stored, logged or
 //! returned. The root is injectable so tests build fake `/proc` trees.
+//!
+//! **Registry processes (v0.3, REQUIREMENTS.md §22.4):** a session-registry file names a pid;
+//! [`ProcFs::validate_registered`] checks that this pid is a live Claude Code process of the user
+//! and the very process that wrote the file — exactly by the file's `procStart` when it has one,
+//! else by a wall-clock comparison with its `startedAt` (the fallback, counted).
 
 use super::store::Refusal;
+use crate::claude::registry::Entry;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -19,6 +25,50 @@ const MAX_STAT_BYTES: u64 = 4096;
 /// One argument may be 128 KiB (`MAX_ARG_STRLEN`); options normally come first.
 pub const MAX_CMDLINE_BYTES: u64 = 256 * 1024;
 const BOOT_ID: &str = "sys/kernel/random/boot_id";
+const PROC_STAT: &str = "stat";
+/// `/proc/<pid>/stat`'s start time counts clock ticks of `USER_HZ`, which Linux fixes at 100 on
+/// every architecture ccwm is built for (x86_64, aarch64); a test compares it with
+/// `getconf CLK_TCK`. Only the fallback reuse check needs it.
+pub const USER_HZ: u64 = 100;
+/// The fallback reuse check: a process may have started at most this long after the `startedAt`
+/// its registry file names (the clocks of two processes, the start-time granularity).
+pub const START_TOLERANCE_MS: f64 = 2_000.0;
+
+/// How a registry process was recognized as the one that wrote its file (§22.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartCheck {
+    /// `procStart` equals `/proc/<pid>/stat` field 22: exact, no clock involved.
+    Exact,
+    /// No usable `procStart`: started no later than `startedAt` + [`START_TOLERANCE_MS`]
+    /// (wall clock; a clock step can mislead it, so its uses are counted).
+    Fallback,
+}
+
+/// Why a registry file's process was not accepted (counted by reason).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegistryReject {
+    /// No such process, a zombie, or it went away while it was read.
+    Gone,
+    OtherUser,
+    NotClaude,
+    /// Another process than the one that wrote the file (the pid was reused).
+    Reused,
+    /// The fallback could not be applied (the boot time could not be read).
+    Unverified,
+}
+
+impl RegistryReject {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gone => "gone",
+            Self::OtherUser => "other_user",
+            Self::NotClaude => "not_claude",
+            Self::Reused => "reused",
+            Self::Unverified => "unverified",
+        }
+    }
+}
 
 /// Which process is a session's: pid, start time (`/proc/<pid>/stat` field 22, clock ticks after
 /// boot) and the boot id. Together they survive pid reuse and a reboot.
@@ -118,6 +168,14 @@ pub fn parse_stat(text: &str) -> Option<Stat> {
         state: state[0],
         start,
     })
+}
+
+/// The fallback reuse rule: a process that started `start_ticks` after a boot at `boot_s` (wall
+/// clock) started no later than `started_at_ms` + [`START_TOLERANCE_MS`].
+#[allow(clippy::cast_precision_loss)] // seconds and ticks since 1970 fit in 53 bits
+pub fn started_by(boot_s: u64, start_ticks: u64, started_at_ms: f64) -> bool {
+    let start_ms = boot_s as f64 * 1000.0 + start_ticks as f64 * 1000.0 / USER_HZ as f64;
+    start_ms <= started_at_ms + START_TOLERANCE_MS
 }
 
 /// Split a `cmdline` read into arguments. When the read hit `limit`, the last argument may be
@@ -292,6 +350,69 @@ impl ProcFs {
         self.still_running(id.pid, id.start)
     }
 
+    /// `btime` of `/proc/stat`: the wall-clock time of the boot, in seconds since the epoch (it
+    /// moves when the clock is stepped).
+    pub fn boot_time(&self) -> io::Result<u64> {
+        let bytes = read_bounded(&self.root.join(PROC_STAT), 1024 * 1024)?;
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())
+            .ok_or_else(|| invalid("btime"))
+    }
+
+    /// The process a session-registry file names (REQUIREMENTS.md §22.4): alive and not a zombie,
+    /// real and effective UID `uid`, Claude Code's `argv[0]` (§21.5's rules), and the process that
+    /// wrote the file — its `procStart` equal to the start time here, or, without one, a start
+    /// no later than `startedAt` + [`START_TOLERANCE_MS`] (no lower bound: a background session
+    /// runs in a process started long before, and `exec` keeps a shell's start time).
+    /// Interactive unless the command line or the file's `sdk-cli` entry point says otherwise.
+    pub fn validate_registered(
+        &self,
+        entry: &Entry,
+        uid: u32,
+        boot_id: &str,
+    ) -> Result<(Found, StartCheck), RegistryReject> {
+        let pid = entry.pid;
+        let stat = self.stat(pid).map_err(|_| RegistryReject::Gone)?;
+        if stat.is_dead() {
+            return Err(RegistryReject::Gone);
+        }
+        let status = self.status(pid).map_err(|_| RegistryReject::Gone)?;
+        if status.ruid != uid || status.euid != uid {
+            return Err(RegistryReject::OtherUser);
+        }
+        let argv = self.cmdline(pid).map_err(|_| RegistryReject::Gone)?;
+        if !is_claude(&argv) {
+            return Err(RegistryReject::NotClaude);
+        }
+        let check = match entry.proc_start {
+            Some(recorded) if recorded == stat.start => StartCheck::Exact,
+            Some(_) => return Err(RegistryReject::Reused),
+            None => {
+                let boot = self.boot_time().map_err(|_| RegistryReject::Unverified)?;
+                if started_by(boot, stat.start, entry.started_at_ms) {
+                    StartCheck::Fallback
+                } else {
+                    return Err(RegistryReject::Reused);
+                }
+            }
+        };
+        if !self.still_running(pid, stat.start) {
+            return Err(RegistryReject::Gone);
+        }
+        Ok((
+            Found {
+                identity: Identity {
+                    pid,
+                    start: stat.start,
+                    boot_id: boot_id.to_string(),
+                },
+                interactive: !(noninteractive(&argv) || entry.sdk_entrypoint),
+            },
+            check,
+        ))
+    }
+
     /// At start (§21.7): a persisted session's process is the same, still the user's and still
     /// Claude Code under the current boot id. `Some(interactive)` (read again), else `None`.
     pub fn still_claude(&self, id: &Identity, uid: u32, boot_id: &str) -> Option<bool> {
@@ -396,6 +517,15 @@ pub(crate) mod fake {
                 })
                 .unwrap_or_default();
             self.process_full(pid, &comm, uid, uid, ppid, start, 'S', &argv);
+        }
+
+        /// `/proc/stat`'s `btime` (the boot's wall-clock time, seconds since the epoch).
+        pub fn set_boot_time(&self, secs: u64) {
+            std::fs::write(
+                self.root().join(super::PROC_STAT),
+                format!("cpu  1 2 3 4\nintr 0\nbtime {secs}\nprocesses 7\n"),
+            )
+            .unwrap();
         }
 
         pub fn remove(&self, pid: u32) {
@@ -908,6 +1038,275 @@ mod tests {
         assert!(!p.alive(&id));
         fake.remove(100);
         assert!(!p.alive(&id));
+    }
+
+    // ---- v0.3: registry processes (REQUIREMENTS.md §22.4) -------------------------------------
+
+    const BOOT_S: u64 = 1_764_000_000;
+    const SID: &str = "5e55a0b1-2c3d-4e5f-8a9b-0c1d2e3f4a5b";
+
+    /// A registry entry for `pid` written at `started_at_ms`, with or without `procStart`.
+    fn entry(pid: u32, started_at_ms: f64, proc_start: Option<u64>) -> Entry {
+        Entry {
+            pid,
+            session_id: SID.into(),
+            cwd: "/home/synthetic/project".into(),
+            started_at_ms,
+            proc_start,
+            kind: crate::claude::registry::Kind::Interactive,
+            sdk_entrypoint: false,
+            status: None,
+            waiting_for: None,
+            // Which version of the file: not looked at here (presence's cheap path is).
+            file: crate::discovery::dirfd::Stamp {
+                id: crate::discovery::dirfd::Identity { dev: 1, ino: 1 },
+                size: 1,
+                mtime_ns: 0,
+                ctime_ns: 0,
+                uid: UID,
+                regular: true,
+            },
+        }
+    }
+
+    /// The wall-clock millisecond at which a process with `ticks` started (boot at `BOOT_S`).
+    #[allow(clippy::cast_precision_loss)]
+    fn wall_ms(ticks: u64) -> f64 {
+        (BOOT_S as f64 + ticks as f64 / USER_HZ as f64) * 1000.0
+    }
+
+    fn registry_fake() -> (FakeProc, ProcFs) {
+        let fake = FakeProc::new();
+        fake.set_boot_time(BOOT_S);
+        // A claude started 10 000 s after boot (1 000 000 ticks).
+        fake.process(4242, UID, 1, 1_000_000, &["claude"]);
+        let p = ProcFs::new(fake.root());
+        (fake, p)
+    }
+
+    #[test]
+    fn a_registry_process_with_its_proc_start_is_recognized_exactly() {
+        let (fake, p) = registry_fake();
+        let (found, check) = p
+            .validate_registered(&entry(4242, wall_ms(1_000_000), Some(1_000_000)), UID, BOOT)
+            .unwrap();
+        assert_eq!(check, StartCheck::Exact);
+        assert_eq!(found.identity.pid, 4242);
+        assert_eq!(found.identity.start, 1_000_000);
+        assert_eq!(found.identity.boot_id, BOOT);
+        assert!(found.interactive);
+        // Another start time than the file's: the pid names another process now.
+        assert_eq!(
+            p.validate_registered(&entry(4242, wall_ms(1_000_000), Some(999_999)), UID, BOOT),
+            Err(RegistryReject::Reused)
+        );
+        // The exact check involves no clock: a stepped clock (btime moved by an hour either way)
+        // and a startedAt far off change nothing.
+        for boot in [BOOT_S + 3600, BOOT_S - 3600] {
+            fake.set_boot_time(boot);
+            assert_eq!(
+                p.validate_registered(&entry(4242, 1.0, Some(1_000_000)), UID, BOOT)
+                    .map(|r| r.1),
+                Ok(StartCheck::Exact),
+                "btime {boot}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_proc_start_the_wall_clock_fallback_applies_and_is_named() {
+        let (_fake, p) = registry_fake();
+        let started = wall_ms(1_000_000);
+        // Written at the start, a little after it, long after it (a spare process: days),
+        // and a little before it (two processes' clocks): accepted, as the fallback.
+        for at in [
+            started,
+            started + 1_500.0,
+            started + 3.0 * 86_400_000.0,
+            started - START_TOLERANCE_MS + 1.0,
+        ] {
+            assert_eq!(
+                p.validate_registered(&entry(4242, at, None), UID, BOOT)
+                    .map(|r| r.1),
+                Ok(StartCheck::Fallback),
+                "startedAt {at}"
+            );
+        }
+        // The process started after the file was written: another process holds the pid.
+        assert_eq!(
+            p.validate_registered(
+                &entry(4242, started - START_TOLERANCE_MS - 1.0, None),
+                UID,
+                BOOT
+            ),
+            Err(RegistryReject::Reused)
+        );
+    }
+
+    /// Suspend and resume: start times count ticks since boot **including** suspended time, and
+    /// `btime` does not move across a suspend, so a session started before a long suspend and
+    /// written right after its start stays recognized — with and without `procStart`.
+    #[test]
+    fn suspend_and_resume_never_make_a_live_session_look_reused() {
+        let fake = FakeProc::new();
+        fake.set_boot_time(BOOT_S);
+        // Started 1 h after boot; the machine then slept 8 h (the tick count includes them).
+        let start = 3_600 * USER_HZ;
+        fake.process(4242, UID, 1, start, &["claude"]);
+        let p = ProcFs::new(fake.root());
+        let written = wall_ms(start) + 200.0;
+        for proc_start in [Some(start), None] {
+            assert!(
+                p.validate_registered(&entry(4242, written, proc_start), UID, BOOT)
+                    .is_ok(),
+                "{proc_start:?}"
+            );
+        }
+        // A pid reused after the resume (a new process, a later start) is still refused.
+        fake.process(4242, UID, 1, start + 8 * 3_600 * USER_HZ, &["claude"]);
+        for proc_start in [Some(start), None] {
+            assert_eq!(
+                p.validate_registered(&entry(4242, written, proc_start), UID, BOOT),
+                Err(RegistryReject::Reused),
+                "{proc_start:?}"
+            );
+        }
+    }
+
+    /// Clock steps after the start move `btime`, and with it the fallback's idea of when the
+    /// process started. A backward step or a slew stays accepted; a forward step beyond the
+    /// tolerance makes the fallback refuse a live session — which is why `procStart` (exact)
+    /// comes first, and why the fallback's uses are counted (§22.4).
+    #[test]
+    fn clock_steps_move_only_the_fallback() {
+        let (fake, p) = registry_fake();
+        let written = wall_ms(1_000_000) + 100.0;
+        let cases: [(i64, bool); 5] = [
+            (0, true),       // no step
+            (-10, true),     // the clock stepped back 10 s
+            (-86_400, true), // a day back
+            (1, true),       // a 1 s slew/step forward: within the tolerance
+            (10, false),     // 10 s forward: the fallback refuses
+        ];
+        for (step, fallback_ok) in cases {
+            fake.set_boot_time(BOOT_S.checked_add_signed(step).unwrap());
+            assert_eq!(
+                p.validate_registered(&entry(4242, written, None), UID, BOOT)
+                    .is_ok(),
+                fallback_ok,
+                "fallback, step {step} s"
+            );
+            assert_eq!(
+                p.validate_registered(&entry(4242, written, Some(1_000_000)), UID, BOOT)
+                    .map(|r| r.1),
+                Ok(StartCheck::Exact),
+                "exact, step {step} s"
+            );
+        }
+    }
+
+    #[test]
+    fn registry_processes_must_be_live_claude_processes_of_the_user() {
+        let (fake, p) = registry_fake();
+        let e = |pid| entry(pid, wall_ms(1_000_000), Some(1_000_000));
+        assert_eq!(
+            p.validate_registered(&e(4343), UID, BOOT),
+            Err(RegistryReject::Gone)
+        );
+        fake.process_full(4343, "claude", UID, UID, 1, 1_000_000, 'Z', &[b"claude"]);
+        assert_eq!(
+            p.validate_registered(&e(4343), UID, BOOT),
+            Err(RegistryReject::Gone),
+            "zombie"
+        );
+        fake.process(4444, UID + 1, 1, 1_000_000, &["claude"]);
+        assert_eq!(
+            p.validate_registered(&e(4444), UID, BOOT),
+            Err(RegistryReject::OtherUser)
+        );
+        fake.process_full(
+            4545,
+            "claude",
+            UID,
+            UID + 1,
+            1,
+            1_000_000,
+            'S',
+            &[b"claude"],
+        );
+        assert_eq!(
+            p.validate_registered(&e(4545), UID, BOOT),
+            Err(RegistryReject::OtherUser),
+            "effective UID"
+        );
+        fake.process(4646, UID, 1, 1_000_000, &["/bin/bash", "claude"]);
+        assert_eq!(
+            p.validate_registered(&e(4646), UID, BOOT),
+            Err(RegistryReject::NotClaude)
+        );
+        for argv in [
+            &["claude bg-spare"][..],
+            &["/opt/claude/versions/2.1.332"][..],
+        ] {
+            fake.process(4747, UID, 1, 1_000_000, argv);
+            assert!(
+                p.validate_registered(&e(4747), UID, BOOT).is_ok(),
+                "{argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_registry_process_is_non_interactive_by_its_command_line_or_its_entry_point() {
+        let (fake, p) = registry_fake();
+        let mut e = entry(4242, wall_ms(1_000_000), Some(1_000_000));
+        assert!(p.validate_registered(&e, UID, BOOT).unwrap().0.interactive);
+        e.sdk_entrypoint = true;
+        assert!(
+            !p.validate_registered(&e, UID, BOOT).unwrap().0.interactive,
+            "sdk-cli"
+        );
+        e.sdk_entrypoint = false;
+        fake.process(4242, UID, 1, 1_000_000, &["claude", "-p", "hi"]);
+        assert!(
+            !p.validate_registered(&e, UID, BOOT).unwrap().0.interactive,
+            "-p"
+        );
+    }
+
+    #[test]
+    fn without_a_boot_time_the_fallback_cannot_verify() {
+        let fake = FakeProc::new();
+        fake.process(4242, UID, 1, 1_000_000, &["claude"]);
+        let p = ProcFs::new(fake.root());
+        assert_eq!(
+            p.validate_registered(&entry(4242, 1e12, None), UID, BOOT),
+            Err(RegistryReject::Unverified)
+        );
+        assert!(
+            p.validate_registered(&entry(4242, 1e12, Some(1_000_000)), UID, BOOT)
+                .is_ok(),
+            "the exact check needs no boot time"
+        );
+    }
+
+    #[test]
+    fn user_hz_is_this_systems_clock_tick() {
+        let Ok(out) = std::process::Command::new("getconf")
+            .arg("CLK_TCK")
+            .output()
+        else {
+            eprintln!("NOTICE: getconf is not installed; USER_HZ not compared");
+            return;
+        };
+        let hz: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        assert_eq!(hz, USER_HZ);
+    }
+
+    #[test]
+    fn the_real_boot_time_reads() {
+        let boot = ProcFs::default().boot_time().unwrap();
+        assert!(boot > 1_000_000_000, "{boot}");
     }
 
     #[test]

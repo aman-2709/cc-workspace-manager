@@ -7,21 +7,25 @@ A plain-language tour for users and new contributors. It is not the specificatio
 
 ## The big picture
 
-ccwm is one daemon (`ccwm serve`) that runs as your user. It reads three sources, keeps an index in SQLite,
-and serves a dashboard to your browser on `127.0.0.1`. The `ccwm` commands talk to it over a Unix socket.
+ccwm is one daemon (`ccwm serve`) that runs as your user. It reads your project folders, Claude Code's session
+files and Claude Code's session registry (plus the optional hooks), keeps an index in SQLite, and serves a
+dashboard to your browser on `127.0.0.1`. The `ccwm` commands talk to it over a Unix socket.
 
 ```mermaid
 flowchart LR
   subgraph sources["Sources (read only)"]
     PF["Project folders<br/>files, .gitignore, CLAUDE.md, Git"]
     SF["Claude Code session files<br/>one .jsonl per session, in ~/.claude/projects"]
+    RF["Claude Code's session registry<br/>one file per running session, in ~/.claude/sessions"]
   end
-  CC["Claude Code<br/>(your sessions)"] -->|"runs the hooks you added"| HOOK["ccwm hook &lt;Event&gt;"]
+  CC["Claude Code<br/>(your sessions)"] -->|"writes"| RF
+  CC -.->|"runs the hooks you added (optional)"| HOOK["ccwm hook &lt;Event&gt;"]
 
   subgraph sandbox["Sandbox: ccwm serve"]
     WG["File watcher (inotify)<br/>+ hardened git"]
     SP["Session parser"]
-    HR["Hook receiver<br/>+ session state machine"]
+    RR["Registry reader<br/>(checks each process in /proc)"]
+    HR["Open sessions<br/>(registry first, hooks as fallback)"]
     DB[("SQLite index")]
     WEB["HTTP + WebSocket<br/>127.0.0.1:8765"]
     SOCK["Unix socket"]
@@ -31,6 +35,8 @@ flowchart LR
   SF --> SP
   WG --> DB
   SP --> DB
+  RF --> RR
+  RR -->|"the state Claude Code reports"| HR
   SP -->|"interrupted / turn ended"| HR
   HR -->|"open sessions"| DB
   HOOK -->|"hook.event"| SOCK
@@ -48,7 +54,49 @@ and the other commands run outside, as you, like any command you type.
 
 ## A session, step by step
 
-What happens when you start `claude` in a project, with ccwm's hooks in your Claude Code settings:
+What happens when you start `claude` in a project. Claude Code keeps its state in its registry, and ccwm reads
+it:
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant CC as Claude Code
+  participant R as ~/.claude/sessions/4242.json
+  participant D as ccwm daemon
+  participant B as Browser
+
+  You->>CC: start claude in ~/dev/app (trusted folder)
+  CC->>R: write the file: pid, session id, cwd, status idle
+  R-->>D: inotify: the folder changed
+  Note over D: 100 ms of quiet (at most 500 ms), then read the changed files<br/>is pid 4242 alive, yours, Claude Code, and the process that wrote it?
+  D->>D: open the process in memory: Waiting for input
+  D->>D: start resolving the cwd to a project (in the background)
+  D->>B: WebSocket: project changed (batched for 200 ms)
+  B->>D: fetch the listing again
+  Note over B: live sessions first: the card moves to the top
+
+  You->>CC: send a prompt
+  CC->>R: status busy
+  D->>B: Working
+  CC->>R: status waiting, waitingFor "permission prompt"
+  D->>B: Needs approval
+  You->>CC: approve
+  CC->>R: status busy
+  D->>B: Working
+  CC->>R: status idle
+  D->>B: Waiting for input
+  You->>CC: /exit
+  CC->>R: remove the file
+  D->>B: (no dot)
+```
+
+A file Claude Code leaves behind after a crash shows nothing: its process is gone. Details and limits:
+[live-sessions.md](live-sessions.md).
+
+### With the optional hooks
+
+For a session without a registry file, ccwm's hooks (if you added them to your Claude Code settings) report
+events instead:
 
 ```mermaid
 sequenceDiagram
@@ -95,9 +143,25 @@ sequenceDiagram
 
 Each hook is a guarded one-liner (`command -v '<ccwm>' … && '<ccwm>' hook <Event> >/dev/null; exit 0`), so
 it does nothing when ccwm is missing, never prints, and never fails or blocks Claude Code. Details and limits:
-[session-hooks.md](session-hooks.md).
+[live-sessions.md](live-sessions.md#hooks-optional).
 
 ## The states of a session
+
+From the registry, the state is what Claude Code reports, read as it is written:
+
+| Registry `status` | State |
+|---|---|
+| `busy` | Working |
+| `shell` (a background task runs after the turn) | Working (background task) |
+| `idle` | Waiting for input |
+| `waiting` + `permission prompt` | Needs approval |
+| `waiting` + `input needed` | Needs your answer |
+| a value ccwm does not know | Session open |
+
+Per process, the registry's state wins; without a registry file the hook state below applies; without either,
+"Session open" (the process runs). The tooltip names the source.
+
+From hook events alone, ccwm follows this state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -153,22 +217,27 @@ The rules behind the arrows:
   timestamps, AI title, Git branch, Claude Code version, and the structural markers of an interrupt or a turn's
   end. Files are read incrementally. Tool results, Claude's replies and attachments are never read. The last
   prompt is read only when you open a project's details, and it is redacted.
-- **Hook events:** the event name, session id, working folder, prompt id, `SessionStart`'s source and the
-  notification type. The prompt, Claude's reply and every tool field are skipped unread by `ccwm hook`.
-- **`/proc`** of the hook's parent processes (`status`, `stat`, `cmdline`) to find the Claude Code process.
+- **Claude Code's session registry:** of each `<pid>.json`, the pid, session id, working folder, start times,
+  kind, entry point, status and what it waits for. Names, paths and identifiers in the file are skipped
+  unread; other entries of the folder are never opened.
+- **Hook events** (optional): the event name, session id, working folder, prompt id, `SessionStart`'s source
+  and the notification type. The prompt, Claude's reply and every tool field are skipped unread by `ccwm hook`.
+- **`/proc`** (`status`, `stat`, `cmdline`) of a registered process, and of a hook's parent processes, to
+  check that it is your Claude Code process.
 
 ## What ccwm stores
 
 One SQLite file, `~/.local/share/ccwm/ccwm.db` (mode 0600): an **index**, not copies of your work. Projects and
-their latest activity (with recent file events: 200 per project by default), Git summaries, session summaries (ids, times, AI titles), the open sessions of the
-indicator (session id, process identity, first working folder; deleted when the session closes), hashed
-browser tokens. The current *state* of a session lives only in memory, and so do the last 256 hook events.
+their latest activity (with recent file events: 200 per project by default), Git summaries, session summaries (ids, times, AI titles), the open sessions known
+from hooks (session id, process identity, first working folder; deleted when the session closes), hashed
+browser tokens. The current *state* of a session lives only in memory, and so do what the registry says and the
+last 256 hook events.
 The full list, and how to delete each: [data-retention.md](data-retention.md).
 
 ## What ccwm never does
 
 - **Writes to your projects** or to Claude Code's directory, or edits Claude Code's settings. You add the
-  hooks yourself.
+  optional hooks yourself.
 - **Uses the network** beyond loopback. No telemetry, no update check. Git never fetches.
 - **Stores prompt text**, unless you turn on Settings → "Store prompt text" (off by default).
 - **Runs your resume command** or controls Claude Code: it never answers a dialog, sends input or signals a
@@ -178,7 +247,7 @@ The full list, and how to delete each: [data-retention.md](data-retention.md).
 ## How updates reach the browser
 
 The browser signs in with a single-use link from `ccwm open` and opens one WebSocket, authenticated with its
-token. When something changes (a file, a Git status, a session, a hook state), the daemon collects changes for
+token. When something changes (a file, a Git status, a session, a session's state), the daemon collects changes for
 200 ms, then sends one message per changed project to every open dashboard; in privacy mode, the server has
 already removed paths, titles and prompts. The page then fetches the listing again, so the order (including
 "live sessions first") always comes from the server. A dashboard that falls behind gets `resync` and reloads.

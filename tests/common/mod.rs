@@ -21,6 +21,7 @@ use std::path::Path;
 use std::sync::Arc;
 use tower::ServiceExt;
 
+pub mod claude;
 pub mod daemon;
 
 /// A temporary directory with mode 0700 regardless of the umask: ccwm refuses group-writable

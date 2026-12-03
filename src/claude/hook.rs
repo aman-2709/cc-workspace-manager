@@ -10,9 +10,9 @@
 //! without being materialized: they never become a value in ccwm's memory, let alone reach the
 //! socket, a log or the database.
 
-use super::record::lenient_string;
+use super::record::{lenient_string, ObjectOnly};
 use super::resume::{is_lower_uuid, is_unsafe_char, shell_quote};
-use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::de::IgnoredAny;
 use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -237,31 +237,11 @@ struct HookInput {
     agent_id: Option<IgnoredAny>,
 }
 
-/// A [`HookInput`] from a JSON **object** only: a derived struct would also accept an array
-/// (positional fields).
-struct ObjectOnly(HookInput);
-
-impl<'de> Deserialize<'de> for ObjectOnly {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = HookInput;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a JSON object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, m: A) -> Result<HookInput, A::Error> {
-                HookInput::deserialize(de::value::MapAccessDeserializer::new(m))
-            }
-        }
-        d.deserialize_map(V).map(ObjectOnly)
-    }
-}
-
 /// Read the first JSON value of `input` (at most [`MAX_INPUT_BYTES`]). Parsing stops at the end
 /// of that value: a stdin that stays open after it holds nothing up.
 fn read_input(input: impl Read) -> Result<HookInput, Skip> {
     serde_json::Deserializer::from_reader(input.take(MAX_INPUT_BYTES))
-        .into_iter::<ObjectOnly>()
+        .into_iter::<ObjectOnly<HookInput>>()
         .next()
         .and_then(Result::ok)
         .map(|o| o.0)

@@ -34,7 +34,7 @@ Modules appear in the milestone that needs them; none are pre-created empty.
 src/
   main.rs         # parse args; refuse root; apply Landlock BEFORE any thread is spawned; build runtime; map errors -> exit codes
   lib.rs
-  error.rs        # errors + exit codes (EXIT_OK 0, EXIT_ERROR 1; M4: EXIT_PORT_IN_USE 10, EXIT_ALREADY_RUNNING 11)
+  error.rs        # errors + exit codes (EXIT_OK 0, EXIT_ERROR 1; M4: EXIT_PORT_IN_USE 10, EXIT_ALREADY_RUNNING 11; v0.3: EXIT_SCHEMA_NEWER 12)
   cli.rs          # clap definitions (+ unofficial notice in --help)
   client.rs       # M1: `open` -> Unix-socket client (peer verification, JSON lines). No HTTP client.
   paths.rs        # M1: Dirs{config,data,state,runtime}; XDG + fallbacks; 0700 creation + owner/mode verification; home = owned `$HOME`, else passwd;
@@ -70,6 +70,9 @@ src/
                   #     prompt.rs (genuine-prompt classifier, bounded on-demand reads), redact.rs, resume.rs (UUID, POSIX quoting),
                   #     cli.rs (`claude --version/--help`, cached by path+size+mtime);
                   #     v0.2: hook.rs (hook stdin allowlist parser, the `hook.event` report and its validation, the `hooks print` snippet)
+                  #     v0.3 (§16): registry.rs (the session registry's allowlist reader: names, owner, bounds, cache by
+                  #     `dirfd::Stamp`, validation, unknown values); planned: agents.rs (CLI-side only: `ccwm doctor
+                  #     --cross-check`, the one `claude` call outside the daemon)
   presence/       # v0.2: mod.rs (Presence: hook events -> walk -> store, persistence, restore, 5 s sweep, debug log view),
                   #     store.rs (open sessions without I/O: apply, limit, counters, debug log ring), proc.rs (ProcFs: bounded
                   #     status/stat/cmdline/boot_id reads, the walk to the nearest `claude`, liveness; injectable root)
@@ -81,6 +84,7 @@ src/
 build.rs                       # M2-pre: CCWM_GIT_COMMIT = 12-hex HEAD (+ "-dirty"), or "unknown"; runs git on THIS repo at build time only
 web/ index.html app.css app.js # embedded with include_str!
 scripts/ inspect-session-schema.py   # §19: maintainer-run, structure-only
+scripts/ inspect-session-registry.py # §19: structure-only view of the session registry (v0.3 step 0); never prints values
 tests/ …                       # integration tests; tests/fixtures/** reviewed synthetic fixtures only
 deny.toml                      # bans HTTP-client/DNS crates (§11.5); CI in M4, runnable locally once cargo-deny is installed
 ```
@@ -166,6 +170,7 @@ banned (§11.5).**
 | `regex` 1.x (M3, approved; `default-features = false`, `std`, `perf`, `unicode-perl`, `unicode-case`) | secret redaction of titles and prompts (`claude/redact.rs`); `regex-automata`/`regex-syntax` were already in the tree through `ignore` |
 | `seccompiler` 0.5 (M4; rust-vmm/Firecracker; Apache-2.0 OR BSD-3-Clause; `default-features = false`, only `libc`) | the §11.5 seccomp `socket()` filter. Builds a BPF program from a syscall → argument-condition map and installs it with `SECCOMP_FILTER_FLAG_TSYNC`; `unsafe_code = "forbid"` rules out doing the `prctl`/`seccomp` calls ourselves, and `libseccomp` would need the C library (no static musl build). Its arch check kills on a foreign architecture (i386 `int 0x80`); x32 numbers are denied explicitly |
 | dev: `tempfile` | temp dirs/repos |
+| dev: `tokio` `test-util` (v0.3 step 6) | a feature of a crate already in the tree, tests only (no new crate): a paused clock, so the registry debounce (100 ms of quiet, at most 500 ms) is tested to the millisecond without sleeping |
 
 Not added: `ureq`/`reqwest`/any client; `rust-embed` (`include_str!` for three files); `tracing-journald`
 (stderr under systemd reaches journald); `r2d2*`; `uuid` (strict validator hand-written, M3); `tower-http`
@@ -252,6 +257,24 @@ after every later batch until it succeeds (`truncate_wal`). `session_counts` add
 `open_sessions` (§15): the activity indicator's open sessions, for the restore at start. Written best effort
 (`try_send`, no reply) when a session opens, moves to another process or closes; `ClearSessionIndex` deletes it
 too (a reindex after a parser change does not).
+
+### Migration 7 (v0.3 step 2)
+`session_file_checkpoints.tail_hash` (nullable integer): `claude::parse::tail_hash` — the first 8 bytes of the
+SHA-256 of the up to 64 bytes before `offset`, as consumed by the parser (REQUIREMENTS.md §7.2). On resume
+those bytes are read again (`pread`); a different hash resets the file to byte 0 (a rewrite in place, also one
+that grew the file). `NULL` (rows from before v0.3) never resets; the next parse stores a hash. After the read
+loop the open file's size is checked once more: shorter than the new offset ⇒ `Outcome::Raced`, nothing stored
+(`tracker::sessions::scan` skips it; the next ingest reads again). No parser-version bump: stored aggregates
+are unchanged.
+
+### Migration 8 (v0.3 step 5)
+`open_sessions` keyed by process: `PRIMARY KEY (pid, pid_start, boot_id)`, `session_id` a column (several
+processes may hold one session id; one process holds one session). Built as a new table filled from the old one
+(`INSERT OR IGNORE … ORDER BY opened_at DESC`: of a process's v0.2 rows — a lost `SessionEnd` — the newest is
+kept), the old dropped and the new renamed. `PutOpenSession { open }` upserts by process (session id and first
+cwd updated: `/clear`); `DeleteOpenSessions { ids: Vec<Identity> }`. Only processes known from hook events are
+written (`Open::hooked`); the registry is read again at start. A v0.2.x binary refuses the database (schema 8 >
+6; CHANGELOG 0.3.0).
 
 ### Parser version (M4)
 `claude::parse::PARSER_VERSION` (2 = M3.1 rules; an M3 database has no entry) is compared with
@@ -928,7 +951,7 @@ backports); the CVE-2022-23521 overflow itself (the guard refuses before Git rea
 ## 13. systemd user unit — verified (systemd 255)
 
 **M4 (real daemon, synthetic env, transient user units via `systemd-run --user`):** with `Type=exec`,
-`Restart=on-failure`, `RestartSec=5`, `RestartPreventExitStatus=10 11`, `TimeoutStopSec=10`, `UMask=0077`, `Nice=10`,
+`Restart=on-failure`, `RestartSec=5`, `RestartPreventExitStatus=10 11 12` (12 since v0.3), `TimeoutStopSec=10`, `UMask=0077`, `Nice=10`,
 `IOSchedulingClass=idle`, `NoNewPrivileges`, `LockPersonality`, `RestrictRealtime`, `RestrictSUIDSGID`,
 `RestrictNamespaces`, `SystemCallArchitectures=native` the daemon ran `fully_enforced` (Landlock ABI 8, seccomp
 `socket_denied` on top of systemd's own filters, TSYNC fine), `ccwm status` worked, SIGTERM stopped it in 0.02 s.
@@ -1482,6 +1505,92 @@ the background session (left to the maintainer: it changes Claude Code's state).
 
 ---
 
+## 13q. v0.3.0 step 10 — docs and release prep, what was actually run (2026-12-02)
+
+- **Gate:** `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`,
+  `CCWM_REQUIRE_LANDLOCK=1 CCWM_REQUIRE_LANDLOCK_ABI=8 CCWM_REQUIRE_INOTIFY=1 cargo test` ⇒ 666 passed, 0 failed
+  (plus the 6 of `tests/sandbox.rs`'s own harness); `node --test tests/ui/*.test.js` ⇒ 58 passed; `shellcheck
+  scripts/*.sh` clean.
+- **Release archive without `docs/plans/`:** `scripts/package-release.sh` lists `docs/` with
+  `git ls-files -- docs ':(exclude)docs/plans'`; `tests/service.rs::tracked_docs` uses the same pathspec, and the
+  archive test asserts that no `docs/plans` path is in the listing and that a plan is tracked (so the check means
+  something). Mutation: the exclusion removed from the script ⇒ the archive test fails. Every relative link of
+  every shipped Markdown file still resolves inside the extracted archive (the existing test, re-run after the
+  doc changes; `docs/live-sessions.md` included). Fragments are not checked by the test: the new anchors
+  (`#6-live-sessions`, `#optional-add-claude-code-hooks`, `#hooks-optional`, `#turn-them-on`,
+  `#live-sessions-show-nothing`) were checked by hand against their headings.
+- **Docs:** `docs/live-sessions.md` (was `docs/session-hooks.md`, which is now a stub that links there); the user
+  guide's step 6 ("Live sessions", hooks under "Optional"), its `ccwm status` sample taken from a real 0.3.0
+  daemon in a synthetic environment (`/tmp/ccwm-s10`, removed); troubleshooting ("Live sessions show nothing", by
+  the registry line first); how-it-works (the registry in the diagram, a registry walkthrough, the state table);
+  README, configuration, data retention, SECURITY.md (links and wording). CHANGELOG `[0.3.0]`. Version 0.3.0.
+- **Benchmark** (`scripts/bench.py --only registry`, release builds glibc and musl, 32 fake processes): the first
+  run gave idle 0.12 % / 0.17 % of one core; whether all projects were watched was not checked then (below). The
+  higher churn figure than step 6's (1.6 / 1.2 %) was checked: the step 6 commit, built from `git archive` into
+  `/tmp` (removed) and run right after, gave 2.0 % under the same load, this tree 2.2 %, 2.1 % and 1.8 % — the
+  host's load, not the code. Final figures: docs/benchmarks.md.
+- **Idle follow-up (maintainer, 2026-12-02):** `bench.py --only idle` (`9e3384f`), 200 projects, 600 s, v0.2.2 and
+  0.3.0 with 0 and 32 fake processes. The first runs measured polling: this user's inotify watches were used up by
+  other programs (65,554 of 65,536), every synthetic daemon polled its projects; `bench.py` now refuses such a run.
+  With the limit raised by the maintainer (524,288): every registered process got the full check every 5 s (0.153 %
+  with 32) → the cheap path (`5bea025`, 0.070–0.083 %); two 5 s timers (sweep, registry) → one (`3ebfac3`: 929 →
+  764 context switches with no process; CPU 0.09 s in 600 s against 0.2.2's 0.03–0.07 s). Every release build of a
+  compared version was built from `git archive` into `/tmp` (removed). Numbers: docs/benchmarks.md.
+- **Inspector against the fixtures:** `scripts/inspect-session-registry.py snapshot --root <tmp>` on copies of
+  `tests/fixtures/registry/2.1.332/*.json` (synthetic, in `/tmp`, removed) to confirm what its output looks like
+  for the comparison the maintainer will make (docs/plans/v0.3.0.md, "The real-home check").
+- **Table header overlap (maintainer, 2026-12-02; CSS only):** `th` wraps (no `nowrap`; `vertical-align:
+  bottom`, `overflow-wrap: break-word`), `th button` left-aligned (a button centres wrapped text), `table`
+  `min-width: 76.5rem` (the rem-width columns take about 50rem; the wrapper already scrolls). Checked with
+  Playwright's headless Chromium on a synthetic daemon (`/tmp/ccwm-hdr`, removed) at 1,000, 1,280, 1,400 and
+  1,920 px: no header's text past its cell; two-line headers at 1,000–1,400; the table scrolls at 1,000 only
+  (77rem scrolled at 1,280; 76rem left "Latest session" 1 px into its padding at 1,000). Node test of the rules.
+  (The Claude column was widened to 20rem with an 81.5rem minimum for a few hours, then reverted: below.)
+- **The 2.1.334 snapshot (the maintainer's, 2026-12-02):** the format ccwm reads unchanged; four differences in
+  skipped fields (REQUIREMENTS.md §22.2). `tests/fixtures/registry/2.1.334/` (generated from the 2.1.332 set:
+  version, `formerNames` with zero to two `{name, sessionId, until}` entries, `parkedJobId` in `bg` and one
+  interactive file, `asksForConvertedSkills` booleans, `bridgeSessionId` `null` in three). The fixture test runs
+  over both versions with each version's canaries; `the_2_1_334_additions_are_skipped_undecoded_even_nested`
+  puts raw invalid UTF-8 in `formerNames[].name`, `formerNames[].sessionId` and `parkedJobId` of every 2.1.334
+  fixture and expects the same entry. Mutations caught: `formerNames` or `parkedJobId` declared in `Record`.
+- **Duration on "Working (background task)" (maintainer, 2026-12-02):** `LiveView::working_background_since`
+  (the earliest, as `needs_approval_since`); `web/app.js` `TIMED_SINCE` (was `URGENT_SINCE`), `timedLabel` (was
+  `urgentLabel`: minutes, and for `IN_HOURS` states whole hours from 60 min), `refreshTimedLabels`,
+  `data-timed-since`. Mutations caught: the state left out of `TIMED_SINCE`, no hours, hours for approval, the
+  server's `earliest` removed. Layout, measured in headless Chromium with the page's CSS: the Claude column's
+  15rem (220.8 px of room) was already too narrow for "Needs your answer · 59 min · 2 open" (250 px, bold);
+  "Working (background task) · 59 min · 2 open" is 286 px. `.col-live` 20rem, `table` `min-width` 81.5rem (+5rem,
+  so the data columns keep the widths checked above); on a synthetic daemon with the longest labels put into the
+  page at 1,000/1,280/1,400/1,920 px: every label inside its cell (7–56 px to spare, "· 12 open"), no header past
+  its cell, the table scrolls at 1,000 and 1,280. Cards: at the narrowest (19rem) the longest label ran 15 px past
+  the card's content and was cut off; `.live-line .live-label` now ends it in an ellipsis (checked: inside, with
+  the ellipsis; shorter labels unchanged).
+- **Follow-up (maintainer, 2026-12-02):** the table must fit at 1,280 px again: `.col-live` back to 15rem, `table`
+  `min-width` back to 76.5rem; `td > .live` takes the card rule (`max-width: 100%`, the label `min-width: 0`,
+  `overflow: hidden`, `text-overflow: ellipsis`). Hours for every timed state (`timedLabel`: `IN_HOURS` gone).
+  `liveDescriptor` adds "; <state> since <time>" to a several-session tooltip of a timed state (the label's
+  minutes may be cut off; a one-session tooltip already had "since"). Checked on a synthetic daemon in headless
+  Chromium, the labels put into the first row's Claude cell: at 1,000/1,280/1,400/1,920 px "Working (background
+  task) · 59 min · 12 open", "… · 23 h · 12 open" and "Needs your answer · 59 min · 12 open" end at the cell's
+  content edge with an ellipsis; "Needs approval · 3 min · 2 open" and "Working (background task) · 3 h" fit
+  whole (3–45 px to spare); no header past its cell; the table scrolls at 1,000 only. Cards at 19rem as before.
+  Mutations caught: hours for the background state only; no start time in the several-session tooltip.
+- **A5 (the maintainer, 2026-12-02, Claude Code 2.1.334):** `strace` of the real `claude agents --json`: 8 opens
+  of the session files for reading, no write under `~/.claude`. `--help` (pinned by
+  `cli::tests::the_cross_check_help_says_what_was_verified`), SECURITY.md, docs/live-sessions.md, the CHANGELOG
+  and REQUIREMENTS.md §22.8 say "verified on 2.1.334: writes nothing under the config directory".
+- **The hooks line (maintainer, 2026-12-02):** `cli::no_hook_events_text(registry_state)` is the one text for
+  "no hook event", used by `cli::format_hooks` (`ccwm status`, given `registry.state`) and `doctor::hooks` (now
+  `(hooks, registry_state)`): recognized ⇒ optional, live state from the registry; absent/unreadable ⇒ optional,
+  hooks the only source; no state (an older daemon, an unknown value) ⇒ optional. Checked: unit (every state),
+  `tests/live_api.rs` (the doctor check per state, info, no fix), `tests/registry.rs` (real daemon: `ccwm status`
+  recognized; `ccwm doctor` unreadable under the narrow rule and recognized; no "opt-in"). Mutations caught: no
+  state passed from `ccwm status`, none from `ccwm doctor`. The UI already said "Hooks are optional" only when the
+  registry is not recognized (`noOpenSessionsHint`); no UI change.
+- **The real-home check (the maintainer, 2026-12-02, Claude Code 2.1.335): passed** — all 8 steps as expected with no hooks: an approval → Working at once, Needs your answer, Esc, a restart restoring the states, "· 2 open", suspend/resume.
+  **A4** (by hand): `~/.claude/sessions` persists with no Claude Code running. Nothing of the plan is open. The 2.1.334
+  snapshot was run by the maintainer (above); CI passed on the branch before these changes.
+
 ## 14. Decisions log and remaining open items
 
 Decided (2026-11-23): Git fix accepted (min 2.41.0, disabled-by-default fallback + opt-in); all schema findings
@@ -1917,7 +2026,8 @@ against a socket that never answers, the 1 s watchdog, the guarded snippet with 
   process gone", "restored", "dropped at start: process gone", "cleared: …"). The activity states arrive in stop 2.
 - **`presence::Presence`**: `report` (walk outside the lock, apply under it, persistence queued after),
   `sweep` (`/proc` reads outside the lock, `close_if` the identity is unchanged), `restore` (before the socket
-  serves), `clear` (with "Clear session index"), `events`, `run_sweeper` (5 s, stopped with the other tasks).
+  serves), `clear` (with "Clear session index"), `events`, `run_sweeper` (5 s, stopped with the other tasks; from v0.3.0 `sweep_and_read_registry`, called by
+  `Tracker::run_registry`'s 5 s tick: one timer for the sweep and the registry read).
   `Clock::now_ms` (default: seconds × 1000) times the log.
 - **`ccwm hooks print`** (stdout: the snippet only; stderr: a warning when the binary is not
   `~/.local/bin/ccwm`, and a one-line hint when stdout is a terminal) and **`ccwm hooks events [--follow]`**
@@ -1946,7 +2056,7 @@ against a socket that never answers, the 1 s watchdog, the guarded snippet with 
   forgotten by `SessionStart` except `compact`), staleness (`SessionStart`/`UserPromptSubmit` exempt;
   `SessionEnd` closes regardless), `apply_fact` with the current-turn rule, `assign` (project or unassigned
   reason, `NOT_REGISTERED` for a root not registered yet), `live` (the aggregate: `LiveView`, with
-  `needs_approval_since` for P2), `session_live`, `projects_matching(LiveFilter)`, `open_counts`. Every change
+  `needs_approval_since` for P2; v0.3 adds `needs_input_since` and `working_background_since`), `session_live`, `projects_matching(LiveFilter)`, `open_counts`. Every change
   returns the projects to publish; `Presence` sends them to the `Notifier` (the WebSocket batching as before).
   Debug-log outcomes name the state reached (`opened: waiting`, `→ working`, `unchanged: working`, `stale (an
   older prompt)`, `restored: unknown`, `interrupted (session file): → waiting`, …).
@@ -2041,3 +2151,194 @@ toggle is on; privacy mode keeps the indicator; the pulse off with reduced motio
 with empty stdout on every path, with and without a daemon, within its budget; canaries absent from logs,
 database and socket; fmt, clippy, tests green. Then the maintainer adds the snippet on the real home and checks
 O11.
+
+## 16. v0.3 design — session evidence (approved 2026-11-30; in progress)
+
+The spec is REQUIREMENTS.md §22; the build plan and its steps are in ROADMAP.md "v0.3.0". This is the design
+in short.
+
+**Why.** The v0.2 indicator hears only *edges*: hook events and the ends of a turn recorded in transcripts.
+Whatever happens between two edges — an approval, a continuation forced by a Stop hook, a subagent's dialog,
+a lost event, a ccwm restart — is invisible until the next one. Claude Code keeps a *level* for each running
+process: a small file in `<config dir>/sessions/` with the process's current state, rewritten at each change
+(verified on 2.1.332 in step 0, below). A level answers "what is it doing now" at any moment; an edge only
+says what happened.
+
+**Evidence and its use.**
+```mermaid
+flowchart LR
+  REG[sessions/&lt;pid&gt;.json<br/>level: current state] -->|watch, 100 ms; sweep 5 s| RD[claude::registry<br/>allowlist, bounds, validation]
+  RD --> ID[presence::proc<br/>pid alive, same UID, argv0,<br/>start time vs the file]
+  HK[hook events<br/>edges] --> WK[presence::proc walk]
+  TR[transcripts<br/>recorded ends of a turn] --> ING[session ingest]
+  ID --> P[presence: one record per process<br/>registry part + hook part]
+  WK --> P
+  ING --> P
+  P -->|resolve: level over edge| S[state + provenance]
+  S --> API[API / WebSocket / UI]
+```
+- **One record per process** (identity: pid, start time, boot id). It holds an optional registry part and an
+  optional hook part. A session is a view: the processes holding a session id, most urgent first.
+- **Resolution, per process:** a valid registry state wins (provenance `reported`); otherwise the v0.2 hook
+  state machine, unchanged (`hook`, or `recorded` when a transcript fact set it); otherwise `unknown`
+  (`process`). Why "level wins" rather than "newest wins": Claude Code writes the file only when the state
+  changes, so a busy state written before ccwm's own `Stop` hook fired is still true after it; comparing
+  times would let the edge win wrongly.
+- **Identity stays `/proc`'s.** A file only names a pid; the daemon checks the process itself (alive, the
+  user's, Claude Code's `argv[0]`, and that it is the process that wrote the file: the file's own record of the
+  process start must equal `/proc`'s, exactly; only a file without it falls back to a wall-clock comparison,
+  which a clock step can mislead, and those uses are counted). No source is trusted for
+  identity, and no state is ever derived from a timeout.
+- **Intake:** one inotify watch on the directory (in the watch budget; 100 ms of quiet, at most 500 ms after the
+  first change), plus a read every 5 s (the liveness sweep's pace), which also covers a missing watch and a
+  directory that appears later. Unchanged files are only stat'ed. At start the registry is read before the API
+  serves.
+- **Bounds:** only `<digits>.json` entries are opened (others are counted), regular files of the user, 64 KiB
+  each, 512 per pass; fields outside the allowlist are skipped undecoded.
+- **Persistence:** only processes known from hooks alone are persisted (keyed by process); the registry is
+  read again at every start.
+- **Sandbox:** the config directory's read rule is `covered` (a discovery root holds it: the default),
+  `narrow` (`projects/` and `sessions/`) or `broad`, and reported. No new socket, no new child process in the
+  daemon. The one new `claude` call is `ccwm doctor --cross-check`, made by the CLI on request.
+- **Dependencies:** none new (the checkpoint hash uses `sha2`, already a dependency).
+
+**Step 0 (2026-11-29, what was run).** At the maintainer's request, in a `screen` server started with a clean
+environment (`env -i HOME PATH TERM LANG`; no `CLAUDE*` variable, checked), a throwaway project under `/tmp`
+(project-local settings only: an `ask` rule for Bash and a Stop hook that blocks once), Claude Code 2.1.332
+driven through `screen -X stuff` and read with `hardcopy`, and `scripts/inspect-session-registry.py watch`
+filtered to that project — its output (structure, enum values, booleans, rounded times) and the test panes
+being the only things read. The sequence: trust dialog, a prompt and 70 s idle, a permission dialog approved
+after 10 s with a 25 s foreground tool, "No", Esc on the dialog, Esc during an approved tool, Esc during a
+reply, a question tool, a subagent's permission dialog, a Stop hook forcing a continuation, `claude agents
+--json` with a dialog open and idle, `--continue` in a second process, `/clear`, `-p`, `--bg`, SIGKILL and the
+next start, `/exit`. Every state change was in the file 3–95 ms after it happened, `claude agents --json`
+agreed with the files each time, and every gap listed under "Why" showed the right state. Findings beyond the
+design: a `shell` status (a background task after the turn), the file written only once the folder is trusted,
+`-p` runs registered as `interactive` with an `sdk-cli` entry point, background sessions in pre-started
+processes (start days before the session), a stale file removed by the next Claude Code start, and a
+`pidDomain` that matches no namespace identifier the daemon can read. Two deviations: Claude Code refused a
+foreground `sleep 30`, so the long tool was a 25-ping loopback run; a first `screen` command lost its `$VAR`s
+to screen's own expansion and started a plain `claude` that was ended at its trust dialog (never trusted).
+
+### As built: steps 2–7 (2026-11-30 – 2026-12-01)
+- **Step 2 (the checkpoint hash):** `claude::parse::Checkpoint::tail_hash` (migration 7; see §5 "Migration 7"), `Outcome::Raced`.
+- **Step 3 (reader):** `claude::registry` — `Reader::pass(now_ms) -> Pass {state, entries, rejected, unknown_values,
+  other_entries, files, read}`; entries in pid order (directory order is not sorted); `Reject` reasons;
+  `dirfd::Stamp` (an `fstatat` that opens nothing) keys the cache; `record::ObjectOnly<T>` shared with `hook`.
+- **Step 4 (identity):** `ProcFs::validate_registered(entry, uid, boot_id) -> (Found, StartCheck)`: `procStart`
+  equal to `/proc/<pid>/stat` field 22 (`Exact`), else start ≤ `startedAt` + 2 s through `/proc/stat` `btime`
+  and `USER_HZ` = 100 (`Fallback`, counted); `RegistryReject`. **Since 2026-12-02** (the idle benchmark of
+  step 10: every 5 s each registered process cost four `/proc` reads) `registry::Entry::file` is the `Stamp` of
+  the parsed file version, and `Presence::check_registered` keeps per pid the last accepted `Checked {file,
+  found, check}`: the same stamp and `ProcFs::alive(identity)` reuse it, anything else calls
+  `validate_registered`; the map holds only what the last read accepted.
+- **Step 5 (presence):** `store::Open` is one process (key: `Identity`) with `session_id`, a `HookState` (the v0.2
+  machine; `source` hook/recorded/process) and an optional `RegPart` (`state`, `since`, the file's last session
+  id); `Open::shown()` gives (state, since, provenance). `Store::apply` keeps v0.2's rules per process: a process
+  holds one session (an event of another session moves it there, `replaced`), `SessionEnd` ends only the
+  reporting process's record (or holders that are gone), a session moves from a gone process to the one that
+  reports for it (`NewProcess`). `Store::apply_registry` opens, updates and (file gone + process gone) closes;
+  a session change named by the file (`/clear`) switches the record, but an unchanged stale file never undoes a
+  hook's switch. Limits per kind; `Counters::{limit_interactive, limit_noninteractive, disagreements}`.
+  `Presence::refresh_registry` (reader pass and `/proc` checks outside the store lock), `registry_status`;
+  `daemon::run` reads the registry on a blocking thread before `restore`, which skips processes it knows.
+- **Step 6 (intake, 2026-12-01):** `watch::Owner::Registry`, `Cmd::WatchRegistry(dir)`, `Signal::Registry`. The
+  monitor handles a change in the registry before anything else (`on_registry_change`): only `<pid>.json` names
+  (`registry::pid_of`) start a read — other entries, such as the marker viewers refresh, do not — and nothing in
+  the directory is ever activity, even when the config directory lies inside a watched project. A burst is
+  `registry_pending = (first, last)`, due at `min(last + 100 ms, first + 500 ms)` (`REGISTRY_QUIET`,
+  `REGISTRY_MAX_WAIT`), part of `next_deadline`. A newly added watch is followed by one read (changes between the
+  last read and the watch); the directory itself removed or moved away (`IN_MOVE_SELF`: the kernel's watch would
+  follow it) drops the watch; created under a watched parent, it is watched at once. `MonitorStatus::registry_watch`
+  (in `/service/status` `monitoring`) and `SharedMonitor::registry_watched`. The daemon queues
+  `WatchRegistry` (`Tracker::watch_registry`) before the monitor runs, so the watch comes before every project's
+  in the budget; plans and removals touch project watches only. **The reads run in a task of their own,
+  `Tracker::run_registry`**, not inline in the signal queue and not in `Presence::run_sweeper` (a deviation from
+  the plan's wording, same behaviour): `Signal::Registry` only stores a `Notify` permit, so a read never waits
+  behind a walk or a session ingest, and changes during a read cause exactly one more read. The task also reads
+  every `SWEEP_INTERVAL` (5 s) — since 2026-12-02 after the presence sweep, in the same blocking call
+  (`Presence::sweep_and_read_registry`; `Presence::run_sweeper` is gone): two 5 s timers woke an idle daemon
+  twice per interval (the idle benchmark, docs/benchmarks.md) —, resolves projects when a process opened or changed session
+  (`resolve_open_sessions`), and asks for the watch again while the directory exists without one (it appeared
+  after the start, was created again, or a limit refused it). `Signal::Registry` causes no rule rebalancing.
+  **Benchmark (what was run, 2026-12-01):** `scripts/bench.py --only registry` with the release builds (glibc
+  `target/release`, musl `/tmp/ccwm-musl`), 32 fake Claude Code processes (`bash` named `claude`) and their files,
+  this host (§1): idle 0.12 % (glibc) / 0.17 % (musl) of one core over 60 s, RSS 15.6 / 12.0 MiB; a rewritten
+  file in the HTTP API after 112 / 109 ms median, 123 / 122 ms p95, 125 / 124 ms at most (40 changes, API polled
+  every 5 ms; 100 ms of that is the quiet window); all 31 other files rewritten every second for 30 s: 1.6 % /
+  1.2 % of one core, RSS 16.2 / 12.0 MiB after.
+- **Step 7 (API, UI, status, 2026-12-01):** `ServiceStatus::registry` = `Presence::registry_status()` (counts and
+  a time only; the limit overflow by kind is in `hooks`: `limit_interactive`, `limit_noninteractive`). The UI keys
+  every state through `LIVE_LABEL`/`LIVE_WORDS`/`LIVE_CLASS` (most urgent first, the order of the tooltip's
+  counts), `URGENT_SINCE` (the two urgent states count minutes, each from its own `…_since`; `urgentLabel`
+  replaces `approvalLabel`), `PROVENANCE` (the tooltip names the source); `APPROVAL_NOTE` only when the state is
+  `needs_approval` with provenance `hook`. The minute counter (`refreshUrgentLabels`) reads `data-state` and
+  `data-urgent-since`. CSS: `.live--needs-input` shares the magenta rules of `.live--needs-approval` (one
+  selector list), `.live--working-background` the purple dot without the pulse. `ccwm status`:
+  `cli::format_open_sessions` (every tracked process, whatever its source; only the states present; hidden,
+  unassigned, not tracked by limit), `cli::format_registry`, `cli::format_hooks` as "hooks (fallback)" (events
+  only). `ccwm doctor` is step 9. The empty-filter hint (after step 8, REQUIREMENTS.md §22.10):
+  `noOpenSessionsHint(registry, config_dir)` (pure, node-tested) from the service status the page already loads
+  (`registryStatus`, `configDirAccess` in `loadStatus`, which re-renders the empty state only while it is the
+  "no open session" one, `noOpenSessionsShown`); hooks are offered as optional unless the registry is recognized.
+  **Browser check (what was run, 2026-12-01, after step 8):** Playwright's headless Chromium (1223) against a
+  `ccwm-synth` environment under `/tmp` with five fake Claude Code processes (`bash` named `claude`) and registry
+  files built from the step 0 fixtures, one per state; screenshots in the session scratchpad only, every page's
+  text and tooltips checked for the real user and home first. Cards and table, dark and light: "Needs your
+  answer" and "Needs approval" magenta and bold, "Working" purple and pulsing, "Working (background task)"
+  purple and steady, "Waiting for input" teal; every tooltip "… Reported by Claude Code"; the filters 3 / 2 / 5
+  and their lists. The empty "Open" filter: absent (broad rule at start), recognized with none open, and a
+  recreated `sessions/` after a restart (narrow) with the restart sentence — each with the expected text, and
+  `ccwm status` agreeing. Seen in passing, not changed: the table's "Latest commit" and "Latest session" headers
+  touch at 1400 px.
+- **Step 8 (the config-dir read rule, 2026-12-01):** `sandbox::ConfigDirAccess::decide(canonical roots, canonical
+  config dir)` in `daemon::serve`, before `daemon_policy` (which now takes it): `Covered { root }` when a root holds
+  the directory (by path components; the most specific root is named), else `Narrow` when `projects/` **and**
+  `sessions/` are real directories (`symlink_metadata`: a symlink would grant its target), else `Broad` (a missing
+  config directory included: `apply` skips a rule on a missing path). Rules: covered none, narrow the two
+  sub-directories, broad the directory. `SandboxReport::config_dir` (`{"rule": …}`, plus `root` when covered) is
+  set by `record_config_dir` only while `filesystem` is claimed, and withdrawn with it (`downgrade`, `unverify`
+  of `filesystem`). Privacy mode drops `root` in `Service::service_json`. `ccwm status`: "claude config folder:
+  …" (`cli::format_config_dir`; words shared with the doctor through `cli::config_dir_text`); the registry line
+  becomes "unreadable — restart ccwm: …" (`cli::registry_needs_restart`, `REGISTRY_RESTART`) when the registry
+  is `unreadable` **and** the rule is `narrow`, the only case a restart fixes (Landlock binds a rule to the
+  directory that existed when it was added). `ccwm doctor`: a "config folder" check, information, or a warning
+  with the fix `ccwm restart` in that case. Tests: `tests/sandbox.rs::the_config_dir_rule_is_covered_narrow_or_broad`
+  (the real policy and the real registry reader in a confined child: covered reads beside `projects/`; narrow
+  denies it, reads both sub-directories, and after `sessions/` is removed and created again by the parent lists
+  it `EACCES` and the reader says `Unreadable`; broad reads a `sessions/` created later), unit tests of the
+  decision, the report claim, the status and doctor texts, the privacy stripper (`tests/sessions_api.rs`), and
+  `tests/registry.rs` (the synthetic config directory lies outside home: a daemon started without `sessions/` is
+  broad and sees a recreated one; after a restart it is narrow, a recreated one shows the restart hint in
+  `ccwm status` and `ccwm doctor`, and the restart reads it). **A4 (decided at the step 8 review):** no `strace`
+  of the real binary; the maintainer checks by hand whether `sessions/` survives with no Claude Code running. If
+  Claude Code removes it, a narrow daemon would need a restart after every removal, and the design is revisited.
+- **Step 9 (`ccwm doctor`, 2026-12-01):** `doctor::registry` (information only: `cli::registry_text`, the text of
+  `ccwm status`'s line, split out of `format_registry`; the narrow-rule restart stays the "config folder" check's
+  warning). `--cross-check` (`Command::Doctor { cross_check }`): `doctor::gather_cross_check` asks the daemon for
+  `registry.view`, compares the config directory it reads with the one `claude` here would use
+  (`paths::session_dir` of the CLI's environment, never ccwm's `sessions.dir`; canonical; another one ⇒
+  `CrossSkip::OtherConfigDir`, nothing run), finds `claude` on the CLI's own `PATH`, runs
+  `claude::agents::list`, asks for the view again and compares (`agents::compare`); `doctor::cross_check` formats
+  it (pure). The daemon: `Service::registry_view` runs `Presence::refresh_registry` on the blocking pool (then
+  `Control::ResolveSessions` when it opened a process, as after any read) and answers `Presence::registry_view`:
+  the last read's `RegistryStatus`, the config directory, and `registry::Observed` (pid, session id, status,
+  waitingFor) of every accepted file — stored with the status under one lock (`Presence::registry_read`), so the
+  counts and the entries are of the same read. `claude::agents`: `list`/`list_with` (`sandbox::child_command`,
+  `claude/cli.rs`'s `QUIET_ENV`, `current_dir("/")`, `git::run::run`: 10 s, 4 MiB, stdin closed, the process
+  group killed at the end); `parse` reads a top-level array of anything (`Item`: an object becomes the allowlisted
+  `Record` — `pid` (present or not), `sessionId`, `status`, `waitingFor` — anything else is consumed and counted
+  `malformed`); `state_of` (shared with the registry's `validate`) keeps `waitingFor` of a `waiting` process only.
+  Tests: unit (parse, the undecoded fields with invalid UTF-8, duplicates, every failure against stand-in programs,
+  compare, the doctor texts, `registry.view` in presence and the protocol) and
+  `tests/registry.rs::the_cross_check_compares_claude_agents_with_the_registry_and_prints_no_content` (real daemon,
+  fake processes and registry files, a stand-in `claude` first on the CLI's `PATH`: no run without the flag, agree,
+  differ, another config directory, output not JSON; no session id, cwd, name or canary printed). **A5** (the real
+  `claude agents --json` under `strace`) was run by the maintainer on 2.1.334 (2026-12-02): 8 opens of the session
+  files for reading, no write under `~/.claude`; `--help`, SECURITY.md and the docs say "verified on 2.1.334: writes nothing under the config directory".
+- **Downgrade (A2), what was run:** `ccwm-synth` environment under `/tmp`, this build's daemon started and
+  stopped (database at schema 8), then a v0.2.2 build (from `git archive v0.2.2`, built under `/tmp`) started on
+  it with `PATH=/usr/bin:/bin`: exit status 1, `ccwm: database schema version 8 is newer than this ccwm supports
+  (6); refusing to open it`, the database byte for byte unchanged (SHA-256 before and after). The directories
+  were removed afterwards. `tests/process.rs::a_database_from_a_newer_ccwm_is_refused_and_left_alone` checks the
+  same path for this build (schema 99).

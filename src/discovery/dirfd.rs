@@ -66,6 +66,37 @@ impl From<Errno> for OpenError {
     }
 }
 
+/// What a cache of small files needs to tell an unchanged file without opening it: identity,
+/// size, modification and change times (nanoseconds), owner, and whether it is a regular file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    pub id: Identity,
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub ctime_ns: i64,
+    pub uid: u32,
+    pub regular: bool,
+}
+
+impl Stamp {
+    fn of(st: &FileStat) -> Self {
+        let ns = |s: i64, n: i64| s.saturating_mul(1_000_000_000).saturating_add(n);
+        Self {
+            id: Identity::of(st),
+            size: u64::try_from(st.st_size).unwrap_or(0),
+            mtime_ns: ns(st.st_mtime, st.st_mtime_nsec),
+            ctime_ns: ns(st.st_ctime, st.st_ctime_nsec),
+            uid: st.st_uid,
+            regular: is(st, SFlag::S_IFREG),
+        }
+    }
+
+    /// The stamp of an open file (`fstat`).
+    pub fn of_file(file: &std::fs::File) -> io::Result<Self> {
+        fstat(file).map(|st| Self::of(&st)).map_err(io::Error::from)
+    }
+}
+
 /// Bytes of a `CLAUDE.md` read for its content hash (§4.1: bounded marker reads).
 pub const MAX_MARKER_BYTES: u64 = 256 * 1024;
 
@@ -251,6 +282,18 @@ impl DirHandle {
             h.update(size.to_le_bytes());
         }
         Some(h.finalize().into())
+    }
+
+    /// The [`Stamp`] of `name` (`fstatat(AT_SYMLINK_NOFOLLOW)`): nothing is opened, no symlink
+    /// followed.
+    pub fn stamp(&self, name: &OsStr) -> io::Result<Stamp> {
+        fstatat(
+            self.dir.as_fd(),
+            name,
+            nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW,
+        )
+        .map(|st| Stamp::of(&st))
+        .map_err(io::Error::from)
     }
 
     /// Modification time (Unix seconds) of `name`, without following symlinks.

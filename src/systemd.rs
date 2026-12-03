@@ -6,7 +6,7 @@
 //! `systemctl` is found on `PATH` (tests put a stand-in first on `PATH`). These are CLI-side
 //! children, never children of the sandboxed daemon.
 
-use crate::error::{Error, Result, EXIT_ALREADY_RUNNING, EXIT_PORT_IN_USE};
+use crate::error::{Error, Result, EXIT_ALREADY_RUNNING, EXIT_PORT_IN_USE, EXIT_SCHEMA_NEWER};
 use crate::paths::{find_executable, Dirs, EnvVars, Owner};
 use std::ffi::OsString;
 use std::io::Write;
@@ -60,8 +60,9 @@ pub fn unit_text() -> String {
          Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin\n\
          Restart=on-failure\n\
          RestartSec=5\n\
-         # Port in use ({EXIT_PORT_IN_USE}) and another instance running ({EXIT_ALREADY_RUNNING}): restarting cannot help.\n\
-         RestartPreventExitStatus={EXIT_PORT_IN_USE} {EXIT_ALREADY_RUNNING}\n\
+         # Port in use ({EXIT_PORT_IN_USE}), another instance running ({EXIT_ALREADY_RUNNING}), a database\n\
+         # from a newer ccwm ({EXIT_SCHEMA_NEWER}): restarting cannot help.\n\
+         RestartPreventExitStatus={EXIT_PORT_IN_USE} {EXIT_ALREADY_RUNNING} {EXIT_SCHEMA_NEWER}\n\
          TimeoutStopSec=10\n\
          # A hard limit on the memory of the daemon and its git and claude children together, with\n\
          # no swap on top. ccwm normally needs 20-30 MiB: reaching the limit means something is\n\
@@ -326,7 +327,7 @@ mod tests {
             "Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
             "Restart=on-failure",
             "RestartSec=5",
-            "RestartPreventExitStatus=10 11",
+            "RestartPreventExitStatus=10 11 12",
             "TimeoutStopSec=10",
             "MemoryMax=2G",
             "MemorySwapMax=0",
@@ -382,6 +383,7 @@ mod tests {
         }
         assert_eq!(EXIT_PORT_IN_USE, 10);
         assert_eq!(EXIT_ALREADY_RUNNING, 11);
+        assert_eq!(EXIT_SCHEMA_NEWER, 12);
     }
 
     #[test]

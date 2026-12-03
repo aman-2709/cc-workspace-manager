@@ -1,0 +1,36 @@
+{
+ "pid": 4242,
+ "sessionId": "5e55a0b1-2c3d-4e5f-8a9b-0c1d2e3f4a5b",
+ "cwd": "/home/synthetic/project",
+ "startedAt": 1764400000000,
+ "procStart": "1234567",
+ "version": "2.1.334",
+ "peerProtocol": 1,
+ "peerFeatures": [
+  "SYNTHETIC-FEATURE-CANARY"
+ ],
+ "kind": "interactive",
+ "entrypoint": "cli",
+ "pidDomain": "SYNTHETIC-PIDDOMAIN-CANARY",
+ "asksForConvertedSkills": false,
+ "messagingSocketPath": "/run/user/1000/SYNTHETIC-SOCKET-CANARY",
+ "name": "SYNTHETIC-NAME-CANARY",
+ "nameSource": "derived",
+ "nameSince": 1764400000100,
+ "formerNames": [
+  {
+   "name": "SYNTHETIC-FORMER-NAME-CANARY",
+   "sessionId": "SYNTHETIC-FORMER-SESSION-CANARY",
+   "until": 1764400000050
+  },
+  {
+   "name": "SYNTHETIC-FORMER-NAME-CANARY",
+   "sessionId": "SYNTHETIC-FORMER-SESSION-CANARY",
+   "until": 1764400000080
+  }
+ ],
+ "status": "busy",
+ "updatedAt": 1764400001000,
+ "statusUpdatedAt": 1764400001000,
+ "bridgeSessionId": "SYNTHETIC-BRIDGE-CANARY"
+}

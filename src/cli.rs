@@ -93,7 +93,14 @@ pub enum Command {
     /// Restart the ccwm.service user unit (`systemctl --user restart`).
     Restart,
     /// Check the installation and the running daemon; suggests fixes, never applies them.
-    Doctor,
+    Doctor {
+        /// Also run your own `claude agents --json` once and compare it with the daemon's view of
+        /// Claude Code's session registry (pids, session ids, states; prints counts and field
+        /// names only). It runs here, with your rights, outside the daemon's sandbox; verified on
+        /// 2.1.334: writes nothing under the config directory.
+        #[arg(long)]
+        cross_check: bool,
+    },
     /// Install or remove the systemd user unit.
     Service {
         #[command(subcommand)]
@@ -115,7 +122,7 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         rest: Vec<std::ffi::OsString>,
     },
-    /// The Claude Code hooks of the session activity indicator (opt-in).
+    /// The Claude Code hooks of the session activity indicator (an optional fallback).
     Hooks {
         #[command(subcommand)]
         action: HooksAction,
@@ -167,7 +174,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Start => unit_command("start"),
         Command::Stop => unit_command("stop"),
         Command::Restart => unit_command("restart"),
-        Command::Doctor => crate::doctor::run(),
+        Command::Doctor { cross_check } => crate::doctor::run(cross_check),
         Command::Service {
             action: ServiceAction::Install,
         } => service_install(),
@@ -630,7 +637,12 @@ pub fn format_status(v: &serde_json::Value) -> String {
         s(v, "/claude/version"),
         s(v, "/claude/resume_supported")
     ));
-    out.push_str(&format_hooks(&v["hooks"]));
+    out.push_str(&format_open_sessions(&v["hooks"]));
+    out.push_str(&format_registry(
+        &v["registry"],
+        &v["sandbox"]["config_dir"],
+    ));
+    out.push_str(&format_hooks(&v["hooks"], v["registry"]["state"].as_str()));
     out.push_str(&format!(
         "  sandbox: {} (abi {}, filesystem {}, network {}, seccomp {})\n",
         s(v, "/sandbox/status"),
@@ -639,6 +651,7 @@ pub fn format_status(v: &serde_json::Value) -> String {
         s(v, "/sandbox/network"),
         s(v, "/sandbox/seccomp")
     ));
+    out.push_str(&format_config_dir(&v["sandbox"]["config_dir"]));
     let unverified = string_list(&v["sandbox"], "unverified");
     if !unverified.is_empty() {
         out.push_str(&format!(
@@ -649,36 +662,40 @@ pub fn format_status(v: &serde_json::Value) -> String {
     out
 }
 
-/// The session activity indicator's line of `ccwm status` (§21.10); nothing from a daemon that
-/// does not report it.
-pub fn format_hooks(h: &serde_json::Value) -> String {
+/// A count of a status object (`0` when absent).
+fn count(v: &serde_json::Value, key: &str) -> u64 {
+    v.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0)
+}
+
+/// The open Claude Code processes of `ccwm status` (§21.10, §22.10), whatever told the daemon
+/// about them (the registry, hooks or both): the shown ones by state, the hidden
+/// non-interactive ones, the ones without a project by reason, and the ones a limit kept out.
+/// Nothing from a daemon that does not report it.
+pub fn format_open_sessions(h: &serde_json::Value) -> String {
     if !h.is_object() {
         return String::new();
     }
-    let n = |k: &str| {
-        h.pointer(k)
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0)
-    };
-    if h.get("last_event_at")
-        .and_then(serde_json::Value::as_i64)
-        .is_none()
-        && n("/open") == 0
-    {
-        return "  hooks: no hook event since the daemon started (opt-in: `ccwm hooks print`)\n"
-            .into();
+    let n = |k: &str| count(h, k);
+    let states: Vec<String> = [
+        ("needs_approval", "needs approval"),
+        ("needs_input", "needs your answer"),
+        ("working", "working"),
+        ("working_background", "working on a background task"),
+        ("waiting", "waiting"),
+        ("unknown", "unknown"),
+    ]
+    .into_iter()
+    .filter(|(k, _)| n(k) > 0)
+    .map(|(k, words)| format!("{} {words}", n(k)))
+    .collect();
+    let mut parts = Vec::new();
+    if !states.is_empty() {
+        parts.push(states.join(", "));
     }
-    let mut parts = vec![format!(
-        "{} needs approval, {} working, {} waiting, {} unknown",
-        n("/needs_approval"),
-        n("/working"),
-        n("/waiting"),
-        n("/unknown")
-    )];
-    if n("/hidden_noninteractive") > 0 {
+    if n("hidden_noninteractive") > 0 {
         parts.push(format!(
             "{} non-interactive hidden",
-            n("/hidden_noninteractive")
+            n("hidden_noninteractive")
         ));
     }
     let unassigned: Vec<String> = h
@@ -693,14 +710,161 @@ pub fn format_hooks(h: &serde_json::Value) -> String {
     if !unassigned.is_empty() {
         parts.push(format!("not in a project: {}", unassigned.join(", ")));
     }
+    if n("limit_interactive") + n("limit_noninteractive") > 0 {
+        parts.push(format!(
+            "not tracked (limit): {} interactive, {} non-interactive",
+            n("limit_interactive"),
+            n("limit_noninteractive")
+        ));
+    }
+    if n("open") == 0 && parts.is_empty() {
+        return "  open sessions: none\n".into();
+    }
+    let detail = if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join("; "))
+    };
+    format!("  open sessions: {}{detail}\n", n("open"))
+}
+
+/// The rule of `sandbox.config_dir` (§22.9): `covered`, `narrow` or `broad`; `None` while
+/// filesystem access is not confined (or from an older daemon).
+fn config_dir_rule(c: &serde_json::Value) -> Option<&str> {
+    c.get("rule").and_then(serde_json::Value::as_str)
+}
+
+/// The registry is unreadable because the narrow read rule covers only the `sessions/` folder
+/// that existed when ccwm started, and it was created again (§22.9, A4): a restart fixes it.
+pub fn registry_needs_restart(
+    registry: &serde_json::Value,
+    config_dir: &serde_json::Value,
+) -> bool {
+    registry.get("state").and_then(serde_json::Value::as_str) == Some("unreadable")
+        && config_dir_rule(config_dir) == Some("narrow")
+}
+
+/// Text shared by `ccwm status` and `ccwm doctor` for [`registry_needs_restart`].
+pub const REGISTRY_RESTART: &str = "unreadable — restart ccwm: Claude Code's sessions folder was created again after ccwm started, and the sandbox's narrow read rule covers only the folder that existed then";
+
+/// How much of Claude Code's config directory the daemon may read (§22.9), in words shared by
+/// `ccwm status` and `ccwm doctor`; `None` while filesystem access is not confined.
+pub fn config_dir_text(c: &serde_json::Value) -> Option<String> {
+    Some(match config_dir_rule(c)? {
+        "covered" => match c.get("root").and_then(serde_json::Value::as_str) {
+            Some(root) => format!("covered by the discovery root {root} (readable in full)"),
+            None => "covered by a discovery root (readable in full)".into(),
+        },
+        "narrow" => "narrow (only its projects and sessions folders, as they were at start)".into(),
+        "broad" => {
+            "broad (all of it: its projects or sessions folder did not exist at start)".into()
+        }
+        _ => return None,
+    })
+}
+
+/// The config directory's line of `ccwm status`; nothing while filesystem access is not
+/// confined (the sandbox line says so).
+pub fn format_config_dir(c: &serde_json::Value) -> String {
+    config_dir_text(c).map_or_else(String::new, |t| format!("  claude config folder: {t}\n"))
+}
+
+/// Claude Code's session registry in `ccwm status` (§22.10): its state and what the last read
+/// found, counts only; `config_dir` is the sandbox's `config_dir` (an unreadable registry under
+/// a narrow rule asks for a restart). Nothing from a daemon that does not report it.
+pub fn format_registry(r: &serde_json::Value, config_dir: &serde_json::Value) -> String {
+    registry_text(r, config_dir).map_or_else(String::new, |t| format!("  registry: {t}\n"))
+}
+
+/// The registry's state in words, shared by `ccwm status` and `ccwm doctor`; `None` from a
+/// daemon that does not report it.
+pub fn registry_text(r: &serde_json::Value, config_dir: &serde_json::Value) -> Option<String> {
+    if !r.is_object() {
+        return None;
+    }
+    let n = |k: &str| count(r, k);
+    let read = when(r, "/last_read_at");
+    if registry_needs_restart(r, config_dir) {
+        return Some(format!("{REGISTRY_RESTART} (tried {read})"));
+    }
+    Some(match r.get("state").and_then(serde_json::Value::as_str) {
+        None => "not read yet".into(),
+        Some("absent") => format!(
+            "absent (no sessions folder in Claude Code's config directory: hooks and session files only; looked {read})"
+        ),
+        Some("unreadable") => format!(
+            "UNREADABLE (Claude Code's sessions folder cannot be read: hooks and session files only; tried {read})"
+        ),
+        Some(state) => {
+            let mut parts = vec![format!("{} accepted", n("accepted"))];
+            let rejected: Vec<String> = r
+                .get("rejected")
+                .and_then(serde_json::Value::as_object)
+                .map(|o| {
+                    o.iter()
+                        .map(|(k, v)| format!("{} {k}", v.as_u64().unwrap_or(0)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !rejected.is_empty() {
+                parts.push(format!("refused: {}", rejected.join(", ")));
+            }
+            for (key, words) in [
+                ("unknown_values", "with a value this ccwm does not know"),
+                ("fallback_start_checks", "checked by the start-time fallback"),
+                ("other_entries", "other entries (never opened)"),
+            ] {
+                if n(key) > 0 {
+                    parts.push(format!("{} {words}", n(key)));
+                }
+            }
+            format!(
+                "{state}, {} file(s): {}; read {read}",
+                n("files"),
+                parts.join(", ")
+            )
+        }
+    })
+}
+
+/// What `ccwm status` and `ccwm doctor` say when no hook event arrived (§21.10, §22.10): hooks
+/// are an optional fallback. With the registry recognized live states come from it; absent or
+/// unreadable, hooks are the only source left; from a daemon that does not report the registry,
+/// only that they are optional.
+pub fn no_hook_events_text(registry_state: Option<&str>) -> String {
+    match registry_state {
+        Some("recognized") => {
+            "none received (optional; live state comes from Claude Code's session registry)".into()
+        }
+        Some(state @ ("absent" | "unreadable")) => format!(
+            "none received (optional: `ccwm hooks print`; Claude Code's session registry is {state}, so hooks are the only source of live state)"
+        ),
+        _ => "none received (optional: `ccwm hooks print`)".into(),
+    }
+}
+
+/// The hook line of `ccwm status` (§21.10): the fallback when the registry says nothing about a
+/// process. Nothing from a daemon that does not report it.
+pub fn format_hooks(h: &serde_json::Value, registry_state: Option<&str>) -> String {
+    if !h.is_object() {
+        return String::new();
+    }
+    if h.get("last_event_at")
+        .and_then(serde_json::Value::as_i64)
+        .is_none()
+        && count(h, "received") == 0
+    {
+        return format!(
+            "  hooks (fallback): {}\n",
+            no_hook_events_text(registry_state)
+        );
+    }
     format!(
-        "  hooks: {} open session(s) ({}), last event {}; {} received, {} stale, {} from session files, refused: {}\n",
-        n("/open"),
-        parts.join("; "),
+        "  hooks (fallback): last event {}; {} received, {} stale, {} from session files, refused: {}\n",
         when(h, "/last_event_at"),
-        n("/received"),
-        n("/stale"),
-        n("/session_file_facts"),
+        count(h, "received"),
+        count(h, "stale"),
+        count(h, "session_file_facts"),
         refused_text(h),
     )
 }
@@ -1214,6 +1378,23 @@ mod tests {
         );
     }
 
+    /// A5 (the maintainer, 2026-12-02): the cross-check's help states what was verified.
+    #[test]
+    fn the_cross_check_help_says_what_was_verified() {
+        let mut cmd = Cli::command();
+        let help = cmd
+            .find_subcommand_mut("doctor")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        let flat = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains("outside the daemon's sandbox; verified on 2.1.334: writes nothing under the config directory"),
+            "{help}"
+        );
+        assert!(!flat.contains("not been verified"), "{help}");
+    }
+
     #[test]
     fn parses_serve_and_open() {
         let c = Cli::try_parse_from(["ccwm", "serve", "--port", "9000", "--config", "/x/c.toml"])
@@ -1607,6 +1788,180 @@ mod status_tests {
         assert!(
             r.is_err() && n == 1,
             "other errors (e.g. an impostor) fail at once"
+        );
+    }
+
+    #[test]
+    fn open_sessions_list_only_the_states_present_and_the_limits() {
+        assert_eq!(
+            format_open_sessions(&serde_json::Value::Null),
+            "",
+            "an older daemon"
+        );
+        assert_eq!(
+            format_open_sessions(&serde_json::json!({"open": 0})),
+            "  open sessions: none\n"
+        );
+        assert_eq!(
+            format_open_sessions(&serde_json::json!({
+                "open": 4, "needs_approval": 1, "needs_input": 1, "working_background": 1, "unknown": 1,
+                "hidden_noninteractive": 2, "unassigned": {"not_registered": 1},
+                "limit_interactive": 0, "limit_noninteractive": 3
+            })),
+            "  open sessions: 4 (1 needs approval, 1 needs your answer, 1 working on a background task, 1 unknown; 2 non-interactive hidden; not in a project: 1 not registered; not tracked (limit): 0 interactive, 3 non-interactive)\n"
+        );
+        assert_eq!(
+            format_open_sessions(&serde_json::json!({"open": 0, "hidden_noninteractive": 1})),
+            "  open sessions: 0 (1 non-interactive hidden)\n"
+        );
+    }
+
+    #[test]
+    fn the_registry_line_says_what_the_last_read_found() {
+        assert_eq!(
+            format_registry(&serde_json::Value::Null, &serde_json::Value::Null),
+            "",
+            "an older daemon"
+        );
+        assert_eq!(
+            format_registry(
+                &serde_json::json!({"state": null}),
+                &serde_json::Value::Null
+            ),
+            "  registry: not read yet\n"
+        );
+        let absent = format_registry(
+            &serde_json::json!({"state": "absent", "last_read_at": 0}),
+            &serde_json::Value::Null,
+        );
+        assert!(
+            absent.starts_with("  registry: absent (no sessions folder"),
+            "{absent}"
+        );
+        let unreadable = format_registry(
+            &serde_json::json!({"state": "unreadable"}),
+            &serde_json::Value::Null,
+        );
+        assert!(
+            unreadable.starts_with("  registry: UNREADABLE"),
+            "{unreadable}"
+        );
+        assert!(unreadable.contains("tried unknown"), "{unreadable}");
+        let text = format_registry(
+            &serde_json::json!({
+                "state": "recognized", "files": 5, "accepted": 2, "rejected": {"gone": 1, "reused": 2},
+                "unknown_values": 1, "fallback_start_checks": 1, "other_entries": 3, "last_read_at": null
+            }),
+            &serde_json::Value::Null,
+        );
+        assert_eq!(
+            text,
+            "  registry: recognized, 5 file(s): 2 accepted, refused: 1 gone, 2 reused, 1 with a value this ccwm does not know, 1 checked by the start-time fallback, 3 other entries (never opened); read unknown\n"
+        );
+        let plain = format_registry(
+            &serde_json::json!({
+                "state": "recognized", "files": 1, "accepted": 1, "rejected": {}
+            }),
+            &serde_json::Value::Null,
+        );
+        assert_eq!(
+            plain,
+            "  registry: recognized, 1 file(s): 1 accepted; read unknown\n"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_registry_under_the_narrow_rule_asks_for_a_restart() {
+        let unreadable = serde_json::json!({"state": "unreadable", "last_read_at": null});
+        let narrow = serde_json::json!({"rule": "narrow"});
+        assert!(registry_needs_restart(&unreadable, &narrow));
+        assert_eq!(
+            format_registry(&unreadable, &narrow),
+            format!("  registry: {REGISTRY_RESTART} (tried unknown)\n")
+        );
+        // Only under the narrow rule: covered and broad rules read whatever is there.
+        for other in [
+            serde_json::json!({"rule": "broad"}),
+            serde_json::json!({"rule": "covered", "root": "/h"}),
+            serde_json::Value::Null,
+        ] {
+            assert!(!registry_needs_restart(&unreadable, &other), "{other}");
+            assert!(format_registry(&unreadable, &other).starts_with("  registry: UNREADABLE"));
+        }
+        // Only when unreadable.
+        for state in ["absent", "recognized"] {
+            let r = serde_json::json!({"state": state});
+            assert!(!registry_needs_restart(&r, &narrow), "{state}");
+        }
+    }
+
+    #[test]
+    fn the_config_folder_line_names_the_rule() {
+        assert_eq!(
+            format_config_dir(&serde_json::Value::Null),
+            "",
+            "not confined"
+        );
+        assert_eq!(
+            format_config_dir(&serde_json::json!({"rule": "later"})),
+            "",
+            "unknown rule"
+        );
+        assert_eq!(
+            format_config_dir(&serde_json::json!({"rule": "covered", "root": "/home/u"})),
+            "  claude config folder: covered by the discovery root /home/u (readable in full)\n"
+        );
+        assert_eq!(
+            format_config_dir(&serde_json::json!({"rule": "covered"})),
+            "  claude config folder: covered by a discovery root (readable in full)\n",
+            "privacy mode hides the root"
+        );
+        assert_eq!(
+            format_config_dir(&serde_json::json!({"rule": "narrow"})),
+            "  claude config folder: narrow (only its projects and sessions folders, as they were at start)\n"
+        );
+        assert_eq!(
+            format_config_dir(&serde_json::json!({"rule": "broad"})),
+            "  claude config folder: broad (all of it: its projects or sessions folder did not exist at start)\n"
+        );
+    }
+
+    #[test]
+    fn the_hook_line_is_the_fallback() {
+        assert_eq!(
+            format_hooks(&serde_json::Value::Null, Some("recognized")),
+            "",
+            "an older daemon"
+        );
+        let none = serde_json::json!({"received": 0, "open": 3, "refused": {}});
+        assert_eq!(
+            format_hooks(&none, Some("recognized")),
+            "  hooks (fallback): none received (optional; live state comes from Claude Code's session registry)\n",
+            "open processes known from the registry alone"
+        );
+        for state in ["absent", "unreadable"] {
+            assert_eq!(
+                format_hooks(&none, Some(state)),
+                format!("  hooks (fallback): none received (optional: `ccwm hooks print`; Claude Code's session registry is {state}, so hooks are the only source of live state)\n"),
+            );
+        }
+        for state in [None, Some("bogus")] {
+            assert_eq!(
+                format_hooks(&none, state),
+                "  hooks (fallback): none received (optional: `ccwm hooks print`)\n",
+                "a daemon without the registry, or a state this CLI does not know"
+            );
+        }
+        let text = format_hooks(
+            &serde_json::json!({
+                "received": 2, "stale": 0, "session_file_facts": 1, "last_event_at": null,
+                "refused": {"malformed": 1}
+            }),
+            Some("recognized"),
+        );
+        assert_eq!(
+            text,
+            "  hooks (fallback): last event unknown; 2 received, 0 stale, 1 from session files, refused: 1 malformed\n"
         );
     }
 }
