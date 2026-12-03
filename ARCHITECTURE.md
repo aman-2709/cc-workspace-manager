@@ -312,7 +312,8 @@ same_file_system = true
 `watch.debounce_ms` (2000), `activity.inactive_after_days` (7), `activity.dormant_after_days` (30),
 `activity.events_per_project` (200), `git.allow_unhardened_status` (false).
 M3 keys: `discovery.full_scan` (false), `sessions.dir` (unset: `$CLAUDE_CONFIG_DIR`, else `~/.claude`; absolute),
-`sessions.store_prompt_text` (false), `ui.default_view` (`cards`), `ui.theme` (`system`), `ui.privacy` (false).
+`sessions.store_prompt_text` (false), `ui.default_view` (`cards`; `table` from v0.4), `ui.theme` (`system`; `dark` from
+v0.2.2), `ui.privacy` (false).
 `PUT /settings` accepts only the Settings page's keys (M3.1, review L7: `server.port`; `discovery.roots`, `exclude`,
 `max_depth`, `same_file_system`, `scan_interval_secs`, `missing_retention_days`, `full_scan`; `watch.budget`;
 `activity.inactive_after_days`, `dormant_after_days`; `sessions.dir`, `store_prompt_text`; `ui.*`), rejects port 0
@@ -546,7 +547,7 @@ Errors: `{"error":{"code":"…","message":"…"}}` — codes `invalid_argument 4
 | `POST /auth/exchange` | Public + Origin | `{"bootstrap_token"}` → `{"session_token","expires_at","rotate_after"}`; bad/used/expired ⇒ identical 401 |
 | `POST /auth/rotate` | Bearer (authenticated by the service; the only route an overdue token may use) | → new `session_token` (+ times); the old token stays valid 60 s |
 | `POST /auth/logout` | Session | revokes the session → 204 |
-| `GET /projects` | Session | `q` (name, path, branch), `sort` (`activity` default \| `name` \| `commit`), `order` (default `desc` for times, `asc` for names), `activity` (`all`\|`today`\|`week`\|`inactive`\|`dormant`\|`unknown`), `dirty`, `include_missing`, `include_ignored` (`1`\|`0`\|`true`\|`false`), `limit` 1–200 (default 50), `cursor` → `{"items":[project],"next_cursor","total"}`; `has_sessions`, `sort=session`, `privacy` are rejected until M3 |
+| `GET /projects` | Session | (v0.2/v0.3 additions: `has_sessions`, `missing_only`, `live`, the leading `live_rank` key with `indicator.live_first`) `q` (name, path, branch), `sort` (`activity` default \| `file` \| `name` \| `commit` \| `session`), `order` (default `desc` for times, `asc` for names), `activity` (`all`\|`today`\|`week`\|`inactive`\|`dormant`\|`unknown`), `dirty`, `include_missing`, `include_ignored` (`1`\|`0`\|`true`\|`false`), `limit` 1–200 (default 50), `cursor` → `{"items":[project],"next_cursor","total"}`; `has_sessions`, `sort=session`, `privacy` are rejected until M3 |
 | `GET /projects/{id}` | Session | project + `git_detail{head{hash,short,subject,author,time},remote_url,files{staged,modified,untracked}}`; malformed or unknown id ⇒ 404 |
 | `PUT` / `DELETE /projects/{id}/ignore` | Session + Origin | ignore / un-ignore (by canonical path; idempotent) → the project |
 | `POST /refresh` | Session + Origin | 202 `{"status":"accepted","done_at_scans_finished":n}` |
@@ -2342,3 +2343,46 @@ to screen's own expansion and started a plain `claude` that was ended at its tru
   (6); refusing to open it`, the database byte for byte unchanged (SHA-256 before and after). The directories
   were removed afterwards. `tests/process.rs::a_database_from_a_newer_ccwm_is_refused_and_left_alone` checks the
   same path for this build (schema 99).
+
+## 17. v0.4 design — dashboard redesign (approved 2026-12-03; in progress)
+
+The spec is REQUIREMENTS.md §23; the steps are in ROADMAP.md "v0.4.0" and `docs/plans/v0.4.0.md`; the design
+record (proposal, decisions, six synthetic screenshots) is `docs/design/v0.4/`, kept out of the release archive like
+`docs/plans/`. This is the design in short; the as-built notes follow each step.
+
+**What stays.** Three embedded files (`web/index.html`, `app.css`, `app.js`; `include_str!`, §2), no framework, no
+dependency, no subdirectory in `web/` (`tests/http.rs` reads every entry there as a file), the CSP byte for byte, the
+no-`innerHTML` grep, server-side privacy, `loadAll` paging, the WebSocket client and its 4401 handling, the auth
+helpers and the `ccwm.session` storage key, and the pure helpers the node tests cover (live labels, wording, Git,
+settings diff). The API is unchanged except B1 (`prompts=0|1` on the sessions listing, default `0`).
+
+**Shell and routing.** A sidebar (navigation with `/stats` counts, a status block from `/service/status`: the
+sandbox's `status`/`seccomp`, the registry's `state` with `config_dir.rule` for the "Why?" text, `hooks.received`)
+and one page region. A hash router: `#/overview`, `#/projects` (optionally `?live=`), `#/settings`. The sign-in code
+removes the fragment only when it starts with `#bt=`, before the router reads `location.hash`; the router never
+reads `#bt=`. A route never carries search text or a project id.
+
+**Keyed rendering.** The loaded projects live in a `Map` by id. A WebSocket `project` message (the full privacy-aware
+`ProjectView`, `live` included) replaces that project's element in every place it is shown; the debounced refetch
+returns the server's order, and a reconciliation by key moves, adds and removes elements without recreating the
+unchanged ones (focus, hover, an open menu, the selection and the panel survive). The decision whether to apply a new
+order now or offer "Order updated · Apply" is a pure function of (pointer in list, focus in list, menu open). The
+notice slot is decided the same way: one notice by severity (disconnected > degraded > Git), its height change
+deferred while the pointer or focus is in the list.
+
+**Column sets.** A pure function maps (window width, panel open, live available) to the list of table columns; the
+renderer builds only those and sets the group rows' `colspan` from their number. A `matchMedia` listener re-renders
+the header and rows when the set changes. CSS gives widths (`table-layout: fixed`, Claude 15rem, Last activity
+8.5rem) and never hides cells: a group row spanning more columns than are shown hands their width to columns that do
+not exist (measured on the mockups: 68 px lost at 1,280 px).
+
+**Details panel.** A non-modal `<aside>` (an overlay below 1,200 px). It fetches `GET /projects/{id}` and the sessions
+listing without prompts on open; "Show last prompt" asks `prompts=1` for one session. Open sessions are matched to
+listed sessions by id (`SessionView.live`).
+
+**Tests.** Node tests stay pure (no DOM harness, no new dependency): the route parser, column sets, reconciliation
+operations, the reorder and notice decisions, the disconnected label, the toolbar's query mapping, copy outcomes,
+the token contrast and hue rules. `tests/ui.rs` runs every `tests/ui/*.test.js`. DOM behaviour (focus kept across
+patches, no horizontal scroll, the shell's states) is checked with a Playwright script outside the repository,
+against the real daemon in `ccwm-synth`, re-run at every review stop.
+

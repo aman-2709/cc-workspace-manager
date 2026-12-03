@@ -509,7 +509,7 @@ unpacked release folder:
 or delete the folders listed in the table yourself.
 
 Your projects and Claude Code's sessions are never touched either way. If you added the hooks, remove them
-too ([step 6](#turn-it-off)); until then they do nothing, silently.
+too ([Remove the hooks](#remove-the-hooks)); until then they do nothing, silently.
 
 ## 10. Troubleshooting
 

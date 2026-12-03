@@ -484,6 +484,34 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
 
 ---
 
+## v0.4.0 — dashboard redesign (REQUIREMENTS.md §23, ARCHITECTURE.md §17; approved 2026-12-03; in progress)
+
+Branch `v0.4-ui` from `main` (`316a6a4`); one local commit per reviewable step, signed off, no AI attribution;
+never on `main`, never pushed or tagged by the agent. **Review stops:** stop 1 (Phase 1, approved 2026-12-03),
+stop 2 after step 3, stop 3 after step 9, stop 4 after step 11. The Playwright script (outside the repository) is
+re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: `docs/design/v0.4/`.
+
+- [x] **Stop 1 — Phase 1:** re-audit, concept C, mockups, the re-check against the brief; approved 2026-12-03.
+- [x] **Step 0 — re-read** of README, ARCHITECTURE.md, SECURITY.md, `docs/`, the UI tests (2026-12-03); findings in
+  the design record §16, decisions §17.
+- [ ] **Step 1 — spec:** REQUIREMENTS.md §23 (+ §0, §7.3, §9, §10, §11, §12, §21.8, §22.10, Appendix A);
+  ARCHITECTURE.md §17 (+ two stale lines); this section; the plan; `docs/design/v0.4/`; `docs/design/` out of the
+  release archive (`package-release.sh`, `tests/service.rs`); the user guide's broken `#turn-it-off` link.
+- [ ] **Step 2 — tokens and primitives:** the design tokens in `app.css`, the type scale, buttons, live/Git/tag
+  components, the icon builder; the node contrast and hue tests on the new tokens; no layout change.
+- [ ] **Step 3 — app shell:** sidebar, status block (sandbox, live-source line with "Why?"), notice slot, hash router
+  (only `#bt=` removed), Settings in the shell (shortcuts switch, Sign out), footer; `ui.default_view` default
+  `table`. **→ Review stop 2.**
+- [ ] **Step 4 — B1:** `prompts=0|1` (default `0`) with its tests. B2 and B3 each their own commit, only if approved.
+- [ ] **Step 5 — keyed rendering:** the store by id, in-place patches, reconciliation, deferred reordering.
+- [ ] **Step 6 — Projects table:** toolbar, Filters and Sort menus, chips, column sets, row keyboard, widths.
+- [ ] **Step 7 — details panel** (B3 decided first).
+- [ ] **Step 8 — Overview.**
+- [ ] **Step 9 — cards.** **→ Review stop 3.**
+- [ ] **Step 10 — palette and shortcuts.**
+- [ ] **Step 11 — validation and docs:** the full Playwright run, timings, `bench.py`, README and user-guide images,
+  docs, CHANGELOG 0.4.0, version 0.4.0. **→ Review stop 4** (before/after screenshots).
+
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 
 - [ ] Full session history, expandable conversations, resume for older sessions
