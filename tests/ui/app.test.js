@@ -351,7 +351,7 @@ test("Missing only is its own server flag; the commit column shows a dash when t
 
 // ---- v0.2: the session activity indicator (REQUIREMENTS.md §21.8) ------------------------------
 const {
-  urgentLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
+  timedLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
 } = require("../../web/app.js");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -359,6 +359,7 @@ const path = require("node:path");
 const one = (state, extra = {}) => ({
   state, sessions: 1, needs_approval: 0, needs_input: 0, working: 0, working_background: 0, waiting: 0, unknown: 0, [state]: 1,
   since: 1000, needs_approval_since: state === "needs_approval" ? 1000 : null, needs_input_since: state === "needs_input" ? 1000 : null,
+  working_background_since: state === "working_background" ? 1000 : null,
   provenance: "hook", ...extra,
 });
 
@@ -404,17 +405,18 @@ test("the tooltip names where the state comes from; the approval note only with 
 
 test("Needs approval and Needs your answer count whole minutes from entering the state", () => {
   for (const [state, label] of [["needs_approval", "Needs approval"], ["needs_input", "Needs your answer"]]) {
-    assert.strictEqual(urgentLabel(state, 1000, 1000), label);
-    assert.strictEqual(urgentLabel(state, 1000, 1059), label);
-    assert.strictEqual(urgentLabel(state, 1000, 1060), `${label} · 1 min`);
-    assert.strictEqual(urgentLabel(state, 1000, 1000 + 59 * 60 + 59), `${label} · 59 min`);
-    assert.strictEqual(urgentLabel(state, 1000, 900), label, "a clock behind the server's");
-    assert.strictEqual(urgentLabel(state, null, 5000), label);
+    assert.strictEqual(timedLabel(state, 1000, 1000), label);
+    assert.strictEqual(timedLabel(state, 1000, 1059), label);
+    assert.strictEqual(timedLabel(state, 1000, 1060), `${label} · 1 min`);
+    assert.strictEqual(timedLabel(state, 1000, 1000 + 59 * 60 + 59), `${label} · 59 min`);
+    assert.strictEqual(timedLabel(state, 1000, 900), label, "a clock behind the server's");
+    assert.strictEqual(timedLabel(state, null, 5000), label);
     assert.strictEqual(liveDescriptor(one(state), 1000 + 180).label, `${label} · 3 min`);
+    assert.strictEqual(timedLabel(state, 1000, 1000 + 75 * 60), `${label} · 75 min`, "minutes, never hours");
   }
   // Each counts from its own time: an answer due since 1000 with an approval field set elsewhere.
   assert.strictEqual(liveDescriptor(one("needs_input", { needs_approval_since: 0 }), 1000 + 120).label, "Needs your answer · 2 min");
-  assert.strictEqual(liveDescriptor(one("working_background"), 1000 + 600).label, "Working (background task)", "no minutes");
+  assert.strictEqual(liveDescriptor(one("working"), 1000 + 600).label, "Working", "working on a turn: no minutes");
   assert.match(APPROVAL_NOTE, /approved that is still running shows here until it finishes/);
 });
 
@@ -436,7 +438,7 @@ test("several sessions: the counts per state in the tooltip and the accessible n
 
 test("a session's state in the detail panel is a one-session aggregate", () => {
   assert.deepStrictEqual(sessionLive({ state: "working", since: 7, provenance: "reported" }),
-    { state: "working", sessions: 1, working: 1, since: 7, provenance: "reported", needs_approval_since: null, needs_input_since: null });
+    { state: "working", sessions: 1, working: 1, since: 7, provenance: "reported", needs_approval_since: null, needs_input_since: null, working_background_since: null });
   assert.strictEqual(sessionLive({ state: "needs_approval", since: 9 }).needs_approval_since, 9);
   assert.strictEqual(sessionLive({ state: "needs_input", since: 9 }).needs_input_since, 9);
   assert.strictEqual(sessionLive({ state: "needs_input", since: 9 }).needs_approval_since, null);
@@ -708,11 +710,11 @@ test("the live label: the most urgent state, its minutes, and \"· N open\" only
 
 test("the minute counter rebuilds the label with liveLabel, so the count survives it", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  const refresh = js.match(/function refreshUrgentLabels\(\) \{[\s\S]*?\n  \}/)[0];
+  const refresh = js.match(/function refreshTimedLabels\(\) \{[\s\S]*?\n  \}/)[0];
   assert.match(refresh, /liveLabel\(/, "the counter uses the shared function");
-  assert.doesNotMatch(refresh, /urgentLabel\(/, "not the minutes alone (that would drop \"· N open\")");
-  assert.match(refresh, /\[URGENT_SINCE\[state\]\]: Number\(el\.dataset\.urgentSince\)/, "both urgent states, each with its own time");
-  assert.match(js, /setInterval\(refreshUrgentLabels, /);
+  assert.doesNotMatch(refresh, /timedLabel\(/, "not the minutes alone (that would drop \"· N open\")");
+  assert.match(refresh, /\[TIMED_SINCE\[state\]\]: Number\(el\.dataset\.timedSince\)/, "every timed state, each with its own time");
+  assert.match(js, /setInterval\(refreshTimedLabels, /);
   assert.match(refresh, /sessions: Number\(el\.dataset\.open\)/, "with the open count kept on the element");
   assert.match(js, /el\.dataset\.open = String\(live\.sessions \|\| 1\)/);
   // Simulate what the counter computes three minutes later for a project with two open sessions.
@@ -731,7 +733,7 @@ test("session counts say \"recorded\", never \"open\", with the tooltip explaini
   assert.match(js, /title: RECORDED_TIP, text: s\.count/, "the card's second line has the tooltip");
   assert.doesNotMatch(js, /"sessions in projects"|field\("Sessions", /, "the old wording is gone");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
-  assert.match(css, /\.col-live \{ width: 15rem;/, "the Claude column holds \"Needs approval · 59 min · 2 open\"");
+  assert.match(css, /\.col-live \{ width: 20rem;/, "the Claude column holds \"Working (background task) · 59 min · 12 open\" (measured in a browser)");
 });
 
 // ---- v0.2.1: last activity (REQUIREMENTS.md §5.3/§5.4) ------------------------------------------
@@ -898,6 +900,44 @@ test("table headers wrap within their column instead of overflowing into the nex
   assert.match(css, /^th, td \{[^}]*\}/m);
   assert.doesNotMatch(css.match(/^th, td \{([^}]*)\}/m)[1], /nowrap/, "nor through the shared rule");
   // Below a width, the table scrolls in its wrapper instead of squeezing the data columns.
-  assert.match(css, /^table \{[^}]*min-width: 76\.5rem;[^}]*table-layout: fixed;/m);
+  assert.match(css, /^table \{[^}]*min-width: 81\.5rem;[^}]*table-layout: fixed;/m);
   assert.match(css, /^\.table-wrap \{[^}]*overflow-x: auto;/m, "the wrapper scrolls");
+});
+
+// ---- v0.3.0: how long a background task has been running ---------------------------------------
+test("Working (background task) counts minutes, then whole hours, from the earliest entry", () => {
+  const label = "Working (background task)";
+  const at = 1000;
+  for (const [after, want] of [
+    [0, label], [59, label], [60, `${label} · 1 min`], [59 * 60 + 59, `${label} · 59 min`],
+    [60 * 60, `${label} · 1 h`], [2 * 3600 - 1, `${label} · 1 h`], [5 * 3600 + 59 * 60, `${label} · 5 h`],
+    [-100, label],
+  ]) assert.strictEqual(timedLabel("working_background", at, at + after), want, `after ${after} s`);
+  assert.strictEqual(timedLabel("working_background", null, at + 7200), label, "no time: no duration");
+  // One session, and with the count (the earliest background task's time, whatever leads).
+  assert.strictEqual(liveDescriptor(one("working_background"), 1000 + 3 * 3600).label, `${label} · 3 h`);
+  assert.strictEqual(liveLabel({ state: "working_background", sessions: 2, working_background_since: at }, at + 90 * 60),
+    `${label} · 1 h · 2 open`);
+  // The detail panel's one-session aggregate carries it too.
+  assert.strictEqual(sessionLive({ state: "working_background", since: 9 }).working_background_since, 9);
+  assert.strictEqual(liveDescriptor(sessionLive({ state: "working_background", since: at }), at + 120).label, `${label} · 2 min`);
+  // Working on a turn is not timed, even with a since.
+  assert.strictEqual(liveLabel({ state: "working", sessions: 1, since: at, working_background_since: at }, at + 7200), "Working");
+  // The counter on the page refreshes it like the urgent states.
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /working_background: "working_background_since"/, "a timed state");
+  assert.strictEqual(liveLabel({ state: "working_background", working_background_since: at, sessions: Number("1") }, at + 3700),
+    `${label} · 1 h`, "what the counter computes from the element's data");
+});
+
+test("a long live label fits: the table's Claude column is wide enough, a narrow card ends it in an ellipsis", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+  // Measured in headless Chromium (ARCHITECTURE.md §13q): "Working (background task) · 59 min · 12 open"
+  // needs about 18.5rem; the table's minimum width grew by the same 5rem as the column.
+  assert.match(css, /^table \{[^}]*min-width: 81\.5rem;/m);
+  assert.match(css, /^\.live-line \.live \{ max-width: 100%; \}/m, "the card's live line never pushes past the card");
+  assert.match(css, /^\.live-line \.live-label \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; \}/m, "the label shrinks with an ellipsis");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /h\("p", \{ class: "line live-line" \}, live\)/, "the card's live line has the class");
+  assert.match(js, /const el = h\("span", \{ class: d\.cls, title: d\.title \}/, "the full state stays in the tooltip");
 });

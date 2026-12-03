@@ -185,9 +185,13 @@ const LIVE_CLASS = {
   needs_approval: "needs-approval", needs_input: "needs-input", working: "working",
   working_background: "working-background", waiting: "waiting", unknown: "unknown",
 };
-// The urgent states count whole minutes from the earliest entry into them (§21.8, §22.5): the
-// field of the aggregate that holds it.
-const URGENT_SINCE = { needs_approval: "needs_approval_since", needs_input: "needs_input_since" };
+// The states whose label counts the time since the earliest entry into them (§21.8, §22.5): the
+// field of the aggregate that holds it. The urgent states count minutes; a background task (a dev
+// server can hold it for hours) minutes, then whole hours.
+const TIMED_SINCE = {
+  needs_approval: "needs_approval_since", needs_input: "needs_input_since", working_background: "working_background_since",
+};
+const IN_HOURS = new Set(["working_background"]);
 // Where a state comes from (§22.5), named in the tooltip.
 const PROVENANCE = {
   reported: "Reported by Claude Code", hook: "From Claude Code hooks", recorded: "From the session file",
@@ -199,23 +203,25 @@ const APPROVAL_NOTE = "Claude Code does not report an approval: a tool you appro
 const LIVE_FILTERS = [["waiting", "Waiting for me"], ["working", "Working"], ["open", "Open"]];
 const LIVE_STATS = { waiting: "waiting_for_me", working: "working", open: "open" };
 
-// An urgent state's label ("Needs approval", "Needs your answer"), and from the first full minute
-// since `since` "… · N min".
-function urgentLabel(state, since, now) {
+// A timed state's label ("Needs approval", "Needs your answer", "Working (background task)"), and
+// from the first full minute since `since` "… · N min"; a background task from the first full hour
+// "… · N h".
+function timedLabel(state, since, now) {
   const m = typeof since === "number" ? Math.floor(Math.max(0, now - since) / 60) : 0;
-  return m >= 1 ? `${LIVE_LABEL[state]} · ${m} min` : LIVE_LABEL[state];
+  if (m < 1) return LIVE_LABEL[state];
+  return `${LIVE_LABEL[state]} · ${IN_HOURS.has(state) && m >= 60 ? `${Math.floor(m / 60)} h` : `${m} min`}`;
 }
 
-// The visible label of a project's (or one session's) indicator: the most urgent state; for an
-// urgent state, from the first full minute, "· N min"; with more than one open session,
+// The visible label of a project's (or one session's) indicator: the most urgent state; for a
+// timed state, from the first full minute, "· N min" (or "· N h"); with more than one open session,
 // "· N open" ("Working · 2 open", "Needs approval · 3 min · 2 open"). The only place a label is
 // built: the first render and the minute counter both call it.
 // With the state unknown and several sessions open, the count is the label: "2 sessions open"
 // (not "Session open · 2 open").
 function liveLabel(live, now) {
   if (live.state === "unknown" && live.sessions > 1) return `${live.sessions} sessions open`;
-  const since = URGENT_SINCE[live.state];
-  const base = since ? urgentLabel(live.state, live[since], now) : LIVE_LABEL[live.state];
+  const since = TIMED_SINCE[live.state];
+  const base = since ? timedLabel(live.state, live[since], now) : LIVE_LABEL[live.state];
   return live.sessions > 1 ? `${base} · ${live.sessions} open` : base;
 }
 
@@ -242,7 +248,7 @@ function liveDescriptor(live, now) {
 function sessionLive(s) {
   if (!s || !LIVE_LABEL[s.state]) return null;
   const live = { state: s.state, sessions: 1, [s.state]: 1, since: s.since, provenance: s.provenance };
-  for (const [state, key] of Object.entries(URGENT_SINCE)) live[key] = s.state === state ? s.since : null;
+  for (const [state, key] of Object.entries(TIMED_SINCE)) live[key] = s.state === state ? s.since : null;
   return live;
 }
 
@@ -675,7 +681,7 @@ if (typeof module !== "undefined") {
     plural, describeUnreadable, degradedSummary, truncatePath, calendarDaysAgo,
     withServerDefaults, privacySuffix, sessionParts, sessionSummary, resumeWarningText, durationText, promptStateText,
     describeScope, settingsPatch, changedSettings, restartNote, commitText,
-    urgentLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, noOpenSessionsHint, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
+    timedLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, noOpenSessionsHint, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
     changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
@@ -1090,23 +1096,24 @@ function startApp() {
       h("span", { class: "live-dot", "aria-hidden": "true" }),
       h("span", { class: "live-label", text: d.label }),
       h("span", { class: "sr-only", text: `. ${d.title}` }));
-    const since = URGENT_SINCE[live.state];
+    const since = TIMED_SINCE[live.state];
     if (since && typeof live[since] === "number") {
       el.dataset.state = live.state;
-      el.dataset.urgentSince = String(live[since]);
+      el.dataset.timedSince = String(live[since]);
       el.dataset.open = String(live.sessions || 1);
     }
     return el;
   }
 
-  // "Needs approval · N min" and "Needs your answer · N min" count up without a reload; built by
-  // `liveLabel`, like the first render, so they keep their "· N open".
-  function refreshUrgentLabels() {
-    for (const el of document.querySelectorAll(".live[data-urgent-since]")) {
+  // "Needs approval · N min", "Needs your answer · N min" and "Working (background task) · N min"
+  // (· N h) count up without a reload; built by `liveLabel`, like the first render, so they keep
+  // their "· N open".
+  function refreshTimedLabels() {
+    for (const el of document.querySelectorAll(".live[data-timed-since]")) {
       const label = el.querySelector(".live-label");
       const state = el.dataset.state;
-      if (!label || !URGENT_SINCE[state]) continue;
-      const live = { state, [URGENT_SINCE[state]]: Number(el.dataset.urgentSince), sessions: Number(el.dataset.open) };
+      if (!label || !TIMED_SINCE[state]) continue;
+      const live = { state, [TIMED_SINCE[state]]: Number(el.dataset.timedSince), sessions: Number(el.dataset.open) };
       label.textContent = liveLabel(live, now());
     }
   }
@@ -1539,7 +1546,7 @@ function startApp() {
     clearInterval(rotationTimer);
     rotationTimer = setInterval(() => { ensureFreshToken(); }, ROTATION_CHECK_MS);
     clearInterval(liveTimer);
-    liveTimer = setInterval(refreshUrgentLabels, 30 * 1000);
+    liveTimer = setInterval(refreshTimedLabels, 30 * 1000);
   }
 
   async function setIgnored(p, ignored) {

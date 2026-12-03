@@ -1545,6 +1545,7 @@ the background session (left to the maintainer: it changes Claude Code's state).
   Playwright's headless Chromium on a synthetic daemon (`/tmp/ccwm-hdr`, removed) at 1,000, 1,280, 1,400 and
   1,920 px: no header's text past its cell; two-line headers at 1,000–1,400; the table scrolls at 1,000 only
   (77rem scrolled at 1,280; 76rem left "Latest session" 1 px into its padding at 1,000). Node test of the rules.
+  Later the same day the Claude column grew by 5rem and the minimum with it (81.5rem; below).
 - **The 2.1.334 snapshot (the maintainer's, 2026-12-02):** the format ccwm reads unchanged; four differences in
   skipped fields (REQUIREMENTS.md §22.2). `tests/fixtures/registry/2.1.334/` (generated from the 2.1.332 set:
   version, `formerNames` with zero to two `{name, sessionId, until}` entries, `parkedJobId` in `bg` and one
@@ -1552,8 +1553,20 @@ the background session (left to the maintainer: it changes Claude Code's state).
   over both versions with each version's canaries; `the_2_1_334_additions_are_skipped_undecoded_even_nested`
   puts raw invalid UTF-8 in `formerNames[].name`, `formerNames[].sessionId` and `parkedJobId` of every 2.1.334
   fixture and expects the same entry. Mutations caught: `formerNames` or `parkedJobId` declared in `Record`.
+- **Duration on "Working (background task)" (maintainer, 2026-12-02):** `LiveView::working_background_since`
+  (the earliest, as `needs_approval_since`); `web/app.js` `TIMED_SINCE` (was `URGENT_SINCE`), `timedLabel` (was
+  `urgentLabel`: minutes, and for `IN_HOURS` states whole hours from 60 min), `refreshTimedLabels`,
+  `data-timed-since`. Mutations caught: the state left out of `TIMED_SINCE`, no hours, hours for approval, the
+  server's `earliest` removed. Layout, measured in headless Chromium with the page's CSS: the Claude column's
+  15rem (220.8 px of room) was already too narrow for "Needs your answer · 59 min · 2 open" (250 px, bold);
+  "Working (background task) · 59 min · 2 open" is 286 px. `.col-live` 20rem, `table` `min-width` 81.5rem (+5rem,
+  so the data columns keep the widths checked above); on a synthetic daemon with the longest labels put into the
+  page at 1,000/1,280/1,400/1,920 px: every label inside its cell (7–56 px to spare, "· 12 open"), no header past
+  its cell, the table scrolls at 1,000 and 1,280. Cards: at the narrowest (19rem) the longest label ran 15 px past
+  the card's content and was cut off; `.live-line .live-label` now ends it in an ellipsis (checked: inside, with
+  the ellipsis; shorter labels unchanged).
 - **Not run:** the real-home check and A5 (the maintainer's, next), the A4 hand check (maintainer). The 2.1.334
-  snapshot was run by the maintainer (above); CI passed on the branch before this change.
+  snapshot was run by the maintainer (above); CI passed on the branch before these changes.
 
 ## 14. Decisions log and remaining open items
 
@@ -2020,7 +2033,7 @@ against a socket that never answers, the 1 s watchdog, the guarded snippet with 
   forgotten by `SessionStart` except `compact`), staleness (`SessionStart`/`UserPromptSubmit` exempt;
   `SessionEnd` closes regardless), `apply_fact` with the current-turn rule, `assign` (project or unassigned
   reason, `NOT_REGISTERED` for a root not registered yet), `live` (the aggregate: `LiveView`, with
-  `needs_approval_since` for P2), `session_live`, `projects_matching(LiveFilter)`, `open_counts`. Every change
+  `needs_approval_since` for P2; v0.3 adds `needs_input_since` and `working_background_since`), `session_live`, `projects_matching(LiveFilter)`, `open_counts`. Every change
   returns the projects to publish; `Presence` sends them to the `Notifier` (the WebSocket batching as before).
   Debug-log outcomes name the state reached (`opened: waiting`, `→ working`, `unchanged: working`, `stale (an
   older prompt)`, `restored: unknown`, `interrupted (session file): → waiting`, …).

@@ -7,7 +7,7 @@ ccwm shows, per project, whether a Claude Code session is open there and what it
 | magenta, steady | **Needs approval** (from the first minute: **Needs approval · N min**) | Claude waits for you to approve a tool use or a network request |
 | magenta, steady | **Needs your answer** (from the first minute: **Needs your answer · N min**) | Claude asked you something and waits for your answer |
 | purple, pulsing | **Working** | Claude is working on a turn |
-| purple, steady | **Working (background task)** | the turn has ended, a background task it started still runs |
+| purple, steady | **Working (background task)** (from the first minute: **· N min**, from the first hour: **· N h**) | the turn has ended, a background task it started still runs (a dev server can, for hours) |
 | teal, steady | **Waiting for input** | the session is open; Claude waits for your next prompt |
 | hollow gray ring | **Session open** | the session's process runs, what it is doing is not known |
 

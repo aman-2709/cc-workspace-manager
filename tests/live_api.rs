@@ -164,7 +164,7 @@ async fn project_objects_carry_the_live_state_and_the_filters_select_by_it() {
     assert_eq!(t.published(), std::slice::from_ref(&alpha));
     assert_eq!(
         t.live("alpha").await,
-        serde_json::json!({"state": "working", "sessions": 1, "needs_approval": 0, "needs_input": 0, "working": 1, "working_background": 0, "waiting": 0, "unknown": 0, "since": START, "needs_approval_since": null, "needs_input_since": null, "provenance": "hook"})
+        serde_json::json!({"state": "working", "sessions": 1, "needs_approval": 0, "needs_input": 0, "working": 1, "working_background": 0, "waiting": 0, "unknown": 0, "since": START, "needs_approval_since": null, "needs_input_since": null, "working_background_since": null, "provenance": "hook"})
     );
     assert_eq!(t.live("beta").await, Value::Null);
     assert_eq!(t.names("&live=working").await, ["alpha"]);

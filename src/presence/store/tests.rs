@@ -1090,26 +1090,61 @@ fn a_state_lasts_as_long_as_its_source_says_so() {
     );
 }
 
+/// A process with a registry state since `since_ms`, assigned to `project`.
+fn add_reported(
+    s: &mut Store,
+    pid: u32,
+    state: State,
+    since_ms: i64,
+    project: &str,
+    interactive: bool,
+) {
+    let mut o = Open::new(
+        id(pid, 1),
+        format!("{pid:08x}-3d2a-4c5b-9e8f-1a2b3c4d5e6f"),
+        interactive,
+        "/c".into(),
+        since_ms,
+        State::Unknown,
+    );
+    o.registry = Some(RegPart {
+        state: Some(state),
+        since: since_ms / 1000,
+        file_session: o.session_id.clone(),
+    });
+    s.processes.insert(id(pid, 1), o);
+    assign(s, vec![(id(pid, 1), Ok(project.into()))]);
+}
+
+#[test]
+fn a_background_task_counts_from_the_earliest_entry_whatever_state_leads() {
+    let mut s = Store::default();
+    add_reported(&mut s, 1, State::WorkingBackground, 95_000, "u", true);
+    add_reported(&mut s, 2, State::WorkingBackground, 90_000, "u", true);
+    add_reported(&mut s, 3, State::Working, 99_000, "u", true);
+    add_reported(&mut s, 4, State::WorkingBackground, 10_000, "u", false); // `-p`: hidden
+    let u = s.live("u", false).unwrap();
+    assert_eq!(
+        (
+            u.state,
+            u.working,
+            u.working_background,
+            u.working_background_since,
+            u.since
+        ),
+        (State::Working, 1, 2, Some(90), None)
+    );
+    assert_eq!(
+        s.live("u", true).unwrap().working_background_since,
+        Some(10),
+        "shown: the non-interactive one is the earliest"
+    );
+}
+
 #[test]
 fn the_aggregate_counts_and_filters_shown_processes() {
     let mut s = Store::default();
-    let add = |s: &mut Store, pid: u32, state: State, since_ms: i64, project: &str, interactive| {
-        let mut o = Open::new(
-            id(pid, 1),
-            format!("{pid:08x}-3d2a-4c5b-9e8f-1a2b3c4d5e6f"),
-            interactive,
-            "/c".into(),
-            since_ms,
-            State::Unknown,
-        );
-        o.registry = Some(RegPart {
-            state: Some(state),
-            since: since_ms / 1000,
-            file_session: o.session_id.clone(),
-        });
-        s.processes.insert(id(pid, 1), o);
-        assign(s, vec![(id(pid, 1), Ok(project.into()))]);
-    };
+    let add = add_reported;
     add(&mut s, 1, State::Working, 10_000, "p", true);
     add(&mut s, 2, State::NeedsApproval, 30_000, "p", true);
     add(&mut s, 3, State::NeedsApproval, 20_000, "p", true);
@@ -1156,8 +1191,13 @@ fn the_aggregate_counts_and_filters_shown_processes() {
     );
     let u = s.live("u", false).unwrap();
     assert_eq!(
-        (u.state, u.working_background),
-        (State::WorkingBackground, 1)
+        (u.state, u.working_background, u.working_background_since),
+        (State::WorkingBackground, 1, Some(90))
+    );
+    assert_eq!(
+        (p.working_background_since, t.working_background_since),
+        (None, None),
+        "none without a background task"
     );
     assert_eq!(s.live("nothing", true), None);
     assert_eq!(

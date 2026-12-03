@@ -447,9 +447,11 @@ pub struct LiveView {
     pub unknown: u32,
     /// When the one process entered its state (only with one).
     pub since: Option<i64>,
-    /// The earliest entry into "needs approval" / "needs input" ("· N min").
+    /// The earliest entry into "needs approval" / "needs input" / "working on a background task"
+    /// ("· N min", "· N h").
     pub needs_approval_since: Option<i64>,
     pub needs_input_since: Option<i64>,
+    pub working_background_since: Option<i64>,
     /// Where `state` comes from (the most urgent process's source).
     pub provenance: Provenance,
 }
@@ -1075,6 +1077,7 @@ impl Store {
             since: None,
             needs_approval_since: None,
             needs_input_since: None,
+            working_background_since: None,
             provenance: Provenance::Process,
         };
         let mut only_since = None;
@@ -1105,7 +1108,10 @@ impl Store {
                     earliest(&mut v.needs_input_since, since);
                 }
                 State::Working => v.working += 1,
-                State::WorkingBackground => v.working_background += 1,
+                State::WorkingBackground => {
+                    v.working_background += 1;
+                    earliest(&mut v.working_background_since, since);
+                }
                 State::Waiting => v.waiting += 1,
                 State::Unknown => v.unknown += 1,
             }

@@ -22,10 +22,11 @@ Claude Code processes.
   match; a file left by a crash or naming a reused pid shows nothing). ([docs/live-sessions.md](docs/live-sessions.md))
 - **Two new states:** **Needs your answer** (magenta, with minutes, in "Waiting for me": Claude asked you
   something) and **Working (background task)** (purple, steady, in "Working": the turn ended, a background task
-  still runs).
+  still runs), with how long it has run: "· N min", from the first hour "· N h".
 - **Where a state comes from**, in its tooltip: "Reported by Claude Code" (the registry), "From Claude Code
   hooks", "From the session file", or "The process runs; its state is not known". The API's `live` objects
-  carry it as `provenance`, with the new counts `needs_input` and `working_background`.
+  carry it as `provenance`, with the new counts `needs_input` and `working_background` and, on projects,
+  `working_background_since`.
 - **`ccwm status`** has a registry line (recognized / absent / unreadable, files accepted and refused by reason,
   values this ccwm does not know, other entries) and a "claude config folder" line (which read rule applies);
   the hooks line is now "hooks (fallback)". `/api/v1/service/status` has a `registry` object.
@@ -61,8 +62,10 @@ Claude Code processes.
 
 ### Fixed
 - **Table headers no longer run into each other** ("Latest commit" over "Latest session" in a window about
-  1,400 px wide): a header longer than its column wraps onto a second line, and below about 1,220 px the table
+  1,400 px wide): a header longer than its column wraps onto a second line, and below about 1,300 px the table
   scrolls sideways instead of squeezing its columns until not even one word of a header fits.
+- **The table's Claude column fits its longest labels** (it was 15rem, too narrow for "Needs your answer ·
+  59 min · 2 open"): 20rem. On the narrowest cards a long state ends in an ellipsis; the tooltip has it whole.
 
 ### Known limits
 - A Claude Code in another PID namespace (a container) is not found; a registry file from one is stopped only by
