@@ -31,7 +31,9 @@ Claude Code processes.
   `working_background_since`.
 - **`ccwm status`** has a registry line (recognized / absent / unreadable, files accepted and refused by reason,
   values this ccwm does not know, other entries) and a "claude config folder" line (which read rule applies);
-  the hooks line is now "hooks (fallback)". `/api/v1/service/status` has a `registry` object.
+  the hooks line is now "hooks (fallback)", and with no hook event it says hooks are optional and, by the
+  registry's state, where live state comes from (`ccwm doctor` the same; it no longer calls the indicator
+  opt-in). `/api/v1/service/status` has a `registry` object.
 - **`ccwm doctor`** reports the registry and the config folder's read rule (a warning, with `ccwm restart` as the
   fix, when the sessions folder was created again after the start).
 - **`ccwm doctor --cross-check`** (opt-in): runs your own `claude agents --json` once, from the command line

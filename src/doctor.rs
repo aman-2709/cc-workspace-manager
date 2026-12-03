@@ -116,9 +116,10 @@ pub fn daemon(ping: &std::result::Result<Value, String>, not_running: bool) -> C
     }
 }
 
-/// The session activity indicator (REQUIREMENTS.md §21.10): informational only — hooks are
-/// opt-in, so none received is no failure. No settings file is read.
-pub fn hooks(status: Option<&Value>) -> Check {
+/// The hooks line (REQUIREMENTS.md §21.10, §22.10): informational only — hooks are an optional
+/// fallback to Claude Code's session registry (`registry_state`), so none received is no
+/// failure. No settings file is read.
+pub fn hooks(status: Option<&Value>, registry_state: Option<&str>) -> Check {
     let Some(h) = status else {
         return check(
             "hooks",
@@ -130,7 +131,7 @@ pub fn hooks(status: Option<&Value>) -> Check {
         None => check(
             "hooks",
             Level::Info,
-            "no hook event since the daemon started; the session activity indicator is opt-in (`ccwm hooks print`)",
+            crate::cli::no_hook_events_text(registry_state),
         ),
         Some(_) => check(
             "hooks",
@@ -865,7 +866,13 @@ pub fn checks(cross: bool) -> Result<Vec<Check>> {
         discovery.as_ref(),
     ));
     out.push(registry(status.as_ref()));
-    out.push(hooks(status.as_ref().and_then(|s| s.get("hooks"))));
+    out.push(hooks(
+        status.as_ref().and_then(|s| s.get("hooks")),
+        status
+            .as_ref()
+            .and_then(|s| s.pointer("/registry/state"))
+            .and_then(Value::as_str),
+    ));
     out.push(config_dir(status.as_ref()));
     if cross {
         // `claude` uses its environment's config directory, never ccwm's `sessions.dir`.

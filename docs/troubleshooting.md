@@ -174,8 +174,8 @@ How live sessions work: [live-sessions.md](live-sessions.md). Check, in this ord
    - "with a value this ccwm does not know" — a newer Claude Code reports a state ccwm does not know yet; that
      session shows "Session open".
    `ccwm doctor --cross-check` compares what ccwm read with your `claude agents --json`.
-2. Only with the optional hooks: the "hooks (fallback):" line — "no hook event since the daemon started" means
-   no hook reached the daemon. Add the output of `ccwm hooks print` to `~/.claude/settings.json` (or a
+2. Only with the optional hooks: the "hooks (fallback):" line — "none received" means no hook reached the
+   daemon (with the registry recognized that is fine: live state comes from it). Add the output of `ccwm hooks print` to `~/.claude/settings.json` (or a
    project's `.claude/settings.local.json`), start a **new** Claude Code session, and accept the folder's trust
    dialog: hooks start only after it. Then `ccwm hooks events --follow` while you send a prompt: every event,
    and what the daemon did with it.

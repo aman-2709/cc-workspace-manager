@@ -122,7 +122,7 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         rest: Vec<std::ffi::OsString>,
     },
-    /// The Claude Code hooks of the session activity indicator (opt-in).
+    /// The Claude Code hooks of the session activity indicator (an optional fallback).
     Hooks {
         #[command(subcommand)]
         action: HooksAction,
@@ -642,7 +642,7 @@ pub fn format_status(v: &serde_json::Value) -> String {
         &v["registry"],
         &v["sandbox"]["config_dir"],
     ));
-    out.push_str(&format_hooks(&v["hooks"]));
+    out.push_str(&format_hooks(&v["hooks"], v["registry"]["state"].as_str()));
     out.push_str(&format!(
         "  sandbox: {} (abi {}, filesystem {}, network {}, seccomp {})\n",
         s(v, "/sandbox/status"),
@@ -827,9 +827,25 @@ pub fn registry_text(r: &serde_json::Value, config_dir: &serde_json::Value) -> O
     })
 }
 
+/// What `ccwm status` and `ccwm doctor` say when no hook event arrived (§21.10, §22.10): hooks
+/// are an optional fallback. With the registry recognized live states come from it; absent or
+/// unreadable, hooks are the only source left; from a daemon that does not report the registry,
+/// only that they are optional.
+pub fn no_hook_events_text(registry_state: Option<&str>) -> String {
+    match registry_state {
+        Some("recognized") => {
+            "none received (optional; live state comes from Claude Code's session registry)".into()
+        }
+        Some(state @ ("absent" | "unreadable")) => format!(
+            "none received (optional: `ccwm hooks print`; Claude Code's session registry is {state}, so hooks are the only source of live state)"
+        ),
+        _ => "none received (optional: `ccwm hooks print`)".into(),
+    }
+}
+
 /// The hook line of `ccwm status` (§21.10): the fallback when the registry says nothing about a
 /// process. Nothing from a daemon that does not report it.
-pub fn format_hooks(h: &serde_json::Value) -> String {
+pub fn format_hooks(h: &serde_json::Value, registry_state: Option<&str>) -> String {
     if !h.is_object() {
         return String::new();
     }
@@ -838,8 +854,10 @@ pub fn format_hooks(h: &serde_json::Value) -> String {
         .is_none()
         && count(h, "received") == 0
     {
-        return "  hooks (fallback): no hook event since the daemon started (opt-in: `ccwm hooks print`)\n"
-            .into();
+        return format!(
+            "  hooks (fallback): {}\n",
+            no_hook_events_text(registry_state)
+        );
     }
     format!(
         "  hooks (fallback): last event {}; {} received, {} stale, {} from session files, refused: {}\n",
@@ -1911,19 +1929,36 @@ mod status_tests {
     #[test]
     fn the_hook_line_is_the_fallback() {
         assert_eq!(
-            format_hooks(&serde_json::Value::Null),
+            format_hooks(&serde_json::Value::Null, Some("recognized")),
             "",
             "an older daemon"
         );
+        let none = serde_json::json!({"received": 0, "open": 3, "refused": {}});
         assert_eq!(
-            format_hooks(&serde_json::json!({"received": 0, "open": 3, "refused": {}})),
-            "  hooks (fallback): no hook event since the daemon started (opt-in: `ccwm hooks print`)\n",
+            format_hooks(&none, Some("recognized")),
+            "  hooks (fallback): none received (optional; live state comes from Claude Code's session registry)\n",
             "open processes known from the registry alone"
         );
-        let text = format_hooks(&serde_json::json!({
-            "received": 2, "stale": 0, "session_file_facts": 1, "last_event_at": null,
-            "refused": {"malformed": 1}
-        }));
+        for state in ["absent", "unreadable"] {
+            assert_eq!(
+                format_hooks(&none, Some(state)),
+                format!("  hooks (fallback): none received (optional: `ccwm hooks print`; Claude Code's session registry is {state}, so hooks are the only source of live state)\n"),
+            );
+        }
+        for state in [None, Some("bogus")] {
+            assert_eq!(
+                format_hooks(&none, state),
+                "  hooks (fallback): none received (optional: `ccwm hooks print`)\n",
+                "a daemon without the registry, or a state this CLI does not know"
+            );
+        }
+        let text = format_hooks(
+            &serde_json::json!({
+                "received": 2, "stale": 0, "session_file_facts": 1, "last_event_at": null,
+                "refused": {"malformed": 1}
+            }),
+            Some("recognized"),
+        );
         assert_eq!(
             text,
             "  hooks (fallback): last event unknown; 2 received, 0 stale, 1 from session files, refused: 1 malformed\n"

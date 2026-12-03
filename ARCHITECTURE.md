@@ -1579,6 +1579,14 @@ the background session (left to the maintainer: it changes Claude Code's state).
   of the session files for reading, no write under `~/.claude`. `--help` (pinned by
   `cli::tests::the_cross_check_help_says_what_was_verified`), SECURITY.md, docs/live-sessions.md, the CHANGELOG
   and REQUIREMENTS.md §22.8 say "verified on 2.1.334: writes nothing under the config directory".
+- **The hooks line (maintainer, 2026-12-02):** `cli::no_hook_events_text(registry_state)` is the one text for
+  "no hook event", used by `cli::format_hooks` (`ccwm status`, given `registry.state`) and `doctor::hooks` (now
+  `(hooks, registry_state)`): recognized ⇒ optional, live state from the registry; absent/unreadable ⇒ optional,
+  hooks the only source; no state (an older daemon, an unknown value) ⇒ optional. Checked: unit (every state),
+  `tests/live_api.rs` (the doctor check per state, info, no fix), `tests/registry.rs` (real daemon: `ccwm status`
+  recognized; `ccwm doctor` unreadable under the narrow rule and recognized; no "opt-in"). Mutations caught: no
+  state passed from `ccwm status`, none from `ccwm doctor`. The UI already said "Hooks are optional" only when the
+  registry is not recognized (`noOpenSessionsHint`); no UI change.
 - **Not run:** the real-home check (the maintainer's, next), the A4 hand check (maintainer). The 2.1.334
   snapshot was run by the maintainer (above); CI passed on the branch before these changes.
 

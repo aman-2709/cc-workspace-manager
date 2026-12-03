@@ -461,7 +461,7 @@ async fn service_status_counts_states_refusals_and_unassigned_sessions() {
         cc_workspace_manager::cli::format_open_sessions(&h),
         "  open sessions: 2 (1 working, 1 waiting; not in a project: 1 temporary)\n"
     );
-    let text = cc_workspace_manager::cli::format_hooks(&h);
+    let text = cc_workspace_manager::cli::format_hooks(&h, Some("recognized"));
     assert!(
         text.starts_with("  hooks (fallback): last event "),
         "{text}"
@@ -478,7 +478,7 @@ async fn service_status_counts_states_refusals_and_unassigned_sessions() {
         "  registry: not read yet\n"
     );
     // The doctor's line is information, never a failure.
-    let c = cc_workspace_manager::doctor::hooks(Some(&h));
+    let c = cc_workspace_manager::doctor::hooks(Some(&h), Some("recognized"));
     assert_eq!(c.level, cc_workspace_manager::doctor::Level::Info);
     assert!(
         c.detail
@@ -486,15 +486,33 @@ async fn service_status_counts_states_refusals_and_unassigned_sessions() {
         "{}",
         c.detail
     );
-    let none =
-        cc_workspace_manager::doctor::hooks(Some(&serde_json::json!({"last_event_at": null})));
-    assert!(
-        none.detail
-            .contains("no hook event since the daemon started")
-            && none.detail.contains("ccwm hooks print")
-    );
+    // None received: an optional fallback, said by the registry's state (the same text as
+    // `ccwm status`), never "opt-in" or a failure.
+    let none = serde_json::json!({"last_event_at": null});
+    for (state, want) in [
+        (
+            Some("recognized"),
+            "none received (optional; live state comes from Claude Code's session registry)",
+        ),
+        (
+            Some("absent"),
+            "none received (optional: `ccwm hooks print`; Claude Code's session registry is absent, so hooks are the only source of live state)",
+        ),
+        (
+            Some("unreadable"),
+            "none received (optional: `ccwm hooks print`; Claude Code's session registry is unreadable, so hooks are the only source of live state)",
+        ),
+        (None, "none received (optional: `ccwm hooks print`)"),
+    ] {
+        let c = cc_workspace_manager::doctor::hooks(Some(&none), state);
+        assert_eq!(
+            (c.level, c.detail.as_str()),
+            (cc_workspace_manager::doctor::Level::Info, want)
+        );
+        assert!(c.fix.is_none(), "nothing to fix");
+    }
     assert_eq!(
-        cc_workspace_manager::doctor::hooks(None).level,
+        cc_workspace_manager::doctor::hooks(None, Some("recognized")).level,
         cc_workspace_manager::doctor::Level::Info
     );
 }

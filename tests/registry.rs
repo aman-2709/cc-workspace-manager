@@ -396,6 +396,11 @@ fn a_registry_created_later_is_found_and_watched_and_a_restart_shows_its_states_
         text.contains("config folder") && text.contains("restart ccwm"),
         "{text}"
     );
+    // With the registry unreadable, hooks are the only source left, still optional.
+    assert!(
+        text.contains("  [info] hooks: none received (optional: `ccwm hooks print`; Claude Code's session registry is unreadable, so hooks are the only source of live state)\n"),
+        "{text}"
+    );
     // The restart it asks for: the new directory is read.
     assert_eq!(d.stop().0, Some(0));
     let d = Daemon::start(&env, &[]);
@@ -494,7 +499,7 @@ fn a_reused_or_foreign_pid_shows_nothing() {
         "{text}"
     );
     assert!(
-        text.contains("  hooks (fallback): no hook event since the daemon started"),
+        text.contains("  hooks (fallback): none received (optional; live state comes from Claude Code's session registry)\n"),
         "{text}"
     );
     let _ = not_claude.kill();
@@ -652,6 +657,11 @@ fn the_cross_check_compares_claude_agents_with_the_registry_and_prints_no_conten
         text.contains("  [info] registry: recognized, 2 file(s): 2 accepted; read "),
         "{text}"
     );
+    assert!(
+        text.contains("  [info] hooks: none received (optional; live state comes from Claude Code's session registry)\n"),
+        "{text}"
+    );
+    assert!(!text.contains("opt-in"), "{text}");
     assert_eq!(
         fake.calls(),
         "",

@@ -166,7 +166,7 @@ ccwm daemon 0.3.0 (commit …) running, port 8765, up 2m
   claude: verified 2.1.332 (Claude Code) (resume supported: true)
   open sessions: 1 (1 working)
   registry: recognized, 1 file(s): 1 accepted; read 2026-11-27 09:01:40
-  hooks (fallback): no hook event since the daemon started (opt-in: `ccwm hooks print`)
+  hooks (fallback): none received (optional; live state comes from Claude Code's session registry)
   sandbox: fully_enforced (abi 8, filesystem true, network tcp_only, seccomp socket_denied)
   claude config folder: covered by the discovery root /home/you (readable in full)
   sessions: ok (120 files, 120 indexed; 4 not in a project)
