@@ -1545,9 +1545,15 @@ the background session (left to the maintainer: it changes Claude Code's state).
   Playwright's headless Chromium on a synthetic daemon (`/tmp/ccwm-hdr`, removed) at 1,000, 1,280, 1,400 and
   1,920 px: no header's text past its cell; two-line headers at 1,000–1,400; the table scrolls at 1,000 only
   (77rem scrolled at 1,280; 76rem left "Latest session" 1 px into its padding at 1,000). Node test of the rules.
-- **Not run:** the structure-only snapshot on the real home with Claude Code 2.1.334 (needs the maintainer, or
-  their explicit request: §19), the real-home check, CI on steps 9–10, the A4 hand check (maintainer) and A5 (the
-  `strace` of the real `claude agents --json`, waiting for a go-ahead).
+- **The 2.1.334 snapshot (the maintainer's, 2026-12-02):** the format ccwm reads unchanged; four differences in
+  skipped fields (REQUIREMENTS.md §22.2). `tests/fixtures/registry/2.1.334/` (generated from the 2.1.332 set:
+  version, `formerNames` with zero to two `{name, sessionId, until}` entries, `parkedJobId` in `bg` and one
+  interactive file, `asksForConvertedSkills` booleans, `bridgeSessionId` `null` in three). The fixture test runs
+  over both versions with each version's canaries; `the_2_1_334_additions_are_skipped_undecoded_even_nested`
+  puts raw invalid UTF-8 in `formerNames[].name`, `formerNames[].sessionId` and `parkedJobId` of every 2.1.334
+  fixture and expects the same entry. Mutations caught: `formerNames` or `parkedJobId` declared in `Record`.
+- **Not run:** the real-home check and A5 (the maintainer's, next), the A4 hand check (maintainer). The 2.1.334
+  snapshot was run by the maintainer (above); CI passed on the branch before this change.
 
 ## 14. Decisions log and remaining open items
 

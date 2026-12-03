@@ -894,9 +894,17 @@ mod tests {
         assert!(r.cache.is_empty());
     }
 
-    // ---- the versioned fixtures (tests/fixtures/registry/2.1.332/) ---------------------------
+    // ---- the versioned fixtures (tests/fixtures/registry/<version>/) -------------------------
 
-    const CANARIES: [&str; 6] = [
+    /// The Claude Code versions with fixtures, each with the canaries its skipped fields carry.
+    /// 2.1.334 (the maintainer's snapshot, 2026-12-02) adds `formerNames` (an array of
+    /// `{name, sessionId, until}`), `parkedJobId`, a boolean `asksForConvertedSkills` and a null
+    /// `bridgeSessionId`, all skipped.
+    const VERSIONS: [(&str, &[&str]); 2] = [
+        ("2.1.332", &CANARIES_2_1_332),
+        ("2.1.334", &CANARIES_2_1_334),
+    ];
+    const CANARIES_2_1_332: [&str; 6] = [
         "SYNTHETIC-NAME-CANARY",
         "SYNTHETIC-SOCKET-CANARY",
         "SYNTHETIC-BRIDGE-CANARY",
@@ -904,24 +912,47 @@ mod tests {
         "SYNTHETIC-FEATURE-CANARY",
         "SYNTHETIC-JOB-CANARY",
     ];
+    const CANARIES_2_1_334: [&str; 9] = [
+        "SYNTHETIC-NAME-CANARY",
+        "SYNTHETIC-SOCKET-CANARY",
+        "SYNTHETIC-BRIDGE-CANARY",
+        "SYNTHETIC-PIDDOMAIN-CANARY",
+        "SYNTHETIC-FEATURE-CANARY",
+        "SYNTHETIC-JOB-CANARY",
+        "SYNTHETIC-FORMER-NAME-CANARY",
+        "SYNTHETIC-FORMER-SESSION-CANARY",
+        "SYNTHETIC-PARKED-JOB-CANARY",
+    ];
 
-    fn fixture_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registry/2.1.332")
+    fn fixture_dir(version: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/registry")
+            .join(version)
     }
 
-    /// Copy `fixture` into a fresh config dir as `<its pid>.json` and read it.
-    fn read_fixture(name: &str) -> (Pass, String) {
-        let text = fs::read_to_string(fixture_dir().join(name)).unwrap();
-        let pid = serde_json::from_str::<serde_json::Value>(&text).unwrap()["pid"]
-            .as_u64()
-            .unwrap();
-        let t = config(&[(&format!("{pid}.json"), &text)]);
+    /// Write `text` into a fresh config dir as `<pid>.json` and read it.
+    fn read_bytes(pid: u64, text: &[u8]) -> Pass {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir(t.path().join(DIR)).unwrap();
+        fs::write(t.path().join(DIR).join(format!("{pid}.json")), text).unwrap();
         // The fixtures' startedAt is in 2025; "now" only has to be later.
-        (Reader::new(t.path(), me()).pass(NOW), text)
+        Reader::new(t.path(), me()).pass(NOW)
+    }
+
+    /// Read the fixture `name` of `version`.
+    fn read_fixture(version: &str, name: &str) -> (Pass, String) {
+        let text = fs::read_to_string(fixture_dir(version).join(name)).unwrap();
+        (read_bytes(fixture_pid(&text), text.as_bytes()), text)
+    }
+
+    fn fixture_pid(fixture: &str) -> u64 {
+        serde_json::from_str::<serde_json::Value>(fixture).unwrap()["pid"]
+            .as_u64()
+            .unwrap()
     }
 
     #[test]
-    fn every_2_1_332_shape_gives_its_entry_and_no_skipped_field() {
+    fn every_fixture_shape_of_every_version_gives_its_entry_and_no_skipped_field() {
         use Status::*;
         use WaitingFor::*;
         // (file, status, waitingFor, kind, sdk-cli entry point, an unknown value)
@@ -1016,48 +1047,127 @@ mod tests {
                 false,
             ),
         ];
-        let mut tested = std::collections::BTreeSet::new();
-        let mut canaries_present = std::collections::BTreeSet::new();
-        for (name, status, waiting, kind, sdk, unknown) in table {
-            let (p, text) = read_fixture(name);
-            assert_eq!(p.entries.len(), 1, "{name}: {p:?}");
-            let e = &p.entries[0];
-            assert_eq!(
-                (
-                    e.status,
-                    e.waiting_for,
-                    e.kind,
-                    e.sdk_entrypoint,
-                    e.has_unknown_value()
-                ),
-                (status, waiting, kind, sdk, unknown),
-                "{name}"
-            );
-            assert_eq!(
-                e.proc_start,
-                Some(1_234_567),
-                "{name}: procStart is a decimal string"
-            );
-            let shown = format!("{e:?} {} {} {}", e.session_id, e.cwd, e.pid);
-            for c in CANARIES {
-                assert!(!shown.contains(c), "{name}: {c} reached the entry");
-                if text.contains(c) {
-                    canaries_present.insert(c);
+        for (version, canaries) in VERSIONS {
+            let mut tested = std::collections::BTreeSet::new();
+            let mut canaries_present = std::collections::BTreeSet::new();
+            for (file, status, waiting, kind, sdk, unknown) in table {
+                let (p, text) = read_fixture(version, file);
+                let name = format!("{version}/{file}");
+                assert_eq!(p.entries.len(), 1, "{name}: {p:?}");
+                let e = &p.entries[0];
+                assert_eq!(
+                    (
+                        e.status,
+                        e.waiting_for,
+                        e.kind,
+                        e.sdk_entrypoint,
+                        e.has_unknown_value()
+                    ),
+                    (status, waiting, kind, sdk, unknown),
+                    "{name}"
+                );
+                assert_eq!(
+                    e.proc_start,
+                    Some(1_234_567),
+                    "{name}: procStart is a decimal string"
+                );
+                let shown = format!("{e:?} {} {} {}", e.session_id, e.cwd, e.pid);
+                for c in canaries {
+                    assert!(!shown.contains(c), "{name}: {c} reached the entry");
+                    if text.contains(c) {
+                        canaries_present.insert(c);
+                    }
                 }
+                tested.insert(file.to_string());
             }
-            tested.insert(name.to_string());
+            let on_disk: std::collections::BTreeSet<String> = fs::read_dir(fixture_dir(version))
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".json"))
+                .collect();
+            assert_eq!(
+                on_disk, tested,
+                "{version}: every fixture file is in the table"
+            );
+            assert_eq!(
+                canaries_present.len(),
+                canaries.len(),
+                "{version}: the fixtures carry every canary"
+            );
         }
-        let on_disk: std::collections::BTreeSet<String> = fs::read_dir(fixture_dir())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".json"))
-            .collect();
-        assert_eq!(on_disk, tested, "every fixture file is in the table");
+    }
+
+    /// The fields 2.1.334 added are skipped without being decoded, even nested: raw invalid UTF-8
+    /// in `formerNames[].name`, `formerNames[].sessionId` and `parkedJobId` of every 2.1.334
+    /// fixture leaves the record readable, with the same entry. (serde_json validates UTF-8 only in
+    /// strings it decodes: declaring any of these fields would make the file malformed.)
+    #[test]
+    fn the_2_1_334_additions_are_skipped_undecoded_even_nested() {
+        const RAW: &[u8] = b"\xff\xfe\xc3(";
+        // Every occurrence of `from` in `bytes` replaced by RAW.
+        let swap = |bytes: &[u8], from: &str| -> Vec<u8> {
+            let (mut out, mut rest) = (Vec::new(), bytes);
+            while let Some(at) = rest.windows(from.len()).position(|w| w == from.as_bytes()) {
+                out.extend_from_slice(&rest[..at]);
+                out.extend_from_slice(RAW);
+                rest = &rest[at + from.len()..];
+            }
+            out.extend_from_slice(rest);
+            out
+        };
+        let (mut nested, mut parked) = (0, 0);
+        for f in fs::read_dir(fixture_dir("2.1.334")).unwrap() {
+            let path = f.unwrap().path();
+            let file = path.file_name().unwrap().to_str().unwrap().to_string();
+            let (want, text) = read_fixture("2.1.334", &file);
+            // The shapes the snapshot reported.
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert!(v["asksForConvertedSkills"].is_boolean(), "{file}");
+            let formers = v["formerNames"].as_array().expect("formerNames: an array");
+            for former in formers {
+                let keys: Vec<&str> = former
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                assert_eq!(keys, ["name", "sessionId", "until"], "{file}");
+            }
+            nested += formers.len();
+            parked += usize::from(v.get("parkedJobId").is_some());
+
+            let mut raw = text.clone().into_bytes();
+            for canary in [
+                "SYNTHETIC-FORMER-NAME-CANARY",
+                "SYNTHETIC-FORMER-SESSION-CANARY",
+                "SYNTHETIC-PARKED-JOB-CANARY",
+            ] {
+                raw = swap(&raw, canary);
+            }
+            assert!(
+                std::str::from_utf8(&raw).is_err() || formers.is_empty(),
+                "{file}"
+            );
+            let got = read_bytes(fixture_pid(&text), &raw);
+            assert_eq!(got.entries.len(), 1, "{file}: {got:?}");
+            assert_eq!(
+                format!("{:?}", got.entries[0]),
+                format!("{:?}", want.entries[0]),
+                "{file}: the same entry"
+            );
+        }
+        assert!(
+            nested >= 10,
+            "the fixtures carry nested former names: {nested}"
+        );
+        assert!(parked >= 2, "and parkedJobId: {parked}");
+        // The same bytes in a declared field make the file malformed (the swap bites).
+        let text = fs::read_to_string(fixture_dir("2.1.334").join("bg.json")).unwrap();
+        let bad = swap(text.as_bytes(), "/home/synthetic/project");
         assert_eq!(
-            canaries_present.len(),
-            CANARIES.len(),
-            "the fixtures carry every canary"
+            rejected(&read_bytes(fixture_pid(&text), &bad), Reject::Malformed),
+            1
         );
     }
 
@@ -1065,13 +1175,14 @@ mod tests {
     /// session, kind and entry point it wrote; a removed file is gone; a killed process's file stays.
     #[test]
     fn the_step_0_timeline_reads_back_as_written() {
-        let text = fs::read_to_string(fixture_dir().join("replay/step0.jsonl")).unwrap();
+        let text = fs::read_to_string(fixture_dir("2.1.332").join("replay/step0.jsonl")).unwrap();
         let mut lines = text
             .lines()
             .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap());
         let sessions = lines.next().unwrap()["sessions"].clone();
         let base: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
-            &fs::read_to_string(fixture_dir().join("interactive-registered.json")).unwrap(),
+            &fs::read_to_string(fixture_dir("2.1.332").join("interactive-registered.json"))
+                .unwrap(),
         )
         .unwrap();
         let pid_of_proc = |p: &str| 5000 + "BCPGKN".find(p).unwrap() as u32;

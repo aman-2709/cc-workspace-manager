@@ -29,7 +29,7 @@ applies. Settings → "Show live sessions first" (`[indicator] live_first`) turn
 
 **Claude Code's session registry, first.** Each running Claude Code process keeps a small file,
 `<Claude Code's config folder>/sessions/<pid>.json`, with its current state, and rewrites it at every change
-(verified with Claude Code 2.1.332). ccwm reads these files: there is **nothing to turn on**, and no setting of
+(verified with Claude Code 2.1.332; the format ccwm reads is unchanged in 2.1.334). ccwm reads these files: there is **nothing to turn on**, and no setting of
 yours is read or changed. A change shows within about a tenth of a second (ccwm waits for 100 ms of quiet, and
 never more than 500 ms while the files keep changing); after a ccwm restart every open session shows its state
 at once.
