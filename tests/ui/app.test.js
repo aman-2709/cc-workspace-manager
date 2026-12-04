@@ -1558,3 +1558,13 @@ test("wide screens: no width cap on the page column; cards reflow; the Overview 
   assert.match(css, /^\.app\.panel-open \.ov \{ max-width: none; \}/m, "panel open: up to the panel at any width");
   assert.match(css, /^\.dirty-list \{[^}]*repeat\(auto-fill/m, "the Uncommitted tiles reflow");
 });
+
+test("a disabled Copy resume looks disabled in every list: faint, dashed, no fill, no hover, not-allowed", () => {
+  const css = polishCss();
+  const rule = css.match(/^button\[aria-disabled="true"\], button\[aria-disabled="true"\]:hover \{([^}]*)\}/m);
+  assert.ok(rule, "one rule for buttons of any class (the table's icon button too), hover included");
+  for (const decl of ["color: var(--faint)", "background: transparent", "border-style: dashed", "cursor: not-allowed"]) assert.ok(rule[1].includes(decl), decl);
+  assert.doesNotMatch(css, /^\.btn\[aria-disabled/m, "not only .btn");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /"aria-disabled": "true", "aria-label": `Copy resume: \$\{why\}`, "data-tip": why/, "the reason in the tooltip and the name");
+});

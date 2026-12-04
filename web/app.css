@@ -225,8 +225,11 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .card .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; margin-top: var(--s1); padding-top: var(--s2); border-top: 1px solid var(--line); font-size: var(--t-sm); }
 .card .foot { margin-top: auto; padding-top: var(--s2); display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .card .foot .tags { min-width: 0; overflow: hidden; }
-.btn[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
-.btn[aria-disabled="true"]:hover { background: var(--panel); border-color: var(--line); }
+/* A control that is there but does nothing (Copy resume in privacy mode or without a session; §23.10): faint text and
+   icon, a dashed border, no fill, and no hover change, in every list — the text and icon buttons alike. The reason is
+   in its tooltip and accessible name (app.js `copyResumeControl`). */
+button[aria-disabled="true"], button[aria-disabled="true"]:hover {
+  color: var(--faint); background: transparent; border-color: var(--line); border-style: dashed; cursor: not-allowed; }
 .badges { list-style: none; display: flex; gap: 0.3rem; margin: 0; padding: 0; flex-wrap: nowrap; }
 .badge { background: var(--badge-bg); color: var(--badge-fg); border-radius: var(--r-pill); padding: 0 0.55rem; font-size: var(--t-xs); white-space: nowrap; }
 .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
