@@ -1688,7 +1688,7 @@ test("resizable sidebar and panel: clamped so the table fits (1,280 px with the 
   const { fitWidths: fit, listMin: lmin, columnSet: cs, SIDE_W: S, PANEL_W: P, COL_MIN: C, readPrefs: rp, PREFS_KEY: KEY } = require("../../web/app.js");
   const none = { side: null, panel: null };
   // Defaults where everything fits.
-  assert.deepStrictEqual(fit(1844, none, { rail: false, panelOpen: true }), { side: 216, panel: 400, sideMax: 320, panelMax: 640 });
+  assert.deepStrictEqual(fit(1844, none, { rail: false, panelOpen: true }), { side: 216, panel: 384, sideMax: 320, panelMax: 640 });
   // 1,280 px with the panel open (the sidebar is the rail there): the panel may grow only while the list keeps
   // its columns' minimums.
   const at1280 = fit(1280, { side: null, panel: 2000 }, { rail: true, panelOpen: true });
@@ -1750,6 +1750,11 @@ test("table columns: Claude fits its longest label before Latest session takes t
   assert.strictEqual(w.live, 318);
   assert.ok(rest(774, beside, w) >= C.git && w.git === undefined, "Git is the remaining column here");
   assert.strictEqual(cw(790, beside, 324).live, 324, "16 px more list (the panel one ← narrower) and it fits");
+  // Round 3: the panel opens at 384 px, so at 1,280 px beside it the list is 1,280 − 56 − 384 = 840 px: the table
+  // (840 − 50 = 790 px) holds the longest label by default.
+  const { PANEL_W: PW, SIDE_W: SW, LIST_CHROME: LC } = require("../../web/app.js");
+  assert.strictEqual(PW.def, 384);
+  assert.strictEqual(cw(1280 - SW.rail - PW.def - LC, beside, 324).live, 324, "the longest label fits at 1,280 px with the panel open");
   // Too narrow even at the minimums: only then does Claude give way, never below its own minimum.
   w = cw(700, beside, 324);
   assert.ok(w.live < 324 && w.live >= C.live && w.name === C.name);

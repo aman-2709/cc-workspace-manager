@@ -409,7 +409,7 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 
 /* ---- The details panel (§23.5): non-modal, beside the list from 1,200 px (the sidebar a rail below 1,600 px),
    over it below. It scrolls on its own; the list keeps its place. No slide (reduced motion or not). ---- */
-.app { --panel-w: 400px; }
+.app { --panel-w: 384px; }
 .app.panel-open { grid-template-columns: var(--side-w, 216px) minmax(0, 1fr) var(--panel-w); }
 .app.rail.panel-open { grid-template-columns: 56px minmax(0, 1fr) var(--panel-w); }
 .panel { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-left: 1px solid var(--line); background: var(--panel); }

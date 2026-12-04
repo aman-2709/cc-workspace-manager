@@ -786,7 +786,7 @@ function isRail(width, folded, panelOpen) {
 
 // The sidebar's and the panel's widths (px): the default, and the range a drag or the keys may set.
 const SIDE_W = { def: 216, min: 184, max: 320, rail: 56 };
-const PANEL_W = { def: 400, min: 340, max: 640 };
+const PANEL_W = { def: 384, min: 340, max: 640 }; // 384 (round 3): the longest Claude label fits at 1,280 px beside it
 // Each table column's minimum width (px): below it a column's text would no longer say anything. `when` and `acts`
 // are fixed (8.5rem and 5rem in app.css; a node test keeps them equal). The list never gets narrower than its
 // columns' minimums, so the table fits — never scrolls sideways — whatever the sidebar and the panel are dragged to.
