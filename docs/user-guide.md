@@ -229,7 +229,7 @@ Keep `127.0.0.1` as it is: `localhost` is a different origin, and the sign-in do
 so anyone who can reach the forwarded port could use a leaked sign-in link or token through it
 ([SECURITY.md](../SECURITY.md#residual-risks)).
 
-To sign out a browser, use **Sign out** at the foot of the sidebar (or in Settings). `ccwm auth revoke-all` signs out every browser.
+To sign out a browser, use **Sign out** in Settings. `ccwm auth revoke-all` signs out every browser.
 
 ## 6. Live sessions
 
@@ -381,9 +381,14 @@ with that filter alone. (Projects with recorded sessions, open or not, are **Fil
 sidebar**, remembered in this browser), the sidebar is a narrow rail of icons. Its foot says what the daemon
 reports: whether the page is connected (Running, Disconnected), the last scan, the sandbox in the daemon's own
 words, where live states come from ("Live states from Claude Code · 2 open"; "from hooks only" or "unavailable",
-with **Why?**), and the version; then a row of icons: **Theme**, **Privacy**, **Scan now** and **Sign out** (point
-at one, or tab to it, for its name). On the folded sidebar each status dot can be pointed at or tabbed to for what
-it says. Each page has its own
+with **Why?**), and the version. On the folded sidebar each status dot can be pointed at or tabbed to for what
+it says. Drag the sidebar's right edge (or the details panel's left edge) to make it wider or narrower — or tab to
+the edge and use ← and →; double-click it to go back to the default. Both widths are remembered in this browser,
+and neither grows so far that the table stops fitting.
+
+At the right of every page's heading are **Scan now** and the privacy switch, which says whether privacy mode is
+on ("Privacy on", in yellow) or off. The theme (Dark, Light, System) is in Settings → This browser, and in the
+command palette ("Theme: Light"); **Sign out** is in Settings. Each page has its own
 address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and Forward and a reload keep it.
 
 **The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
@@ -484,11 +489,11 @@ command; **Esc** closes the palette, the details or a menu. Single keys never ac
 Settings → "Keyboard shortcuts" (or the switch in the **?** list) turns them off in this browser; Ctrl K and the
 arrow keys keep working. Everything is also reachable with the pointer and Tab.
 
-**Theme.** The dashboard is dark by default. **Theme** at the foot of the sidebar is a menu: Dark, Light or System
-(follows your desktop); your choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
+**Theme.** The dashboard is dark by default. Choose Dark, Light or System (follows your desktop) in Settings → This
+browser, or in the command palette ("Theme: Light"); your choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
 chosen get.
 
-**Privacy mode.** **Privacy: off/on** at the foot of the sidebar hides paths, user names, remote URLs, session titles,
+**Privacy mode.** The **Privacy off/on** switch at the right of the page's heading hides paths, user names, remote URLs, session titles,
 prompts and resume commands. The server removes them before they reach the browser, so they are not just
 hidden on screen. Use it when you share your screen. The default for new browsers is in Settings.
 
@@ -510,7 +515,7 @@ the restart (nothing on disk changes).
 ccwm uses the names your desktop gave these folders (`~/.config/user-dirs.dirs`, read at start). A
 `~/Downloads` project found by a version before 0.2.2 disappears after the restart that updates ccwm.
 
-**Rescan now.** **Scan now** at the foot of the sidebar, or `ccwm scan` in a terminal.
+**Rescan now.** **Scan now** at the right of the page's heading, or `ccwm scan` in a terminal.
 
 ## 8. Update to a new version
 

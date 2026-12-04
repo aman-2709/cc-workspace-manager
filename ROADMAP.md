@@ -536,6 +536,10 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   tiles, compact Waiting rows (the title only for the session in the row's state), no underline on relative times,
   no activity value selected under a sidebar filter, the panel's hierarchy, no commit line on cards, a 16 px body;
   a page overflow from a cut path's screen-reader copy fixed; images re-shot.
+- [x] **Polish round 2** (2026-12-04, the maintainer's real-data use): the status block at 14 px, status lines only;
+  Scan now and a labelled privacy toggle in the heading row, the theme in Settings and the palette, Sign out in
+  Settings; resizable sidebar and details panel (separators, clamped so the table fits, remembered); the Claude column
+  sized to its longest label; the page a step darker than its panels, 18 px icons, 32 px controls; images re-shot.
 
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 

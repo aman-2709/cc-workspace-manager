@@ -2800,3 +2800,40 @@ New commits on the pushed `v0.4-ui` (no rewrite), one per item:
   panel closed/open × privacy off/on × 1,280/1,440/1,844/1,920/2,560 px: no horizontal scroll, no console error; the band
   beside the open panel 0 everywhere (was up to 744 px); 5/7 card columns at 1,844/2,560 px (was 3); the Waiting rows'
   state-to-actions gap 24 px (was 390); "All" unpressed under Waiting for me, Open sessions, Uncommitted, Missing.
+
+
+### Polish round 2 (2026-12-04, the maintainer's real-data use)
+New commits, one per item:
+- **Tools out of the sidebar** (`8e1bb09`): `headTools` (Scan now, `#refresh`; the privacy toggle `#privacy`,
+  `aria-pressed`, "Privacy on/off", warning colours when on) appended to `.head-row`, a third grid column after the
+  notice slot (hidden while signed out). `THEMES` is module-level: Settings → This browser has `input[name=theme]`
+  radios, the palette `theme:<v>` items; `setTheme`/`applyTheme` keep both in step. Sign out (`#signout`) only in
+  Settings. The theme menu, `themeControl`, `.tools`/`.tool` and the moon/sun/monitor icons are gone.
+- **Status block** (`3aa0455`): `.svc` and "Why?" at `--t-sm` (14 px), rows `--s2` apart; status lines only.
+- **Resizing** (`72e3567`): `SIDE_W` (216; 184–320), `PANEL_W` (400; 340–640), `COL_MIN` (each column's minimum),
+  `listMin(cols)` (+ 50 px of padding and border) and `fitWidths(win, want, {rail, panelOpen})`: the user's widths
+  clamped to their range, then the panel, then the sidebar give way while the list is under `listMin` of the column set
+  `columnSet` would show; `sideMax`/`panelMax` for `aria-valuemax`. `prefs.sideWidth`/`panelWidth` (validated in
+  `readPrefs`). Two fixed `.resizer` elements (`role="separator"`, `aria-orientation="vertical"`, `tabindex="0"`) on
+  the inner edges, positioned from `--side-w`/`--panel-w`, which `applyWidths` (from `updateRail`) sets on `.app`;
+  pointer capture while dragging (saved on release), ←/→ ±16 (Shift ±64), Home/End, double-click → `null` (the
+  default). Hidden for the rail, a closed panel and the signed-out page; the overlay panel's separator follows
+  `min(var(--panel-w), 85vw)`.
+- **Claude column** (`3fe482e`): `columnWidths(W, cols, need)` (pure) — `when` and `acts` fixed, Claude `need`, Project
+  and Git their `COL_SHARE` (the CSS fallbacks, tested equal), shrunk proportionally toward `COL_MIN` before the
+  remaining column (`session`, else `git`) would go under its minimum, then Claude. `sizeColumns()` measures the
+  longest `td.c-live > .live` (dot + gap + the label's `scrollWidth` + padding) and sets `<col>` widths; it runs after
+  every table render, from the content's `ResizeObserver` (`refitOnResize(content, sizeColumns)`) and after the 30 s
+  label refresh. Git's minimum (170) keeps "7 changed ↑3" whole.
+- **Surfaces and sizes** (`16526d5`): `--bg` dark `#0d1117`, light `#f1f3f6` (panel separation 1.06/1.07 → 1.11);
+  `--line`/`--line-strong` one step stronger; `.ico` 18 px; `button, select` 32 px (links, `.has-tip`, `.th-sort`,
+  `.why` exempt), `.icon-btn`/`.btn`/`.chip` 32 px; the actions column 5rem with 4 px left padding.
+- **Demo dataset:** wren-dashboard has two background sessions ("Working (background task) · N min · 2 open", the
+  longest label).
+- **Checked:** 676 Rust tests (`CCWM_REQUIRE_*`), 108 node tests, fmt and clippy; 35 Playwright scenarios of `e2e.js`
+  (new: `resize`; `light-1280` checks the moved tools, the Settings radios and the palette's theme); `polish.js` before
+  (`8f4d7d2`) and after on the demo dataset at 1,280/1,440/1,844/1,920/2,560 px, panel and privacy both ways: no
+  horizontal scroll of the page or the table, no console error; no Claude label cut except the longest at 1,280 px with
+  the panel open; status block 13 → 14 px; controls 28/33 → 32 px; icons 16 → 18 px.
+- **Seen, not changed (predates the round):** at 1,844 px with the per-kind Git counts, harbor-api's "1 staged 4
+  modified 2 untracked ↑3" does not fit Git's 19 % share beside the branch's 2.5rem minimum, and "↑3" is clipped.
