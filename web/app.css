@@ -378,7 +378,10 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .dirty-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: var(--s2); }
 .dirty-tile { display: grid; gap: 4px; justify-items: start; text-align: left; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); color: var(--fg); min-width: 0; }
 .dirty-tile:hover { background: var(--panel); border-color: var(--line-strong); }
-.dirty-tile .tile-1 { display: flex; align-items: center; gap: var(--s1); max-width: 100%; min-width: 0; }
+.dirty-tile .tile-1 { display: flex; align-items: center; gap: var(--s1); max-width: 100%; min-width: 0; white-space: nowrap; }
+/* Name, date and the dormant tag stay on one line; only the name shrinks (polish round, 2026-12-04). */
+.dirty-tile .tile-1 > b { flex: 0 1 auto; min-width: 0; }
+.dirty-tile .tile-1 > :not(b) { flex: none; }
 .dirty-tile .tag { margin-left: var(--s1); }
 .ov-line p { margin: 0; color: var(--muted); font-size: var(--t-sm); }
 .ov-line .ov-line-h { color: var(--fg); font-weight: 650; }

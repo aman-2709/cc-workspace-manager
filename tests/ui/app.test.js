@@ -1568,3 +1568,12 @@ test("a disabled Copy resume looks disabled in every list: faint, dashed, no fil
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /"aria-disabled": "true", "aria-label": `Copy resume: \$\{why\}`, "data-tip": why/, "the reason in the tooltip and the name");
 });
+
+test("an Uncommitted tile keeps name, date and the dormant tag on one line; only the name is cut", () => {
+  const css = polishCss();
+  assert.match(css, /^\.dirty-tile \.tile-1 \{[^}]*display: flex;[^}]*white-space: nowrap;/m, "nothing inside wraps");
+  assert.match(css, /^\.dirty-tile \.tile-1 > b \{ flex: 0 1 auto; min-width: 0; \}/m, "the name shrinks");
+  assert.match(css, /^\.dirty-tile \.tile-1 > :not\(b\) \{ flex: none; \}/m, "the date and the tag do not");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /h\("b", \{ class: "cell-text", "data-tip": p\.name, text: p\.name \}\)/, "a cut name has its whole text in the tooltip");
+});

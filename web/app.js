@@ -2829,7 +2829,8 @@ function startApp() {
   function dirtyTile(p) {
     const a = lastActivityCell(p.activity, p.sessions, now());
     return actionButton("details", p, { class: "dirty-tile", "aria-label": `${p.name}: uncommitted changes. Details` },
-      h("span", { class: "tile-1" }, h("b", { class: "cell-text", text: p.name }), h("span", { class: "faint", text: ` · ${a.text}` }),
+      // One line: only the name gives way ("…", the whole name in the tooltip); the time and the tag never wrap.
+      h("span", { class: "tile-1" }, h("b", { class: "cell-text", "data-tip": p.name, text: p.name }), h("span", { class: "faint", text: `· ${a.text}` }),
         p.activity && p.activity.status === "dormant" ? h("span", { class: "tag", text: "dormant" }) : null),
       gitBrief(p.git));
   }
