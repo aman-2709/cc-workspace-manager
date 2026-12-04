@@ -1080,8 +1080,8 @@ function shortcutFor(key, mods, typing, enabled, pending) {
 // The palette's entries from the loaded, privacy-aware projects (§23.7): pages, filters, and per project
 // "Open details", "Copy resume command" (with a session, not in privacy mode) and "Copy path" (not in privacy
 // mode). It navigates, filters, opens details or copies — nothing else.
-// The theme choices of this browser (Settings and the palette; polish round 2): value and label.
-const THEMES = [["dark", "Dark"], ["light", "Light"], ["system", "System"]];
+// The theme choices of this browser (the heading row's menu, Settings and the palette): value, label, icon.
+const THEMES = [["dark", "Dark", "moon"], ["light", "Light", "sun"], ["system", "System", "monitor"]];
 
 function paletteItems(projects, o) {
   const items = [
@@ -1319,6 +1319,9 @@ const ICON_PATHS = {
   gear: ["M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"],
   eye: ["M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
   refresh: ["M20 11a8 8 0 1 0-2.3 5.7", "M20 4v7h-7"],
+  sun: ["M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z", "M12 1v2", "M12 21v2", "M4.2 4.2l1.4 1.4", "M18.4 18.4l1.4 1.4", "M1 12h2", "M21 12h2", "M4.2 19.8l1.4-1.4", "M18.4 5.6l1.4-1.4"],
+  moon: ["M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"],
+  monitor: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4"],
   out: ["M9 4H5v16h4", "M14 8l4 4-4 4", "M18 12H9"],
   fold: ["M4 4h16v16H4z", "M9 4v16"],
   terminal: ["M4 5h16v14H4z", "M7 9l3 3-3 3", "M12 15h5"],
@@ -1473,19 +1476,37 @@ function startApp() {
     return { nav, fold, serviceMark, service, discovery, sandbox, liveMark, live, why, whyNote, version, whyKey: "" };
   }
 
-  // ---- the heading row's tools (polish round 2): Scan now and the privacy toggle, at the right end of every
-  // page's heading row, beside the notice slot (no top bar). The theme is in Settings and the palette; Sign out in
-  // Settings.
+  // ---- the heading row's tools (polish rounds 2 and 3): at the right end of every page's heading row, beside the
+  // notice slot (no top bar), in a quiet style: Scan now and the privacy toggle (labelled), then, after a small gap,
+  // the theme menu and Sign out (icons with names and tooltips). The theme and Sign out are in Settings too.
   const headTools = {
-    scan: h("button", { type: "button", id: "refresh", class: "btn", "data-tip": "Scan for projects now", onclick: () => scanNow() },
+    scan: h("button", { type: "button", id: "refresh", class: "btn quiet", "data-tip": "Scan for projects now", onclick: () => scanNow() },
       icon("refresh"), h("span", { text: "Scan now" })),
-    privacy: h("button", { type: "button", id: "privacy", class: "btn privacy-toggle", "aria-pressed": "false",
+    privacy: h("button", { type: "button", id: "privacy", class: "btn quiet privacy-toggle", "aria-pressed": "false",
       onclick: () => { prefs = { ...prefs, privacy: !priv() }; savePrefs(); privacyChanged(); } },
     icon("eye"), h("span", { class: "btn-label" })),
+    signout: h("button", { type: "button", id: "signout", class: "icon-btn quiet", "aria-label": "Sign out", "data-tip": "Sign out",
+      onclick: () => signOut() }, icon("out")),
   };
-  headEl.parentElement.append(h("div", { class: "head-tools" }, headTools.scan, headTools.privacy));
+  const [themeBtn, themeMenu] = themeControl();
+  headTools.theme = themeBtn;
+  headTools.themeMenu = themeMenu;
+  headEl.parentElement.append(h("div", { class: "head-tools" }, headTools.scan, headTools.privacy,
+    h("span", { class: "head-gap", "aria-hidden": "true" }), themeBtn, themeMenu, headTools.signout));
 
-  // This browser's theme (Dark, Light, System): from Settings or the palette.
+  // The theme menu: Dark, Light, System (this browser's choice), the current one checked.
+  function themeControl() {
+    const btn = h("button", { type: "button", id: "theme", class: "icon-btn quiet", popovertarget: "theme-menu", "aria-haspopup": "menu",
+      "aria-expanded": "false", "aria-controls": "theme-menu" });
+    const menu = h("div", { id: "theme-menu", class: "menu", role: "menu", popover: "auto", "aria-label": "Theme" },
+      ...THEMES.map(([value, label]) => h("button", { type: "button", role: "menuitemradio", tabindex: "-1", class: "menu-item",
+        "data-value": value, "aria-checked": "false", text: label,
+        onclick: () => { menu.hidePopover(); setTheme(value); btn.focus(); } })));
+    menuKeys(btn, menu, "right");
+    return [btn, menu];
+  }
+
+  // This browser's theme (Dark, Light, System): from the heading row's menu, Settings or the palette.
   function setTheme(value) {
     prefs = { ...prefs, theme: value };
     savePrefs();
@@ -1495,6 +1516,11 @@ function startApp() {
   function applyTheme() {
     if (prefs.theme === "system") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", prefs.theme);
+    const [, label, ico] = THEMES.find(([v]) => v === prefs.theme) || THEMES[0];
+    headTools.theme.replaceChildren(icon(ico));
+    headTools.theme.setAttribute("aria-label", `Theme: ${label}`);
+    headTools.theme.dataset.tip = `Theme: ${label}`;
+    for (const el of headTools.themeMenu.querySelectorAll("[data-value]")) el.setAttribute("aria-checked", el.dataset.value === prefs.theme ? "true" : "false");
     for (const el of document.querySelectorAll('input[name="theme"]')) el.checked = el.value === prefs.theme; // Settings, when shown
   }
 
@@ -3659,7 +3685,7 @@ function startApp() {
       theme,
       h("p", {}, h("label", { class: "inline", for: "shortcuts" }, keys, "Keyboard shortcuts"),
         h("span", { class: "small muted", text: " — / search, g o / g p / g u, ?, and j k c in the list. Ctrl K (the palette) and the arrow keys always work." })),
-      h("button", { type: "button", id: "signout", class: "btn", onclick: signOut }, icon("out"), h("span", { text: "Sign out" })));
+      h("button", { type: "button", id: "settings-signout", class: "btn", onclick: signOut }, icon("out"), h("span", { text: "Sign out" })));
     return h("section", { class: "settings-page", "aria-label": "Settings" },
       h("p", { class: "small muted", text: "Saved to config.toml (comments there are not kept). Changes marked \"requires restart\" take effect after ccwm restarts." }),
       form, ignored, browser);

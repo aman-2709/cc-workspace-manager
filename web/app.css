@@ -71,8 +71,12 @@ main:focus { outline: none; }
 /* The heading row: the page heading, and the notice slot in the same row (stop 4 review). The slot's column is
    there whether or not a notice shows, so a notice appearing moves nothing; an opened one drops over the page. */
 .head-row { display: grid; grid-template-columns: minmax(0, auto) minmax(14rem, 1fr) auto; align-items: start; gap: var(--s2) var(--s4); margin-bottom: var(--s4); }
-/* Scan now and the privacy toggle at the right end of the heading row (polish round 2): no top bar. */
-.head-tools { display: flex; align-items: center; gap: var(--s2); }
+/* Scan now and the privacy toggle, then (after a small gap) the theme menu and Sign out, at the right end of the
+   heading row (polish rounds 2 and 3): no top bar. Quiet: no fill and no border until hovered or focused. */
+.head-tools { display: flex; align-items: center; gap: var(--s1); }
+.head-gap { width: var(--s3); }
+.quiet { background: transparent; border-color: transparent; color: var(--muted); }
+.quiet:hover, .quiet[aria-expanded="true"] { background: var(--hover); border-color: var(--line); color: var(--fg); }
 .app.signed-out .head-tools { visibility: hidden; }
 .page-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s1) var(--s3); min-height: 2rem; }
 .page-head h1 { margin: 0; font-size: var(--t-lg); font-weight: 650; }

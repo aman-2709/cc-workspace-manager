@@ -1663,21 +1663,24 @@ test("paths are re-fitted when their list changes width (the panel opening), on 
 });
 
 // ---- polish round 2 (the maintainer's real-data use, 2026-12-04) -------------------------------------------
-test("tools leave the sidebar: Scan now and a labelled privacy toggle in the heading row; theme in Settings and the palette; Sign out in Settings", () => {
+test("tools leave the sidebar: Scan now, the privacy toggle · theme menu, Sign out in the heading row (round 3); theme and Sign out in Settings too", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   const side = js.match(/  function buildSide\(\) \{[\s\S]*?\n  \}\n/)[0];
   assert.doesNotMatch(side, /privacy|scanNow|signOut|theme/i, "the sidebar keeps status lines only");
-  assert.doesNotMatch(js, /theme-menu|themeControl/, "no theme menu");
-  assert.match(js, /headEl\.parentElement\.append\(h\("div", \{ class: "head-tools" \}, headTools\.scan, headTools\.privacy\)\);/, "in the heading row, beside the notice slot");
+  assert.match(js, /headEl\.parentElement\.append\(h\("div", \{ class: "head-tools" \}, headTools\.scan, headTools\.privacy,\n\s*h\("span", \{ class: "head-gap", "aria-hidden": "true" \}\), themeBtn, themeMenu, headTools\.signout\)\);/,
+    "in the heading row, beside the notice slot: Scan now, Privacy, a gap, Theme, Sign out");
+  assert.match(js, /id: "theme", class: "icon-btn quiet", popovertarget: "theme-menu", "aria-haspopup": "menu"/, "the theme menu");
+  assert.match(js, /id: "signout", class: "icon-btn quiet", "aria-label": "Sign out", "data-tip": "Sign out"/, "Sign out, named");
   assert.match(js, /icon\("refresh"\), h\("span", \{ text: "Scan now" \}\)/, "Scan now: icon and label");
   assert.match(js, /textContent = priv\(\) \? "Privacy on" : "Privacy off";/, "the state in words");
-  assert.match(js, /id: "privacy", class: "btn privacy-toggle", "aria-pressed": "false"/, "a toggle button");
+  assert.match(js, /id: "privacy", class: "btn quiet privacy-toggle", "aria-pressed": "false"/, "a toggle button");
   assert.match(js, /h\("input", \{ type: "radio", name: "theme", id: `theme-\$\{v\}`, value: v \}\)/, "Settings: the theme radios");
-  assert.match(js, /id: "signout", class: "btn", onclick: signOut/, "Settings: Sign out");
-  assert.strictEqual((js.match(/onclick: signOut/g) || []).length, 1, "Sign out only there");
+  assert.match(js, /id: "settings-signout", class: "btn", onclick: signOut/, "Settings: Sign out too (its own id)");
   const css = polishCss();
   assert.match(css, /^#privacy\[aria-pressed="true"\], #privacy\[aria-pressed="true"\]:hover \{ background: var\(--warn-bg\); color: var\(--warn-fg\); border-color: var\(--warn-fg\); \}/m, "on is unmistakable");
   assert.doesNotMatch(css, /^\.tools? \{/m, "no sidebar tool rules left");
+  assert.match(css, /^\.quiet \{ background: transparent; border-color: transparent; color: var\(--muted\); \}/m, "quiet until hovered");
+  assert.match(css, /^\.head-gap \{ width: var\(--s3\); \}/m, "a small gap before Theme and Sign out");
   const { paletteItems: items, THEMES: themes } = require("../../web/app.js");
   const ids = items([], { privacy: true, liveAvailable: false, missing: 0 }).map((i) => i.id);
   for (const [v] of themes) assert.ok(ids.includes(`theme:${v}`), `the palette sets the theme: ${v}`);
