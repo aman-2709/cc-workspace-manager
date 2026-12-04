@@ -4,8 +4,9 @@
      below (system preference and the explicit choice, the same values). Every text colour keeps at
      least 4.5:1 on every surface (bg < panel < raised; sel and hover are row states) in both themes;
      tests/ui/app.test.js checks it. */
-  --bg: #f6f7f9; --panel: #ffffff; --raised: #f3f5f8; --sel: #f0f4fc; --hover: #f1f3f7;
-  --line: #d8dde5; --line-strong: #c3cad5;
+  /* The page one step darker than cards, panels and rows, and their borders one step stronger (polish round 2). */
+  --bg: #f1f3f6; --panel: #ffffff; --raised: #f3f5f8; --sel: #f0f4fc; --hover: #f1f3f7;
+  --line: #cdd3dc; --line-strong: #b8c0cc;
   --fg: #1a1f29; --muted: #566070; --faint: #5f6a7a;
   --accent: #2f5fd0; --accent-fg: #ffffff; --focus: #2f5fd0;
   --dirty: #b04800; --clean: #17713a; --missing: #c4314b;
@@ -30,8 +31,8 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #12161d; --panel: #171c24; --raised: #1e242e; --sel: #1b2538; --hover: #1b212a;
-    --line: #2b3340; --line-strong: #3a4352; --fg: #e6e9ef; --muted: #9aa4b2; --faint: #8a94a3;
+    --bg: #0d1117; --panel: #171c24; --raised: #1e242e; --sel: #1b2538; --hover: #1b212a;
+    --line: #343d4b; --line-strong: #434d5e; --fg: #e6e9ef; --muted: #9aa4b2; --faint: #8a94a3;
     --accent: #7aa2f7; --accent-fg: #0d1526; --focus: #9dbcff; --dirty: #f0883e; --clean: #57c785; --missing: #f47067;
     --badge-bg: #1b2538; --badge-fg: #9dbcff; --warn-bg: #3b2e00; --warn-fg: #f2cc60;
     --today: #3fb950; --recent: #4493f8; --inactive: #d29922; --dormant: #6e7681; --unknown: #2b3340;
@@ -41,8 +42,8 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #12161d; --panel: #171c24; --raised: #1e242e; --sel: #1b2538; --hover: #1b212a;
-  --line: #2b3340; --line-strong: #3a4352; --fg: #e6e9ef; --muted: #9aa4b2; --faint: #8a94a3;
+  --bg: #0d1117; --panel: #171c24; --raised: #1e242e; --sel: #1b2538; --hover: #1b212a;
+  --line: #343d4b; --line-strong: #434d5e; --fg: #e6e9ef; --muted: #9aa4b2; --faint: #8a94a3;
   --accent: #7aa2f7; --accent-fg: #0d1526; --focus: #9dbcff; --dirty: #f0883e; --clean: #57c785; --missing: #f47067;
   --badge-bg: #1b2538; --badge-fg: #9dbcff; --warn-bg: #3b2e00; --warn-fg: #f2cc60;
   --today: #3fb950; --recent: #4493f8; --inactive: #d29922; --dormant: #6e7681; --unknown: #2b3340;
@@ -91,7 +92,7 @@ main:focus { outline: none; }
 .nav-link .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-link .count { font-size: var(--t-xs); font-variant-numeric: tabular-nums; color: var(--muted); }
 .nav-link .count.hot { color: var(--live-approval); font-weight: 700; }
-.ico { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ico { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 /* The status block: what the daemon reports, in its words; text wraps rather than hides. Status lines only (the
    tools are in the heading row and Settings), at 14 px so they read at a glance (polish round 2). */
@@ -139,6 +140,10 @@ button.nav-link:hover { background: var(--hover); }
 .small { font-size: var(--t-sm); }
 code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0.1rem 0.35rem; }
 button, select, input { font: inherit; font-size: var(--t-sm); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 0.3rem 0.7rem; }
+/* Controls are 32 px tall beside the 16 px text (polish round 2); text that is a button (links, times, sort headers,
+   "Why?") keeps the height of its text. */
+button, select { min-height: 32px; padding-top: 0.25rem; padding-bottom: 0.25rem; }
+button.link, button.has-tip, .pt .th-sort, button.why { min-height: 0; }
 button { cursor: pointer; }
 button:hover { background: var(--hover); border-color: var(--line-strong); }
 button.link { background: none; border: none; padding: 0; color: var(--accent); }
@@ -183,7 +188,7 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .seg .n:empty { display: none; }
 .tb-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; }
 .sort-group { display: inline-flex; gap: 2px; }
-.icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0 4px; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; padding: 0 6px; }
 .menu-sep { height: 1px; margin: 4px 2px; background: var(--line); }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); min-height: 28px; margin-bottom: var(--s3); color: var(--muted); font-size: var(--t-sm); }
 .chips-list { list-style: none; display: flex; flex-wrap: wrap; gap: var(--s1); margin: 0; padding: 0; }
@@ -276,12 +281,12 @@ table.pt { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 .pt .git .branch { flex: 0 1 auto; min-width: 2.5rem; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: var(--t-xs); }
 .pt .git .tok { flex: none; }
 .clean { color: var(--clean); }
-.pt td.c-acts { text-align: right; overflow: visible; padding-right: var(--s2); }
+.pt td.c-acts { text-align: right; overflow: visible; padding-left: var(--s1); padding-right: var(--s2); } /* two 32 px buttons in 5rem */
 .pt .reveal { display: inline-flex; gap: 2px; align-items: center; }
 /* The row's actions show on hover, focus and selection; clipped (not hidden) otherwise, so Tab still
    reaches them (and then shows them). */
 .pt tr:not(:hover):not(:focus-within):not([aria-selected="true"]) .reveal { clip-path: inset(50%); }
-.pt .w-name { width: 22%; } .pt .w-live { width: 15rem; } .pt .w-when { width: 8.5rem; } .pt .w-git { width: 19%; } .pt .w-acts { width: 4.5rem; }
+.pt .w-name { width: 22%; } .pt .w-live { width: 15rem; } .pt .w-when { width: 8.5rem; } .pt .w-git { width: 19%; } .pt .w-acts { width: 5rem; }
 /* Without Latest session, Git takes the rest of the width. */
 .pt.no-session .w-git { width: auto; } .pt.no-session .w-name { width: 25%; }
 td > .live { max-width: 100%; }
@@ -370,7 +375,7 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .working-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); color: var(--muted); font-size: var(--t-sm); }
 .working-line .lead { min-width: 5.5rem; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 var(--s3); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--fg); font-size: var(--t-sm); }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 var(--s3); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--fg); font-size: var(--t-sm); }
 .chip .live { gap: 0; }
 /* Continue where you left off: rows, not cards. */
 .cont { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); overflow: hidden; }
@@ -449,7 +454,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .note { margin: 0; color: var(--faint); font-size: var(--t-xs); }
 .note.warn { color: var(--dirty); }
 .btns { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.btn, .copy-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; }
+.btn, .copy-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
 .copy-btn { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 .copy-btn:hover { background: var(--accent); border-color: var(--focus); }
 .reveal-prompt { display: grid; gap: var(--s1); justify-items: start; }

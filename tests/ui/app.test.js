@@ -1767,3 +1767,17 @@ test("table columns: Claude fits its longest label before Latest session takes t
   assert.match(js, /if \(page === "projects"\) sizeColumns\(\); \/\/ "· 9 min" became "· 10 min"/, "when a timed label grows");
   assert.match(js, /need = Math\.max\(need, \(dot \? dot\.offsetWidth : 0\) \+ gap \+ \(label \? label\.scrollWidth : 0\) \+ pad \+ 2\);/, "the label's whole text");
 });
+
+test("surfaces one step apart (the page darker than cards, panels and rows), 18 px icons, 32 px controls", () => {
+  const css = polishCss();
+  for (const [name, t] of Object.entries(themes(css))) {
+    const sep = contrast(t.panel, t.bg);
+    assert.ok(sep >= 1.1, `${name}: the page and the panels are ${sep.toFixed(3)}:1 apart (was 1.06–1.07)`);
+    assert.ok(contrast(t.line, t.panel) >= 1.5, `${name}: borders a step stronger`);
+  }
+  assert.match(css, /^\.ico \{ width: 18px; height: 18px;/m);
+  assert.match(css, /^button, select \{ min-height: 32px;/m, "controls are 32 px tall");
+  assert.match(css, /^button\.link, button\.has-tip, \.pt \.th-sort, button\.why \{ min-height: 0; \}/m, "text that is a button keeps its text's height");
+  for (const sel of ["\\.icon-btn", "\\.btn, \\.copy-btn", "\\.chip"]) assert.match(css, new RegExp(`^${sel} \\{[^}]*min-height: 32px;`, "m"), sel);
+  assert.match(css, /^\.seg button \{[^}]*min-height: 30px;/m, "30 inside the segment's 1 px border: 32");
+});

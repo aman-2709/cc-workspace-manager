@@ -788,9 +788,9 @@ function isRail(width, folded, panelOpen) {
 const SIDE_W = { def: 216, min: 184, max: 320, rail: 56 };
 const PANEL_W = { def: 400, min: 340, max: 640 };
 // Each table column's minimum width (px): below it a column's text would no longer say anything. `when` and `acts`
-// are fixed (8.5rem and 4.5rem in app.css; a node test keeps them equal). The list never gets narrower than its
+// are fixed (8.5rem and 5rem in app.css; a node test keeps them equal). The list never gets narrower than its
 // columns' minimums, so the table fits — never scrolls sideways — whatever the sidebar and the panel are dragged to.
-const COL_MIN = { name: 150, live: 144, when: 136, git: 170, session: 144, acts: 72 }; // git: the branch gives way, the counts never clip
+const COL_MIN = { name: 150, live: 144, when: 136, git: 170, session: 144, acts: 80 }; // git: the branch gives way, the counts never clip
 const LIST_CHROME = 50; // main's padding (24 px each side) and the table's border
 function listMin(cols) {
   return cols.reduce((sum, c) => sum + COL_MIN[c], LIST_CHROME);
