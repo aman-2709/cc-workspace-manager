@@ -73,7 +73,7 @@ sequenceDiagram
   D->>D: start resolving the cwd to a project (in the background)
   D->>B: WebSocket: project changed (batched for 200 ms)
   B->>D: fetch the listing again
-  Note over B: live sessions first: the card moves to the top
+  Note over B: live sessions first: the card moves to the top<br/>(once the pointer and focus leave the list)
 
   You->>CC: send a prompt
   CC->>R: status busy
@@ -117,7 +117,7 @@ sequenceDiagram
   H-->>CC: exit 0, nothing on stdout
   D->>B: WebSocket: project changed (batched for 200 ms)
   B->>D: fetch the listing again
-  Note over B: live sessions first: the card moves to the top
+  Note over B: live sessions first: the card moves to the top<br/>(once the pointer and focus leave the list)
 
   You->>CC: send a prompt
   CC->>H: UserPromptSubmit
@@ -250,5 +250,9 @@ The full list, and how to delete each: [data-retention.md](data-retention.md).
 The browser signs in with a single-use link from `ccwm open` and opens one WebSocket, authenticated with its
 token. When something changes (a file, a Git status, a session, a session's state), the daemon collects changes for
 200 ms, then sends one message per changed project to every open dashboard; in privacy mode, the server has
-already removed paths, titles and prompts. The page then fetches the listing again, so the order (including
-"live sessions first") always comes from the server. A dashboard that falls behind gets `resync` and reloads.
+already removed paths, titles and prompts. The page updates that project where it is shown at once, then fetches
+the listing again, so the order (including "live sessions first") always comes from the server. A new order waits
+while the pointer or keyboard focus is in the list, so nothing moves under you: "Order updated · Apply" offers it,
+and it applies once the pointer and focus leave. A dashboard that falls behind gets `resync` and reloads. While
+the WebSocket is disconnected, live states are muted and read "as of HH:MM"; after it reconnects they come from
+the server again, never from the page's own clock.

@@ -575,7 +575,8 @@ unhardened_status_allowed}`, `queues{git_in_flight,websocket_clients}`.
 `{"type":"auth","token":…}` (unknown fields rejected) within 5 s else close 4401; then `{"type":"ready"}` and events
 `project` (`{"project":…}`), `project_removed` (`{"id"}`), `stats`, `discovery`, `monitoring`, `resync` (a lagging
 client, or lost changes: fetch a fresh snapshot). Revalidation on revocation (logout, revoke-all, hourly purge) and
-every 10 s ⇒ 4401. The UI reconnects with back-off 1 s…30 s and refetches after every `ready`.
+every 10 s ⇒ 4401. The UI reconnects with back-off 1 s…30 s and refetches after every `ready`. (v0.4: a `project`
+message patches the project in place and a new order may wait while the list is engaged; §17 step 5.)
 v0.1.1: the session's `select!` is `biased` — revocation, the periodic check, client messages, then events —
 so nothing is forwarded once a revocation is signalled; every send (events, `ready`, the close frame) has
 `ws::SEND_TIMEOUT` (5 s), after which the session ends.
@@ -2123,7 +2124,8 @@ against a socket that never answers, the 1 s watchdog, the guarded snippet with 
 - **UI:** `--live-approval` magenta (`#bf3989` / dark `#f778ba`), new `--live-waiting` cyan teal (`#0b7285` /
   `#2bb3c0`; first `#0f766e` / `#2ea89a`, changed after the browser check, below), `--live-idle` gray only for the "Session open" ring; the card's `.live` moved out of `.head` into a
   `p.line.live-line` right under it; the Settings checkbox `s-livefirst`; `settingsPatch` sends
-  `indicator.live_first`. The UI loads every page (`loadAll`), so the server's order is the order shown.
+  `indicator.live_first`. The UI loads every page (`loadAll`), so the server's order is the order shown (v0.4: once
+the pointer and focus leave the list, §23.6).
 - **I1** `guarded_command` adds `>/dev/null` to the ccwm call; **I2** `cli::hooks_path_warning` (another binary, or
   a symlinked `~/.local/bin/ccwm`); **I4** the listen-queue test calls `send_hook` on a thread and fails after 2 s;
   **I7** `hooks_events` waits up to 5 s (`retry_while_starting`) when a poll finds no daemon, after one retry that
@@ -2451,3 +2453,35 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   traced reads and acceptance 8's prompt read ask `prompts=1`. Node: `not_requested`. Playwright (`prompts-b1`):
   Copy resume sends no `prompts` and copies the command; the dialog asks `prompts=1` and shows the last prompt
   (failing when the dialog's flag is removed); all 15 scenarios pass.
+
+### Step 5 as built (2026-12-03): keyed rendering
+- **Store.** `store` (a `Map` by id) and `order` (the listed ids in the server's order) replace the `items` array.
+  `reload({ live })` stores the listing; a refetch the user did not ask for (`live`: a WebSocket change, a
+  `resync`, the snapshot after `ready`) that changes the order or membership while the list is engaged keeps the
+  shown order and parks the new one in `pendingOrder` — its data still applies at once. A search, filter, sort or
+  page the user chose applies at once.
+- **Patching.** A `project` message replaces the stored project and re-renders the list at once (`patchProject`);
+  the debounced refetch follows. `reconcile(container, entries)` builds every entry fresh and `morph`s it into the
+  element with the same key (attributes and text that differ, children pairwise; a different child count or tag
+  replaces that subtree), leaving `open`, `style` and `aria-expanded` to the user and the popovers. Elements are
+  moved only outside `keepInPlace(current, next)` — the longest run of ids that keeps its relative order — so a
+  focused or hovered element that stays is never removed from the document. Every element is built fresh, so
+  relative times and the disconnected state need no cache invalidation; the 30 s timer re-renders the list too.
+- **No stale handlers.** Kept elements keep their listeners, so list actions are one delegated listener
+  (`data-act`, `data-id`) that reads the project from the store at click time; tooltips are delegated too
+  (`[data-tip]`: hover, focus, click); ids derived from the place and the project (`menu-t-<id>`, `tip-c-<id>`)
+  keep a kept button pointing at its own menu or description.
+- **The order note.** `reorderNow(pointer, focus, menu)` decides; while it says no, the count line reads
+  "N projects · Order updated · Apply". "Apply", or the pointer and focus leaving the list (`mouseleave`,
+  `focusout`) or a menu closing, applies it.
+- **Disconnected.** `liveDescriptor(live, now, asOf)` with `asOf` (the last time live data arrived, `liveAsOf`)
+  gives `staleLiveLabel`: the label counted to `asOf` and "· as of HH:MM", the class `live--stale` (the muted
+  colour, a hollow dot, no pulse, no opacity) and a tooltip that starts "Disconnected:". The minute counter stops
+  while disconnected; `ready` brings a fresh snapshot, which re-renders the labels from the server.
+- **Checked:** node — `keepInPlace` on fixed cases (moves counted) and 300 random lists (a simulated
+  reconciliation always reaches the new order), `sameOrder`, `reorderNow`, the disconnected label (stops at 4 min
+  an hour later, `live--stale`, the tooltip). Playwright `keyed` (registry sessions written by the script for fake
+  `claude` processes): focus on a row's button survives a live patch of that row, the order waits while focus is in
+  the list, a reorder under the pointer offers "Order updated · Apply" (2.7 s after the file change) and applies
+  when the pointer leaves, disconnected labels are `live--stale` with "· as of", in the muted colour, opacity 1.
+  Replacing rows instead of morphing them fails the focus check; never waiting fails the order checks.

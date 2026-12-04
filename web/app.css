@@ -233,6 +233,7 @@ td .actions button { flex: none; }
 .dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--unknown); margin-right: 0.35rem; }
 .dot[data-status="today"] { background: var(--today); } .dot[data-status="recent"] { background: var(--recent); }
 .dot[data-status="inactive"] { background: var(--inactive); } .dot[data-status="dormant"] { background: var(--dormant); }
+.count-line { margin: 0 0 var(--s2); }
 .pager { display: flex; gap: 0.75rem; align-items: center; justify-content: flex-end; margin-top: 0.75rem; }
 /* The Claude column holds "Needs approval · 3 min · 2 open"; a longer label ("Working (background
    task) · 59 min · 2 open") ends in "…" (below), the tooltip holding the whole state. */
@@ -250,6 +251,10 @@ td .actions button { flex: none; }
 .live--waiting .live-dot { background: var(--live-waiting); }
 .live--unknown .live-dot { background: transparent; border: 2px solid var(--live-idle); }
 @keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+/* Disconnected (§23.6): the label as of the last message, muted, with a hollow dot; never an opacity,
+   and no pulse. */
+.live.live--stale .live-label { color: var(--muted); font-weight: 400; }
+.live.live--stale .live-dot { background: transparent; border: 2px solid var(--muted); animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .live--working .live-dot { animation: none; }
 }

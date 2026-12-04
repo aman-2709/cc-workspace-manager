@@ -738,7 +738,7 @@ test("the minute counter rebuilds the label with liveLabel, so the count survive
   assert.match(refresh, /liveLabel\(/, "the counter uses the shared function");
   assert.doesNotMatch(refresh, /timedLabel\(/, "not the minutes alone (that would drop \"· N open\")");
   assert.match(refresh, /\[TIMED_SINCE\[state\]\]: Number\(el\.dataset\.timedSince\)/, "every timed state, each with its own time");
-  assert.match(js, /setInterval\(refreshTimedLabels, /);
+  assert.match(js, /setInterval\(\(\) => \{ refreshTimedLabels\(\);/, "one 30 s timer (§23.6)");
   assert.match(refresh, /sessions: Number\(el\.dataset\.open\)/, "with the open count kept on the element");
   assert.match(js, /el\.dataset\.open = String\(live\.sessions \|\| 1\)/);
   // Simulate what the counter computes three minutes later for a project with two open sessions.
@@ -809,15 +809,17 @@ test("sorts: last activity is the default, the file change its own option; the f
 
 test("the activity badge: an underlined button, its tooltip on hover, keyboard focus and click, and described for screen readers", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  const badge = js.match(/function activityBadge\(p, cls\) \{[\s\S]*?\n  \}/)[0];
+  const badge = js.match(/function activityBadge\(p, cls, place\) \{[\s\S]*?\n  \}/)[0];
   assert.match(badge, /h\("button", \{ type: "button", class: `\$\{cls\} has-tip`, "aria-describedby": id/, "a button: focusable and announced");
-  for (const ev of ["click", "mouseenter", "mouseleave", "focus", "blur"]) assert.match(badge, new RegExp(`addEventListener\\("${ev}"`), ev);
+  assert.match(badge, /const id = `tip-\$\{place\}-\$\{p\.id\}`/, "a stable id: an element kept by a live update keeps its description");
+  // v0.4: delegated, so an element kept across live updates keeps its tooltip (§23.6).
+  for (const ev of ["click", "mouseover", "mouseout", "focusin", "focusout"]) assert.match(js, new RegExp(`document\\.addEventListener\\("${ev}", \\(ev\\) => \\{ const el = tipTarget|document\\.addEventListener\\("${ev}", \\(ev\\) => \\{\\n    const el = tipTarget|document\\.addEventListener\\("${ev}", \\(ev\\) => \\{ if \\(tipTarget`), ev);
   assert.match(badge, /h\("span", \{ id, hidden: true, text: lines\.join\("\. "\) \}\)/, "the description screen readers get");
   assert.doesNotMatch(badge, /title:/, "no native title (keyboard focus never shows it)");
   assert.match(js, /class: "tip", popover: "manual", "aria-hidden": "true"/, "the visible tooltip is not read twice");
   assert.match(js, /ev\.key === "Escape" && tipFor/, "Escape hides it");
-  assert.match(js, /\.\.\.activityBadge\(p, "small muted activity"\)/, "on cards");
-  assert.match(js, /\.\.\.activityBadge\(p, "activity"\)/, "in the table");
+  assert.match(js, /\.\.\.activityBadge\(p, "small muted activity", "c"\)/, "on cards");
+  assert.match(js, /\.\.\.activityBadge\(p, "activity", "t"\)/, "in the table");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   assert.match(css, /\.has-tip \{ border-bottom: 1px dotted var\(--muted\);/, "dotted underline");
   assert.match(css, /button\.has-tip \{ background: none; border-width: 0 0 1px;/, "the button keeps the text's look");
@@ -1141,4 +1143,82 @@ test("the notice slot keeps its height and an opened notice drops over the page"
   assert.match(css, /^\.notice-slot \{ position: relative; height: 2\.5rem;/m, "a fixed height, never :empty-collapsed");
   assert.doesNotMatch(css, /\.notice-slot:empty/);
   assert.match(css, /^\.notice-slot > \.banner \{ position: absolute;/m);
+});
+
+// ---- v0.4 step 5: keyed rendering and live updates ----------------------------------------------
+const { keepInPlace, sameOrder, reorderNow, staleLiveLabel, liveDescriptor: describeLive } = require("../../web/app.js");
+
+// Apply what a reconciliation does (keep the kept ones, move the others before their successor) to
+// an array and return the result: it must equal `next` whatever `keepInPlace` chose.
+function reconcileArray(current, next) {
+  const keep = keepInPlace(current, next);
+  const dom = current.filter((id) => next.includes(id)); // removed ones leave first
+  let moves = 0;
+  let after = null;
+  for (let i = next.length - 1; i >= 0; i--) {
+    const id = next[i];
+    if (!keep.has(id) || !dom.includes(id)) {
+      const at = dom.indexOf(id);
+      if (at >= 0) dom.splice(at, 1);
+      dom.splice(after === null ? dom.length : dom.indexOf(after), 0, id);
+      moves++;
+    }
+    after = id;
+  }
+  return { dom, moves, keep };
+}
+
+test("keepInPlace keeps the longest run in order and a reconciliation reaches the new order", () => {
+  const cases = [
+    [[], [], 0],
+    [["a", "b", "c"], ["a", "b", "c"], 0],
+    [["a", "b", "c"], ["c", "a", "b"], 1], // one moves, the other two keep focus
+    [["a", "b", "c", "d"], ["d", "c", "b", "a"], 3],
+    [["a", "b", "c"], ["a", "x", "c"], 1], // b removed, x added
+    [["a", "b"], [], 0],
+    [[], ["a", "b"], 2],
+    [["a", "b", "c", "d", "e"], ["b", "c", "d", "e", "a"], 1],
+  ];
+  for (const [cur, next, moves] of cases) {
+    const r = reconcileArray(cur, next);
+    assert.deepStrictEqual(r.dom, next, `${cur} -> ${next}`);
+    assert.strictEqual(r.moves, moves, `${cur} -> ${next}: moves`);
+    for (const id of r.keep) assert.ok(cur.includes(id) && next.includes(id));
+  }
+  // Random lists: always the right order, and nothing kept that is not in both.
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (let k = 0; k < 300; k++) {
+    const pool = "abcdefghijkl".split("");
+    const pick = () => pool.filter(() => rnd(3) > 0).sort(() => rnd(3) - 1);
+    const cur = pick();
+    const next = pick();
+    assert.deepStrictEqual(reconcileArray(cur, next).dom, next, `${cur} -> ${next}`);
+  }
+});
+
+test("sameOrder and reorderNow", () => {
+  assert.strictEqual(sameOrder(["a", "b"], ["a", "b"]), true);
+  assert.strictEqual(sameOrder(["a", "b"], ["b", "a"]), false);
+  assert.strictEqual(sameOrder(["a"], ["a", "b"]), false);
+  assert.strictEqual(reorderNow(false, false, false), true);
+  for (const engaged of [[true, false, false], [false, true, false], [false, false, true]]) {
+    assert.strictEqual(reorderNow(...engaged), false, String(engaged));
+  }
+});
+
+test("a live label while disconnected stops at the last message and says so", () => {
+  const since = 1_700_000_000;
+  const asOf = since + 4 * 60 + 30;
+  const live = { state: "needs_approval", sessions: 1, needs_approval: 1, needs_approval_since: since, since, provenance: "reported" };
+  const label = staleLiveLabel(live, asOf);
+  assert.match(label, /^Needs approval · 4 min · as of \S+/);
+  const d = describeLive(live, asOf + 3600, asOf);
+  assert.strictEqual(d.label, label, "an hour later it still reads 4 min");
+  assert.match(d.cls, /\blive--stale\b/);
+  assert.match(d.title, /^Disconnected: as of .*, not live\. Claude Code session: needs approval/);
+  const fresh = describeLive(live, asOf + 3600);
+  assert.doesNotMatch(fresh.cls, /stale/);
+  assert.strictEqual(fresh.label, "Needs approval · 1 h");
+  assert.strictEqual(describeLive(null, 0, asOf), null);
 });

@@ -509,7 +509,8 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   come with the palette and the shortcuts (step 10): until then they would control nothing. **→ Review stop 2.**
 - [x] **Step 4 — B1:** `prompts=0|1` (default `0`) with its tests; `not_requested`; Copy resume reads no session
   file; the v0.3.0 details dialog asks `prompts=1` until step 7. B2 and B3 each their own commit, only if approved.
-- [ ] **Step 5 — keyed rendering:** the store by id, in-place patches, reconciliation, deferred reordering.
+- [x] **Step 5 — keyed rendering:** the store by id, in-place patches, reconciliation, deferred reordering
+  ("Order updated · Apply"), delegated actions and tooltips, the disconnected labels ("as of HH:MM", muted).
 - [ ] **Step 6 — Projects table:** toolbar, Filters and Sort menus, chips, column sets, row keyboard, widths;
   `ui.default_view` default `table` (from step 3, stop 2 review).
 - [ ] **Step 7 — details panel** (B3 decided first).

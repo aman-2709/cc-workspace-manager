@@ -245,8 +245,15 @@ function liveCounts(live) {
 // where the state comes from, and with a hook's "needs approval" what hooks cannot see. `null`
 // without an open session. The tooltip holds everything the label says, so a label cut short
 // ("…" in a narrow cell or card) loses nothing.
-function liveDescriptor(live, now) {
+// `asOf`: while disconnected, the time of the last message — the label stops there, says so, and
+// is muted (§23.6); `null` while connected.
+function liveDescriptor(live, now, asOf = null) {
   if (!live || !LIVE_LABEL[live.state]) return null;
+  if (typeof asOf === "number") {
+    const d = liveDescriptor(live, asOf);
+    return { cls: `${d.cls} live--stale`, label: staleLiveLabel(live, asOf),
+      title: `Disconnected: as of ${clockHM(asOf)}, not live. ${d.title}` };
+  }
   const label = liveLabel(live, now);
   const clock = (t) => new Date(t * 1000).toLocaleTimeString();
   const since = typeof live.since === "number" ? ` since ${clock(live.since)}` : "";
@@ -797,8 +804,56 @@ function overviewSubtitle(stats) {
   return `${plural(stats.total_projects, "project")} · ${uncommittedStat(stats).text} with uncommitted changes · ${recordedCount(stats.total_sessions)} in projects`;
 }
 
+// ---- v0.4: keyed rendering and live updates (REQUIREMENTS.md §23.6) ------------------------------
+
+// The ids that keep their place when a list goes from `current` to `next` (ids in both, in the same
+// relative order: a longest increasing subsequence of their old positions). Only the other elements
+// move, so an element that stays keeps focus, hover and an open menu.
+function keepInPlace(current, next) {
+  const pos = new Map(current.map((id, i) => [id, i]));
+  const seq = next.filter((id) => pos.has(id)).map((id) => pos.get(id));
+  const tails = []; // tails[k]: index in `seq` of the smallest last element of a run of length k + 1
+  const prev = new Array(seq.length);
+  for (let i = 0; i < seq.length; i++) {
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (seq[tails[mid]] < seq[i]) lo = mid + 1; else hi = mid;
+    }
+    prev[i] = lo > 0 ? tails[lo - 1] : -1;
+    tails[lo] = i;
+  }
+  const keep = new Set();
+  for (let i = tails.length ? tails[tails.length - 1] : -1; i >= 0; i = prev[i]) keep.add(current[seq[i]]);
+  return keep;
+}
+
+// Whether two lists name the same projects in the same order.
+function sameOrder(a, b) {
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
+// Whether a new order, or a project added or removed, is shown now, or waits ("Order updated ·
+// Apply") until the pointer and keyboard focus have left the list and no menu is open (§23.6).
+function reorderNow(pointerInList, focusInList, menuOpen) {
+  return !pointerInList && !focusInList && !menuOpen;
+}
+
+// "15:42": a clock time to the minute ("as of HH:MM", "started HH:MM").
+function clockHM(t) {
+  return new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+// A live label while the page is disconnected (§23.6): the label as it was at the last message
+// (a timed state counted to then, never further) and "as of HH:MM".
+function staleLiveLabel(live, asOf) {
+  return `${liveLabel(live, asOf)} · as of ${clockHM(asOf)}`;
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
+    keepInPlace, sameOrder, reorderNow, clockHM, staleLiveLabel,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
     plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
@@ -872,7 +927,14 @@ function startApp() {
   let page = "projects"; // "overview", "projects" or "settings"
   let detailFor = null; // the project shown in the detail dialog
   let state = { ...DEFAULT_QUERY, view: prefs.view, page: 0 };
-  let items = [];
+  // The loaded projects, keyed by id (§23.6), and the listed ids in the server's order. A refetch
+  // the user did not ask for may change the order while the pointer or focus is in the list: its
+  // order then waits in `pendingOrder` ("Order updated · Apply"), while its data applies at once.
+  let store = new Map();
+  let order = [];
+  let pendingOrder = null;
+  let liveAsOf = null; // when live data last arrived (the disconnected labels' "as of HH:MM")
+  const listed = () => order.map((id) => store.get(id)).filter(Boolean);
   let stats = null;
   let status = null;
   let monitoring = null;
@@ -1042,7 +1104,7 @@ function startApp() {
     set("uncommitted", dirty ? dirty.text : null, true, (dirty && dirty.title) || "");
     set("missing", stats ? stats.missing : null, Boolean(stats && stats.missing > 0));
     // The urgent colour while a shown project needs approval or an answer.
-    side.nav.waiting.count.classList.toggle("hot", items.some((p) => p.live && (p.live.needs_approval > 0 || p.live.needs_input > 0)));
+    side.nav.waiting.count.classList.toggle("hot", listed().some((p) => p.live && (p.live.needs_approval > 0 || p.live.needs_input > 0)));
     const cur = currentNav(page, state);
     for (const [key, it] of Object.entries(side.nav)) {
       if (key === cur) it.a.setAttribute("aria-current", "page"); else it.a.removeAttribute("aria-current");
@@ -1194,31 +1256,51 @@ function startApp() {
     return pathLine(shown, p.path, tag);
   }
 
-  // Table action: fetch the latest session's resume command and copy it (absent in privacy mode
-  // and for projects without sessions).
+  // ---- actions on a project (§23.6) -------------------------------------------------------------
+  // Buttons carry `data-act` and the project's `data-id`; one delegated listener reads the project
+  // from the store at click time, so an element kept across live updates never acts on stale data.
+  const actionButton = (act, p, attrs) => h("button", { type: "button", "data-act": act, "data-id": p.id, ...attrs });
+
+  // Fetch the latest session's resume command and copy it (absent in privacy mode and for projects
+  // without sessions). No prompt is read (§23.9 B1).
   function copyResumeButton(p) {
     if (priv() || !p.sessions || !p.sessions.count) return null;
-    const btn = h("button", { type: "button", class: "link small", "aria-label": `Copy the resume command of ${p.name}`, text: "Copy resume" });
-    btn.addEventListener("click", async () => {
-      try {
-        const s = await api(`/projects/${encodeURIComponent(p.id)}/sessions?limit=1`);
-        const cmd = s.items[0] && s.items[0].resume && s.items[0].resume.command;
-        if (!cmd) { btn.textContent = "No command"; return; }
-        await navigator.clipboard.writeText(cmd);
-        btn.textContent = "Copied";
-      } catch (e) {
-        if (e.message === "unauthenticated") return;
-        btn.textContent = "Open details to copy";
-      }
-      setTimeout(() => { btn.textContent = "Copy resume"; }, 2000);
-    });
-    return btn;
+    return actionButton("copy-resume", p, { class: "link small", "aria-label": `Copy the resume command of ${p.name}`, text: "Copy resume" });
+  }
+
+  async function copyResume(btn, p) {
+    try {
+      const s = await api(`/projects/${encodeURIComponent(p.id)}/sessions?limit=1`);
+      const cmd = s.items[0] && s.items[0].resume && s.items[0].resume.command;
+      if (!cmd) { btn.textContent = "No command"; return; }
+      await navigator.clipboard.writeText(cmd);
+      btn.textContent = "Copied";
+    } catch (e) {
+      if (e.message === "unauthenticated") return;
+      btn.textContent = "Open details to copy";
+    }
+    setTimeout(() => { btn.textContent = "Copy resume"; }, 2000);
   }
 
   function detailsButton(p) {
-    return h("button", { type: "button", class: "link small", "aria-label": `Details of ${p.name}`, text: "Details",
-      onclick: () => openDetail(p) });
+    return actionButton("details", p, { class: "link small", "aria-label": `Details of ${p.name}`, text: "Details" });
   }
+
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-act]");
+    if (!btn || btn.disabled) return;
+    const id = btn.dataset.id;
+    const p = store.get(id) || (detailFor && detailFor.id === id ? detailFor : null);
+    if (!p) return;
+    switch (btn.dataset.act) {
+      case "copy-resume": copyResume(btn, p); break;
+      case "details": openDetail(p); break;
+      case "hide":
+      case "unhide": closeMenu(); setIgnored(p, btn.dataset.act === "hide"); break;
+      case "forget": forget(btn, p); break;
+      default: break;
+    }
+  });
 
   // Shorten every path in `root` to what fits, at a "/" boundary. The paths are monospace, so
   // one character width (measured once) gives the number of characters that fit.
@@ -1238,30 +1320,31 @@ function startApp() {
   // A missing project can be forgotten (ccwm's database only; its folder is already gone).
   // Two clicks, like "Clear session index": no blocking confirm dialog. `attrs` makes it a menu item.
   function forgetButton(p, attrs = {}) {
-    const label = `Forget ${p.name}`;
-    const btn = h("button", { type: "button", class: "link small", "aria-label": label, text: "Forget",
+    return actionButton("forget", p, { class: "link small", "aria-label": `Forget ${p.name}`, text: "Forget",
       title: "Remove this missing project from ccwm (nothing on disk is touched)", ...attrs });
-    let armed = false;
-    btn.addEventListener("click", async () => {
-      if (!armed) {
-        armed = true;
-        btn.textContent = "Confirm forget";
-        btn.setAttribute("aria-label", `Confirm: ${label}`);
-        setTimeout(() => { armed = false; btn.textContent = "Forget"; btn.setAttribute("aria-label", label); }, 4000);
-        return;
-      }
-      btn.disabled = true;
-      try {
-        await api(`/projects/${encodeURIComponent(p.id)}`, { method: "DELETE" });
-        closeMenu();
-        items = items.filter((x) => x.id !== p.id);
-        if (detailFor && detailFor.id === p.id) detailDlg.close();
-        renderContent();
-      } catch (e) {
-        if (e.message !== "unauthenticated") { btn.disabled = false; btn.textContent = "Not forgotten"; }
-      }
-    });
-    return btn;
+  }
+
+  async function forget(btn, p) {
+    const label = `Forget ${p.name}`;
+    if (btn.dataset.armed !== "true") {
+      btn.dataset.armed = "true";
+      btn.textContent = "Confirm forget";
+      btn.setAttribute("aria-label", `Confirm: ${label}`);
+      setTimeout(() => { delete btn.dataset.armed; btn.textContent = "Forget"; btn.setAttribute("aria-label", label); }, 4000);
+      return;
+    }
+    btn.disabled = true;
+    try {
+      await api(`/projects/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+      closeMenu();
+      store.delete(p.id);
+      order = order.filter((id) => id !== p.id);
+      if (pendingOrder) pendingOrder = pendingOrder.filter((id) => id !== p.id);
+      if (detailFor && detailFor.id === p.id) detailDlg.close();
+      renderContent();
+    } catch (e) {
+      if (e.message !== "unauthenticated") { btn.disabled = false; btn.textContent = "Not forgotten"; }
+    }
   }
 
   // "Missing", "Hidden": the state of a card or row in words (the footer of a card, the actions of
@@ -1308,7 +1391,6 @@ function startApp() {
   document.body.append(tipEl);
   let tipFor = null;
   let tipTimer = 0;
-  let tipSeq = 0;
 
   function showTip(el) {
     clearTimeout(tipTimer);
@@ -1328,22 +1410,28 @@ function startApp() {
   tipEl.addEventListener("mouseenter", () => clearTimeout(tipTimer));
   tipEl.addEventListener("mouseleave", () => hideTip(150));
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && tipFor) hideTip(0); });
+  // Delegated (§23.6): an element kept across live updates keeps its tooltip, read from its
+  // `data-tip` when shown. Hover, keyboard focus and a click (touch) show it.
+  const tipTarget = (ev) => (ev.target instanceof Element ? ev.target.closest("[data-tip]") : null);
+  document.addEventListener("mouseover", (ev) => { const el = tipTarget(ev); if (el && el !== tipFor) showTip(el); });
+  document.addEventListener("mouseout", (ev) => {
+    const el = tipTarget(ev);
+    if (el && el === tipFor && !(ev.relatedTarget instanceof Node && el.contains(ev.relatedTarget))) hideTip(150);
+  });
+  document.addEventListener("focusin", (ev) => { const el = tipTarget(ev); if (el) showTip(el); });
+  document.addEventListener("focusout", (ev) => { if (tipTarget(ev) === tipFor) hideTip(0); });
+  document.addEventListener("click", (ev) => { const el = tipTarget(ev); if (el && el.tagName === "BUTTON" && !el.dataset.act) showTip(el); });
 
-  // The badge ("Today") and its hidden description, as two nodes to spread into a parent.
-  function activityBadge(p, cls) {
+  // The badge ("Today") and its hidden description, as two nodes to spread into a parent. Ids are
+  // derived from the place and the project, so an updated element keeps pointing at its own.
+  function activityBadge(p, cls, place) {
     const status = p.activity.status;
     const lines = activityTip(p.activity, p.sessions, now());
-    const id = `activity-tip-${++tipSeq}`;
+    const id = `tip-${place}-${p.id}`;
     const badge = h("button", { type: "button", class: `${cls} has-tip`, "aria-describedby": id, "data-tip": lines.join("\n"),
       text: STATUS_LABEL[status] || status });
-    badge.addEventListener("click", () => showTip(badge));
-    badge.addEventListener("mouseenter", () => showTip(badge));
-    badge.addEventListener("mouseleave", () => hideTip(150));
-    badge.addEventListener("focus", () => showTip(badge));
-    badge.addEventListener("blur", () => hideTip(0));
     return [badge, h("span", { id, hidden: true, text: lines.join(". ") })];
   }
-  let menuSeq = 0;
   let openMenu = null;
   let renderPending = false;
 
@@ -1355,13 +1443,13 @@ function startApp() {
     const attrs = { role: "menuitem", tabindex: "-1", class: "menu-item" };
     if (action === "forget") return forgetButton(p, attrs);
     const hide = action === "hide";
-    return h("button", { type: "button", ...attrs, text: hide ? "Hide" : "Unhide",
-      title: hide ? "Hide this project and stop tracking it (nothing on disk changes)" : "Show this project in the list again",
-      onclick: () => { closeMenu(); setIgnored(p, hide); } });
+    return actionButton(action, p, { ...attrs, text: hide ? "Hide" : "Unhide",
+      title: hide ? "Hide this project and stop tracking it (nothing on disk changes)" : "Show this project in the list again" });
   }
 
-  function moreMenu(p) {
-    const id = `menu-${++menuSeq}`;
+  // `place` keeps ids unique per view ("t" table, "c" cards, …) and stable across updates.
+  function moreMenu(p, place) {
+    const id = `menu-${place}-${p.id}`;
     const btn = h("button", { type: "button", class: "more", popovertarget: id, "aria-haspopup": "menu", "aria-expanded": "false",
       "aria-controls": id, "aria-label": `More actions for ${p.name}`, title: "More actions", text: "⋯" });
     const menu = h("div", { id, class: "menu", role: "menu", popover: "auto", "aria-label": `Actions for ${p.name}` },
@@ -1389,6 +1477,7 @@ function startApp() {
       }
       if (openMenu === menu) openMenu = null;
       if (renderPending) { renderPending = false; renderContent(); }
+      applyPending();
     });
     menu.addEventListener("keydown", (ev) => {
       const e = entries();
@@ -1420,14 +1509,15 @@ function startApp() {
   // details in the tooltip and (for screen readers) after the label. Nothing without an open
   // session to show.
   function liveEl(live) {
-    const d = liveDescriptor(live, now());
+    const stale = link === "lost" && typeof liveAsOf === "number";
+    const d = liveDescriptor(live, now(), stale ? liveAsOf : null);
     if (!d) return null;
     const el = h("span", { class: d.cls, title: d.title },
       h("span", { class: "live-dot", "aria-hidden": "true" }),
       h("span", { class: "live-label", text: d.label }),
       h("span", { class: "sr-only", text: `. ${d.title}` }));
     const since = TIMED_SINCE[live.state];
-    if (since && typeof live[since] === "number") {
+    if (!stale && since && typeof live[since] === "number") {
       el.dataset.state = live.state;
       el.dataset.timedSince = String(live[since]);
       el.dataset.open = String(live.sessions || 1);
@@ -1439,6 +1529,7 @@ function startApp() {
   // (· N h) count up without a reload; built by `liveLabel`, like the first render, so they keep
   // their "· N open".
   function refreshTimedLabels() {
+    if (link === "lost") return; // disconnected labels stand still (§23.6)
     for (const el of document.querySelectorAll(".live[data-timed-since]")) {
       const label = el.querySelector(".live-label");
       const state = el.dataset.state;
@@ -1487,7 +1578,7 @@ function startApp() {
     return h("li", { class: `card${p.missing_since ? " missing" : ""}`, "data-status": status },
       h("div", { class: "head" },
         h("h3", { class: "line", title: p.name, text: p.name }),
-        ...activityBadge(p, "small muted activity")),
+        ...activityBadge(p, "small muted activity", "c")),
       // The session's state on a line of its own, away from the activity label ("Today").
       live ? h("p", { class: "line live-line" }, live) : null,
       pathEl(p),
@@ -1503,7 +1594,7 @@ function startApp() {
         section("Claude",
           titledLine("p", `line${s.count ? "" : " muted"}`, sessionSummary(p.sessions, now()), s.title, s.first),
           s.count ? h("p", { class: "line muted", title: RECORDED_TIP, text: s.count }) : null)),
-      h("div", { class: "foot" }, stateTagsEl(p), copyResumeButton(p), detailsButton(p), ...moreMenu(p)));
+      h("div", { class: "foot" }, stateTagsEl(p), copyResumeButton(p), detailsButton(p), ...moreMenu(p, "c")));
   }
 
   function sortHeader(label, sort, cls) {
@@ -1514,7 +1605,22 @@ function startApp() {
         onclick: () => { state = withSort(state, sort); syncToolbar(); reload(); } }));
   }
 
-  function table(rows) {
+  function row(p) {
+    return h("tr", {},
+      h("td", {}, h("span", { class: "line", title: p.name, text: p.name })),
+      h("td", {}, liveEl(p.live)),
+      h("td", {}, pathEl(p, "span")),
+      h("td", {}, h("span", { class: "line" }, timeEl(p.activity))),
+      h("td", {}, h("span", { class: "line" }, h("span", { class: "dot", "data-status": p.activity.status }),
+        ...activityBadge(p, "activity", "t"))),
+      h("td", {}, h("span", { class: `line${p.git && p.git.dirty ? " dirty" : ""}`, title: gitSummary(p.git), text: gitSummary(p.git) })),
+      h("td", {}, h("span", { class: "line", title: (p.git && p.git.commit && p.git.commit.subject) || "No commit recorded",
+        text: commitText(p.git) })),
+      h("td", {}, sessionLine(p, "span", "line")),
+      h("td", { class: "col-act" }, h("span", { class: "actions" }, stateTagsEl(p), detailsButton(p), copyResumeButton(p), ...moreMenu(p, "t"))));
+  }
+
+  function table() {
     return h("div", { class: "table-wrap" },
       h("table", {},
         h("thead", {}, h("tr", {},
@@ -1527,18 +1633,7 @@ function startApp() {
           sortHeader("Latest commit", "commit", "col-commit"),
           sortHeader("Latest session", "session", "col-session"),
           h("th", { class: "col-act", scope: "col" }, h("span", { class: "sr-only", text: "Actions" })))),
-        h("tbody", {}, ...rows.map((p) => h("tr", {},
-          h("td", {}, h("span", { class: "line", title: p.name, text: p.name })),
-          h("td", {}, liveEl(p.live)),
-          h("td", {}, pathEl(p, "span")),
-          h("td", {}, h("span", { class: "line" }, timeEl(p.activity))),
-          h("td", {}, h("span", { class: "line" }, h("span", { class: "dot", "data-status": p.activity.status }),
-            ...activityBadge(p, "activity"))),
-          h("td", {}, h("span", { class: `line${p.git && p.git.dirty ? " dirty" : ""}`, title: gitSummary(p.git), text: gitSummary(p.git) })),
-          h("td", {}, h("span", { class: "line", title: (p.git && p.git.commit && p.git.commit.subject) || "No commit recorded",
-            text: commitText(p.git) })),
-          h("td", {}, sessionLine(p, "span", "line")),
-          h("td", { class: "col-act" }, h("span", { class: "actions" }, stateTagsEl(p), detailsButton(p), copyResumeButton(p), ...moreMenu(p))))))));
+        h("tbody", {})));
   }
 
   function statsList() {
@@ -1631,6 +1726,9 @@ function startApp() {
     const toolbar = buildToolbar();
     const summary = h("div", {});
     const content = h("div", { id: "content" });
+    // A waiting order shows once the pointer and focus have left the list (§23.6).
+    content.addEventListener("mouseleave", () => applyPending());
+    content.addEventListener("focusout", () => setTimeout(() => applyPending(), 0)); // after focus has moved
     pageEl.replaceChildren(summary, toolbar, content);
     ui = { toolbar, summary, content };
     if (typeof ResizeObserver === "function") {
@@ -1679,29 +1777,117 @@ function startApp() {
       h("p", { text: `Searching: ${(status && status.roots && status.roots.length && status.roots[0].path ? status.roots.map((r) => r.path) : ["your home folder"]).join(", ")}` }));
   }
 
+  // ---- keyed rendering (§23.6) ----------------------------------------------------------------
+  // `morph` makes `a` look like the freshly built `b`, touching only what differs, so an element that
+  // stays keeps focus, hover and its user state. Attributes the user or a popover owns are left
+  // alone: a `<details>`'s `open`, a placed popover's `style`, a menu button's `aria-expanded`.
+  const OWN_ATTRS = new Set(["open", "style", "aria-expanded"]);
+  function morph(a, b) {
+    if (a.isEqualNode(b)) return a;
+    if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName || a.nodeType !== Node.ELEMENT_NODE) {
+      if (a.nodeType === Node.TEXT_NODE && b.nodeType === Node.TEXT_NODE) { a.data = b.data; return a; }
+      a.replaceWith(b);
+      return b;
+    }
+    for (const { name } of [...a.attributes]) if (!b.hasAttribute(name) && !OWN_ATTRS.has(name)) a.removeAttribute(name);
+    for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value && !OWN_ATTRS.has(name)) a.setAttribute(name, value);
+    const ac = [...a.childNodes];
+    const bc = [...b.childNodes];
+    if (ac.length !== bc.length) a.replaceChildren(...bc);
+    else ac.forEach((n, i) => morph(n, bc[i]));
+    return a;
+  }
+
+  // Make `container`'s children the elements of `entries` ({ key, build }) in that order: an element
+  // with the same key is updated in place (`morph`), only those outside the longest run that keeps
+  // its order are moved (`keepInPlace`), new ones are built, the rest removed.
+  function reconcile(container, entries) {
+    const old = new Map([...container.children].map((el) => [el.dataset.key, el]));
+    const want = entries.map((e) => {
+      const fresh = e.build();
+      fresh.dataset.key = e.key;
+      const prev = old.get(e.key);
+      return prev ? morph(prev, fresh) : fresh;
+    });
+    const wanted = new Set(want);
+    for (const el of old.values()) if (!wanted.has(el)) el.remove();
+    const keep = keepInPlace([...container.children].map((el) => el.dataset.key), entries.map((e) => e.key));
+    let next = null;
+    for (let i = want.length - 1; i >= 0; i--) {
+      const el = want[i];
+      if (el.parentNode !== container || !keep.has(el.dataset.key)) container.insertBefore(el, next);
+      next = el;
+    }
+  }
+
+  // The list's frame for the current view (count, the table or the card grid, the pager), built once
+  // per view and kept, so its rows can be reconciled.
+  function listFrame() {
+    const kind = state.view === "table" ? "table" : "cards";
+    if (ui.frame && ui.frame.kind === kind && ui.frame.root.parentNode === ui.content) return ui.frame;
+    const count = h("p", { class: "muted small count-line" });
+    const body = kind === "table" ? table() : h("ul", { class: "cards" });
+    const pager = h("nav", { class: "pager", "aria-label": "Pages" });
+    const root = h("div", { class: "list" }, count, body, pager);
+    ui.content.replaceChildren(root);
+    ui.frame = { kind, root, count, pager, rows: kind === "table" ? body.querySelector("tbody") : body };
+    return ui.frame;
+  }
+
+  // The project count, and while a new order waits, "Order updated · Apply" (§23.6).
+  function countLine(frame, n) {
+    const parts = [h("span", { text: plural(n, "project") })];
+    if (pendingOrder) {
+      parts.push(" · ", h("span", { class: "order-note" }, "Order updated · ",
+        h("button", { type: "button", class: "link small", text: "Apply", onclick: () => applyPending(true) })));
+    }
+    reconcile(frame.count, parts.map((el, i) => ({ key: String(i), build: () => (typeof el === "string" ? h("span", { text: el }) : el) })));
+  }
+
   function renderContent() {
     if (page !== "projects") return;
     if (openMenu && pageEl.contains(openMenu)) { renderPending = true; return; } // after the menu closes
-    hideTip(0); // its badge is about to be replaced
     ensureLayout();
     renderStats();
-    if (items.length === 0) {
+    const list = listed();
+    if (list.length === 0) {
+      ui.frame = null;
       ui.content.replaceChildren(emptyState());
       return;
     }
-    const count = h("p", { class: "muted small", text: `${items.length} project${items.length === 1 ? "" : "s"}` });
-    if (state.view === "table") {
-      const pg = paginate(items, state.page, TABLE_PAGE);
+    const frame = listFrame();
+    countLine(frame, list.length);
+    let shown = list;
+    if (frame.kind === "table") {
+      const pg = paginate(list, state.page, TABLE_PAGE);
       state = { ...state, page: pg.page };
-      const pager = pg.pages > 1 ? h("nav", { class: "pager", "aria-label": "Pages" },
+      shown = pg.rows;
+      frame.pager.hidden = pg.pages < 2;
+      frame.pager.replaceChildren(...(pg.pages < 2 ? [] : [
         h("button", { type: "button", text: "Previous", disabled: pg.page === 0, onclick: () => { state = { ...state, page: pg.page - 1 }; renderContent(); } }),
         h("span", { class: "small", text: `Page ${pg.page + 1} of ${pg.pages}` }),
-        h("button", { type: "button", text: "Next", disabled: pg.page >= pg.pages - 1, onclick: () => { state = { ...state, page: pg.page + 1 }; renderContent(); } })) : null;
-      ui.content.replaceChildren(count, table(pg.rows), pager || "");
+        h("button", { type: "button", text: "Next", disabled: pg.page >= pg.pages - 1, onclick: () => { state = { ...state, page: pg.page + 1 }; renderContent(); } })]));
     } else {
-      ui.content.replaceChildren(count, h("ul", { class: "cards" }, ...items.map(card)));
+      frame.pager.hidden = true;
     }
+    reconcile(frame.rows, shown.map((p) => ({ key: p.id, build: () => (frame.kind === "table" ? row(p) : card(p)) })));
     fitPaths(ui.content);
+    if (tipFor && !document.contains(tipFor)) hideTip(0);
+  }
+
+  // Whether a new order may show now (§23.6): not while the pointer is over the list, focus is in it
+  // or a menu is open.
+  const orderMayChange = () => !ui || !ui.content
+    || reorderNow(ui.content.matches(":hover"), ui.content.contains(document.activeElement), Boolean(openMenu));
+
+  // Show the waiting order: on "Apply", or once the pointer and focus have left the list.
+  function applyPending(force = false) {
+    if (!pendingOrder) return;
+    if (!force && !orderMayChange()) return;
+    order = pendingOrder;
+    pendingOrder = null;
+    store = new Map(order.filter((id) => store.has(id)).map((id) => [id, store.get(id)]));
+    renderContent();
   }
 
   // ---- the notice slot (§23.2): one notice, the most severe; the others behind its toggle -------
@@ -1763,13 +1949,26 @@ function startApp() {
 
   // ---- data loading ---------------------------------------------------------------------------
 
-  async function reload() {
+  // `live`: a refetch the user did not ask for (a live update, a reconnect). Its data applies at
+  // once; a change of which projects are listed, or of their order, waits while the list is engaged
+  // (§23.6). A search, a filter, a sort or a page the user chose applies at once.
+  async function reload(opts = {}) {
     const seq = ++loadSeq;
     try {
       const [list, st] = await Promise.all([loadAll(), api("/stats")]);
       if (seq !== loadSeq) return; // a newer request superseded this one
-      items = list;
       stats = st;
+      liveAsOf = now();
+      const ids = list.map((p) => p.id);
+      const wait = opts.live && page === "projects" && order.length > 0 && !sameOrder(ids, order) && !orderMayChange();
+      if (wait) {
+        for (const p of list) store.set(p.id, p);
+        pendingOrder = ids;
+      } else {
+        store = new Map(list.map((p) => [p.id, p]));
+        order = ids;
+        pendingOrder = null;
+      }
       if (page === "projects") renderContent();
       else renderStats(); // the Overview's subtitle and the sidebar's counts
     } catch (e) {
@@ -1780,7 +1979,17 @@ function startApp() {
 
   function scheduleRefetch() {
     clearTimeout(refetchTimer);
-    refetchTimer = setTimeout(reload, REFETCH_DEBOUNCE_MS);
+    refetchTimer = setTimeout(() => reload({ live: true }), REFETCH_DEBOUNCE_MS);
+  }
+
+  // A project message (§23.6): the full, privacy-aware project. A listed one is updated in place at
+  // once; whether it still belongs in the list, and where, comes from the refetch.
+  function patchProject(p) {
+    if (!p || !store.has(p.id)) return;
+    store.set(p.id, p);
+    liveAsOf = now();
+    if (page === "projects") renderContent();
+    updateSide();
   }
 
   async function loadStatus() {
@@ -1794,7 +2003,7 @@ function startApp() {
       configDirAccess = (svc.sandbox && svc.sandbox.config_dir) || null;
       updateSide();
       renderBanners();
-      if (page === "projects" && ui && items.length === 0 && noOpenSessionsShown()) renderContent(); // its hint
+      if (page === "projects" && ui && order.length === 0 && noOpenSessionsShown()) renderContent(); // its hint
     } catch (_) { /* the socket or the next reload reports problems */ }
   }
 
@@ -1828,16 +2037,20 @@ function startApp() {
           link = "live";
           updateSide();
           renderBanners();
-          reload(); // a fresh snapshot after every (re)connect
+          reload({ live: true }); // a fresh snapshot after every (re)connect: live states come from it, never from local timers
           loadStatus();
           break;
         case "project":
+          patchProject(msg.project);
+          scheduleRefetch();
+          break;
         case "project_removed":
         case "resync":
           scheduleRefetch();
           break;
         case "stats":
           stats = msg.stats;
+          liveAsOf = now();
           renderStats();
           break;
         case "discovery":
@@ -1855,9 +2068,11 @@ function startApp() {
       if (ws !== sock) return;
       ws = null;
       wsConnected = false;
+      const wasLive = link === "live";
       link = "lost";
       updateSide();
       renderBanners();
+      if (wasLive) renderContent(); // the live labels: muted, "as of HH:MM" (§23.6)
       if (ev.code === WS_CLOSE_UNAUTHORIZED) {
         // Rotated out or revoked: an API call tells which (a 401 signs this tab out).
         try { await api("/stats"); } catch (_) { return; }
@@ -1903,7 +2118,8 @@ function startApp() {
     clearInterval(rotationTimer);
     rotationTimer = setInterval(() => { ensureFreshToken(); }, ROTATION_CHECK_MS);
     clearInterval(liveTimer);
-    liveTimer = setInterval(refreshTimedLabels, 30 * 1000);
+    // One 30 s timer (§23.6): the timed live labels, and the list's relative times (patched in place).
+    liveTimer = setInterval(() => { refreshTimedLabels(); if (page === "projects" && link !== "lost") renderContent(); }, 30 * 1000);
   }
 
   // ---- routes (§23.2) ---------------------------------------------------------------------------
