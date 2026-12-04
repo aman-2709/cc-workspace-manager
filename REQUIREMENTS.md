@@ -790,7 +790,7 @@ Close the gaps of an indicator that only hears events (§21): "needs approval" t
 - **Accessibility:** WCAG 2.2 AA where applicable, **checked, never claimed**: at least 4.5:1 for every text and state colour on every surface in both themes (node test); landmarks and a native table; a visible focus that the sticky header and the overlay panel never hide (2.4.11); targets of at least 24 px (2.5.8); text at 200 %; reduced motion (no pulse, no panel slide); states by text, never by colour alone.
 
 ### 23.8 Design system
-- CSS custom properties for surfaces, borders, text, the accent, interactive states, state colours, focus, spacing (a 4 px grid), type (12/13/14/16/20 px; 12 px is the floor) and radii. System fonts. Dark by default (§9); the light theme gets equal care; System stays.
+- CSS custom properties for surfaces, borders, text, the accent, interactive states, state colours, focus, spacing (a 4 px grid), type (13/14/15/17/22 px; the body 15 px; 13 px is the floor — raised one step after the maintainer's real use, 2026-12-04) and radii. System fonts. Dark by default (§9); the light theme gets equal care; System stays.
 - **The live hues of §21.8 are unchanged.** The surfaces are chosen so that every pair passes: dark selection `#1b2538`; light raised `#f3f5f8`, light selection `#f0f4fc`. The uncommitted orange and the activity green stay tokens, and the hue rules of §21.8 (waiting ≥ 30° from the green, needs approval ≥ 45° from the orange) are still tested.
 - Colour only for state; one accent for focus, selection and the primary action; no `opacity` below 1 except the working pulse.
 

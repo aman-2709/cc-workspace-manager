@@ -684,13 +684,16 @@ test("every text colour keeps 4.5:1 on every surface, in every theme (v0.4 token
   assert.deepStrictEqual(t.dark, t.chosen, "both ways to the dark theme use the same colours");
 });
 
-test("the type scale: every font size is a token, and none is below 12 px", () => {
+test("the type scale: every font size is a token, and none is below 13 px", () => {
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   const sizes = [...css.matchAll(/font-size:\s*([^;}]+)/g)].map((m) => m[1].trim());
   assert.ok(sizes.length > 10);
   for (const size of sizes) assert.match(size, /^var\(--t-(xs|sm|base|md|lg)\)$/, `font-size: ${size}`);
   const scale = Object.fromEntries([...css.matchAll(/--t-([a-z]+):\s*([0-9.]+)rem/g)].map((m) => [m[1], Number(m[2]) * 16]));
-  assert.deepStrictEqual(scale, { xs: 12, sm: 13, base: 14, md: 16, lg: 20 });
+  assert.deepStrictEqual(scale, { xs: 13, sm: 14, base: 15, md: 17, lg: 22 }, "one step up after real use (2026-12-04)");
+  assert.ok(Object.values(scale).every((px) => px >= 13), "nothing below 13 px");
+  assert.match(css, /^body \{[^}]*font-size: var\(--t-base\)/m, "the body is 15 px");
+  assert.match(css, /^\.svc \{[^}]*font-size: var\(--t-xs\)/m, "the sidebar's status block is 13 px");
 });
 
 test("the card markup: no nested boxes or section labels (v0.4), no source or monitoring tags, the ⋯ menu as an accessible popover", () => {

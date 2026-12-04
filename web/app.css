@@ -19,8 +19,9 @@
   /* Not per theme. System fonts only: the CSP has no font-src. */
   --font: system-ui, -apple-system, "Segoe UI", "Noto Sans", Ubuntu, Cantarell, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, monospace;
-  /* Type: 12 / 13 / 14 / 16 / 20 px; nothing below 12 px. */
-  --t-xs: 0.75rem; --t-sm: 0.8125rem; --t-base: 0.875rem; --t-md: 1rem; --t-lg: 1.25rem;
+  /* Type: 13 / 14 / 15 / 17 / 22 px; the body 15 px, nothing below 13 px (raised one step after real use,
+     2026-12-04: metadata — paths, times, counts — and the sidebar's status block are 13 px). */
+  --t-xs: 0.8125rem; --t-sm: 0.875rem; --t-base: 0.9375rem; --t-md: 1.0625rem; --t-lg: 1.375rem;
   /* Spacing on a 4 px grid; radii by role. */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
   --r-ctl: 6px; --r-panel: 10px; --r-pill: 999px;
@@ -162,7 +163,7 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
    toggle; below it the count, the chips of the applied filters and "Clear filters" ---- */
 .tb { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s2); }
 .tb { position: relative; }
-.search-wrap { display: flex; flex: 1 1 9rem; min-width: 6rem; max-width: 30rem; }
+.search-wrap { display: flex; flex: 1 1 8rem; min-width: 6rem; max-width: 30rem; } /* 8rem: the row fits at 1,200 px with the 15 px body */
 .search { display: flex; flex: 1; align-items: center; gap: var(--s2); min-width: 0; min-height: 32px; padding: 0 var(--s2); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--muted); }
 /* width 0: the input's intrinsic width (its size attribute) would otherwise be the box's minimum and make the
    toolbar wrap instead of the search box shrinking. */
