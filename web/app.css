@@ -202,8 +202,10 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
   .app.panel-open .sort-name { display: none; }
 }
 
-/* One line, ellipsized: everything on a card stays on its row, so all cards have the same height. */
-.line { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 0; }
+/* One line, ellipsized: everything on a card stays on its row, so all cards have the same height. Positioned, so it
+   also clips the absolutely positioned screen-reader copy of a cut path (.sr-only): otherwise its containing block
+   is the page and it widened the document (11 px at 1,200 px with a long project name). */
+.line { position: relative; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 0; }
 /* A long live label in a card's live line or the table's Claude cell ends in "…" instead of running
    out of it; the tooltip holds the whole state (liveDescriptor). */
 .live-line .live { max-width: 100%; }

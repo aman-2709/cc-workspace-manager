@@ -1643,3 +1643,11 @@ test("16 px body: the product name still fits the 216 px sidebar (14 px bold)", 
   assert.match(css, /^\.brand \{[^}]*font-size: var\(--t-sm\); font-weight: 700;/m);
   assert.match(css, /^\.app \{ display: grid; grid-template-columns: 216px minmax\(0, 1fr\);/m, "the sidebar keeps its width (the 1,280 px table budget)");
 });
+
+test("a cut path's screen-reader copy never widens the page: the one-line box is its containing block", () => {
+  const css = polishCss();
+  assert.match(css, /^\.line \{ position: relative; display: block; overflow: hidden;/m);
+  assert.match(css, /^\.sr-only \{ position: absolute;/m, "the copy is absolutely positioned");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /function pathEl\(p, tag = "p", cls = "line path"\)/, "card paths are .line boxes");
+});
