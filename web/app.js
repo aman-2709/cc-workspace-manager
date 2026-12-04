@@ -1440,7 +1440,8 @@ function startApp() {
     const row = (mark, ...rest) => h("div", { class: "row" }, mark, ...rest);
     const mark = () => h("span", { class: "mark", "aria-hidden": "true" });
 
-    const fold = h("button", { type: "button", class: "nav-link fold" }, icon("fold"), h("span", { class: "label" }));
+    // Folding: an icon button beside the product name (round 3; on the rail, under "ccwm"), named by what it does.
+    const fold = h("button", { type: "button", class: "icon-btn quiet fold" }, icon("fold"));
     fold.addEventListener("click", () => { prefs = { ...prefs, folded: !prefs.folded }; savePrefs(); updateRail(); });
     const serviceMark = mark();
     const service = h("span", { class: "txt", role: "status" });
@@ -1461,8 +1462,10 @@ function startApp() {
     const jump = h("button", { type: "button", class: "nav-link jump", "aria-keyshortcuts": "Control+K", title: "Jump to… (Ctrl K)",
       onclick: () => openPalette() }, icon("search"), h("span", { class: "label", text: "Jump to…" }), h("kbd", { class: "kbd", text: "Ctrl K" }));
     sideEl.append(
-      h("div", { class: "brand", title: "CC Workspace Manager (ccwm)" },
-        h("span", { class: "full", text: "CC Workspace Manager" }), h("span", { class: "short", "aria-hidden": "true", text: "ccwm" })),
+      h("div", { class: "brand" },
+        h("span", { class: "brand-name", title: "CC Workspace Manager (ccwm)" },
+          h("span", { class: "full", text: "CC Workspace Manager" }), h("span", { class: "short", "aria-hidden": "true", text: "ccwm" })),
+        fold),
       jump,
       h("ul", { class: "nav" },
         item("overview", "home", "Overview", "#/overview"),
@@ -1472,7 +1475,7 @@ function startApp() {
         item("open", "terminal", "Open sessions", "#/projects?live=open"),
         item("uncommitted", "diff", "Uncommitted", "#/projects"),
         item("missing", "folder", "Missing", "#/projects")),
-      h("ul", { class: "nav nav-end" }, item("settings", "gear", "Settings", "#/settings"), h("li", {}, fold)),
+      h("ul", { class: "nav nav-end" }, item("settings", "gear", "Settings", "#/settings")),
       h("div", { class: "svc", "aria-label": "Service" },
         row(serviceMark, service),
         row(h("span", { class: "mark scan", "aria-hidden": "true" }), discovery),
@@ -1547,10 +1550,10 @@ function startApp() {
     const wide = window.innerWidth >= 1200;
     appEl.classList.toggle("rail", isRail(window.innerWidth, prefs.folded, panelOpen()));
     // Below 1,200 px, and below 1,600 px with the panel open, the rail is not a choice.
-    side.fold.parentElement.hidden = !wide || (panelOpen() && window.innerWidth < 1600);
+    side.fold.hidden = !wide || (panelOpen() && window.innerWidth < 1600);
     const label = prefs.folded ? "Unfold the sidebar" : "Fold the sidebar";
-    side.fold.querySelector(".label").textContent = label;
-    side.fold.title = label;
+    side.fold.setAttribute("aria-label", label);
+    side.fold.dataset.tip = label;
     syncStatusMarks();
     applyWidths();
   }
@@ -1642,8 +1645,8 @@ function startApp() {
     set("open", stats && stats.live ? stats.live.open : null, src.available);
     set("uncommitted", dirty ? dirty.text : null, true, (dirty && dirty.title) || "");
     set("missing", stats ? stats.missing : null, Boolean(stats && stats.missing > 0));
-    // The urgent colour while a shown project needs approval or an answer.
-    side.nav.waiting.count.classList.toggle("hot", listed().some((p) => p.live && (p.live.needs_approval > 0 || p.live.needs_input > 0)));
+    // The attention colour whenever something waits for you (round 3; was: only for approval or an answer).
+    side.nav.waiting.count.classList.toggle("hot", Boolean(stats && stats.live && stats.live.waiting_for_me > 0));
     const cur = currentNav(page, state);
     for (const [key, it] of Object.entries(side.nav)) {
       if (key === cur) it.a.setAttribute("aria-current", "page"); else it.a.removeAttribute("aria-current");

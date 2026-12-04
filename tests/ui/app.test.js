@@ -1849,3 +1849,23 @@ test("Copy resume without a recorded session: nothing shows, the space stays; pr
   assert.match(js, /const attrs = shown === "space" \? \{ "aria-disabled": "true", "aria-hidden": "true", tabindex: "-1", inert: true \}/, "hidden, inert, not read");
   assert.match(polishCss(), /^\.placeholder \{ visibility: hidden; \}/m, "its space kept");
 });
+
+test("sidebar: the fold control beside the product name; the Waiting for me count in the attention colour when above 0 (round 3)", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /const fold = h\("button", \{ type: "button", class: "icon-btn quiet fold" \}, icon\("fold"\)\);/);
+  assert.match(js, /h\("div", \{ class: "brand" \},\s*h\("span", \{ class: "brand-name"[\s\S]*?\),\s*fold\),/, "beside the name");
+  assert.match(js, /side\.fold\.setAttribute\("aria-label", label\);\n    side\.fold\.dataset\.tip = label;/, "named by what it does, with a tooltip");
+  assert.doesNotMatch(js, /nav-link fold/, "no longer a nav item");
+  assert.match(js, /side\.nav\.waiting\.count\.classList\.toggle\("hot", Boolean\(stats && stats\.live && stats\.live\.waiting_for_me > 0\)\);/);
+  assert.match(polishCss(), /^\.nav-link \.count\.hot \{ color: var\(--live-approval\);/m);
+});
+
+test("Continue rows: the › (Details) button is at least a 24 × 24 target (round 3: 32 × 32)", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /actionButton\("details", p, \{ class: "icon-btn", "aria-label": `Details of \$\{p\.name\}`, "data-tip": "Details", text: "›" \}\)/);
+  assert.match(polishCss(), /^\.icon-btn \{[^}]*min-width: 32px; min-height: 32px;/m);
+});
+
+test("the product name wraps beside the fold button instead of being cut (round 3)", () => {
+  assert.match(polishCss(), /^\.brand \.full \{ flex: 1; min-width: 0; white-space: normal; line-height: 1\.25; \}/m);
+});

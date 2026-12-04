@@ -85,8 +85,11 @@ main:focus { outline: none; }
 /* The sidebar: navigation, then the status block at its foot. */
 .side { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); border-right: 1px solid var(--line); background: var(--panel); }
 /* 14 px bold: the whole name fits the 216 px sidebar beside a 16 px body. */
-.brand { display: flex; align-items: center; gap: var(--s2); padding: 0 0 var(--s2) var(--s2); font-size: var(--t-sm); font-weight: 700; white-space: nowrap; }
-.brand .full { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.brand { display: flex; align-items: center; gap: var(--s1); padding: 0 0 var(--s2) var(--s2); font-size: var(--t-sm); font-weight: 700; white-space: nowrap; }
+.brand-name { flex: 1; min-width: 0; display: flex; }
+/* The name wraps rather than being cut beside the fold button (round 3; the sidebar may be 184 px). */
+.brand .full { flex: 1; min-width: 0; white-space: normal; line-height: 1.25; }
+.brand .fold { flex: none; } /* round 3: the fold control beside the name; under "ccwm" on the rail */
 .brand .short { display: none; }
 .nav { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .nav-end { padding-top: var(--s2); border-top: 1px solid var(--line); }
@@ -129,6 +132,7 @@ button.nav-link:hover { background: var(--hover); }
 /* The rail (below 1,200 px, or folded): icons only. Labels and counts stay for screen readers. */
 .app.rail .side { padding: var(--s3) var(--s2); }
 .app.rail .brand { flex-direction: column; padding: 0 0 var(--s2); }
+.app.rail .brand-name { flex: none; }
 .app.rail .brand .full { display: none; }
 .app.rail .brand .short { display: inline; font-size: var(--t-sm); }
 .app.rail .nav-link { justify-content: center; padding: 0; }
