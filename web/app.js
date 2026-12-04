@@ -115,7 +115,10 @@ function preferStored(current, stored) {
 // until the browser (or the Settings default) chooses another (v0.2.2).
 // v0.4: the table is the default view (§23.4); `folded` is the sidebar folded to its rail (§23.2);
 // `shortcuts` the single-key shortcuts (§23.7, WCAG 2.1.4: on unless this browser turned them off).
-const DEFAULT_PREFS = { view: "table", theme: "dark", privacy: null, folded: false, shortcuts: true };
+// `sideWidth`, `panelWidth`: the widths the user dragged the sidebar and the details panel to (polish round 2), or null
+// for the defaults; px, clamped to the window when applied (`fitWidths`).
+const DEFAULT_PREFS = { view: "table", theme: "dark", privacy: null, folded: false, shortcuts: true, sideWidth: null, panelWidth: null };
+const storedWidth = (v) => (Number.isInteger(v) && v > 0 && v <= 4096 ? v : null);
 
 function readPrefs(storage) {
   try {
@@ -126,6 +129,8 @@ function readPrefs(storage) {
       privacy: typeof p.privacy === "boolean" ? p.privacy : null,
       folded: p.folded === true,
       shortcuts: p.shortcuts !== false,
+      sideWidth: storedWidth(p.sideWidth),
+      panelWidth: storedWidth(p.panelWidth),
     };
   } catch (_) {
     return { ...DEFAULT_PREFS };
@@ -777,6 +782,42 @@ function isRail(width, folded, panelOpen) {
   return width < 1200 || Boolean(folded) || (Boolean(panelOpen) && width < 1600);
 }
 
+// ---- polish round 2: the resizable sidebar and details panel, and the table's column widths ----------------
+
+// The sidebar's and the panel's widths (px): the default, and the range a drag or the keys may set.
+const SIDE_W = { def: 216, min: 184, max: 320, rail: 56 };
+const PANEL_W = { def: 400, min: 340, max: 640 };
+// Each table column's minimum width (px): below it a column's text would no longer say anything. `when` and `acts`
+// are fixed (8.5rem and 4.5rem in app.css; a node test keeps them equal). The list never gets narrower than its
+// columns' minimums, so the table fits — never scrolls sideways — whatever the sidebar and the panel are dragged to.
+const COL_MIN = { name: 176, live: 144, when: 136, git: 160, session: 144, acts: 72 };
+const LIST_CHROME = 50; // main's padding (24 px each side) and the table's border
+function listMin(cols) {
+  return cols.reduce((sum, c) => sum + COL_MIN[c], LIST_CHROME);
+}
+
+// The widths to apply for a window `win`: the user's (`want`, null for the default) clamped to their range, then,
+// while the list would be narrower than its columns' minimums, the panel gives way down to its minimum, then the
+// sidebar. The stored widths stay as chosen, so a wider window gives them back. `sideMax`/`panelMax`: how wide each
+// may be dragged now (the separators' aria-valuemax). The rail and an overlaid panel (below 1,200 px) take no list
+// width; the overlay keeps its own cap (85 vw, app.css).
+function fitWidths(win, want, o) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const beside = Boolean(o.panelOpen) && win >= 1200;
+  const need = listMin(columnSet(win, o.panelOpen, true));
+  let side = o.rail ? SIDE_W.rail : clamp(want.side == null ? SIDE_W.def : want.side, SIDE_W.min, SIDE_W.max);
+  let panel = clamp(want.panel == null ? PANEL_W.def : want.panel, PANEL_W.min, PANEL_W.max);
+  let over = side + (beside ? panel : 0) + need - win;
+  if (over > 0 && beside) { const d = Math.min(over, panel - PANEL_W.min); panel -= d; over -= d; }
+  if (over > 0 && !o.rail) { const d = Math.min(over, side - SIDE_W.min); side -= d; }
+  const room = (others) => win - others - need;
+  return {
+    side, panel,
+    sideMax: o.rail ? side : clamp(room(beside ? panel : 0), side, SIDE_W.max),
+    panelMax: beside ? clamp(room(side), panel, PANEL_W.max) : PANEL_W.max,
+  };
+}
+
 // The live-source line (§23.2, §22.10): where live states come from, whether there are any, and
 // the "Why?" text for the degraded cases (`null` when the registry is read).
 function liveSource(registry, hooks, configDir, open) {
@@ -1215,7 +1256,7 @@ if (typeof module !== "undefined") {
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
     changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
-    parseRoute, routeHash, currentNav, withSideFilter, segmentPressed, withActivity, isRail, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
+    parseRoute, routeHash, currentNav, withSideFilter, segmentPressed, withActivity, isRail, SIDE_W, PANEL_W, COL_MIN, LIST_CHROME, listMin, fitWidths, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
   };
 }
 
@@ -1445,6 +1486,75 @@ function startApp() {
     side.fold.querySelector(".label").textContent = label;
     side.fold.title = label;
     syncStatusMarks();
+    applyWidths();
+  }
+
+  // ---- the resizable sidebar and details panel (polish round 2) ----------------------------------------
+  // A separator on each one's inner edge: drag it, or focus it and press ←/→ (Shift: bigger steps), Home/End;
+  // double-click resets. The widths are this browser's (prefs, non-sensitive), clamped to the window by
+  // `fitWidths` so the table still fits; the folded rail has no separator.
+  const handle = (kind, label, controls) => h("div", { class: `resizer resizer-${kind}`, role: "separator", tabindex: "0",
+    "aria-orientation": "vertical", "aria-label": label, "aria-controls": controls,
+    "data-tip": `${label}: drag, or ← →; double-click resets` });
+  const resizers = { side: handle("side", "Resize the sidebar", "side"), panel: handle("panel", "Resize the details panel", "panel") };
+  appEl.append(resizers.side, resizers.panel);
+  let fitted = null; // the widths applied last (fitWidths)
+
+  function applyWidths() {
+    fitted = fitWidths(window.innerWidth, { side: prefs.sideWidth, panel: prefs.panelWidth },
+      { rail: appEl.classList.contains("rail"), panelOpen: panelOpen() });
+    appEl.style.setProperty("--side-w", `${fitted.side}px`);
+    appEl.style.setProperty("--panel-w", `${fitted.panel}px`);
+    for (const [kind, el, min, max] of [["side", resizers.side, SIDE_W.min, fitted.sideMax], ["panel", resizers.panel, PANEL_W.min, fitted.panelMax]]) {
+      el.setAttribute("aria-valuenow", String(fitted[kind]));
+      el.setAttribute("aria-valuemin", String(min));
+      el.setAttribute("aria-valuemax", String(max));
+    }
+  }
+
+  // Set one width (px), within what fits now; `save` stores it (at the end of a drag, on a key, on reset).
+  function setWidth(kind, px, save = true) {
+    const range = kind === "side" ? [SIDE_W.min, fitted.sideMax] : [PANEL_W.min, fitted.panelMax];
+    const value = px === null ? null : Math.round(Math.max(range[0], Math.min(range[1], px)));
+    prefs = { ...prefs, [kind === "side" ? "sideWidth" : "panelWidth"]: value };
+    if (save) savePrefs();
+    applyWidths();
+  }
+
+  for (const [kind, el] of Object.entries(resizers)) {
+    // The width a pointer at `x` asks for: the sidebar grows to the right, the panel to the left.
+    const widthAt = (x) => (kind === "side" ? x : window.innerWidth - x);
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      el.setPointerCapture(ev.pointerId);
+      hideTip(0);
+      document.body.classList.add("resizing");
+    });
+    el.addEventListener("pointermove", (ev) => { if (el.hasPointerCapture(ev.pointerId)) setWidth(kind, widthAt(ev.clientX), false); });
+    const end = (ev) => {
+      if (!el.hasPointerCapture(ev.pointerId)) return;
+      el.releasePointerCapture(ev.pointerId);
+      document.body.classList.remove("resizing");
+      savePrefs();
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    el.addEventListener("dblclick", () => setWidth(kind, null));
+    el.addEventListener("keydown", (ev) => {
+      const step = ev.shiftKey ? 64 : 16;
+      const grow = kind === "side" ? "ArrowRight" : "ArrowLeft";
+      const shrink = kind === "side" ? "ArrowLeft" : "ArrowRight";
+      const now = fitted[kind];
+      let to = null;
+      if (ev.key === grow) to = now + step;
+      else if (ev.key === shrink) to = now - step;
+      else if (ev.key === "Home") to = kind === "side" ? SIDE_W.min : PANEL_W.min;
+      else if (ev.key === "End") to = kind === "side" ? fitted.sideMax : fitted.panelMax;
+      else return;
+      ev.preventDefault();
+      setWidth(kind, to);
+    });
   }
   updateRail();
   window.addEventListener("resize", updateRail);

@@ -57,7 +57,8 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-size: var(--t-ba
 .spacer { flex: 1; }
 
 /* ---- the app shell (REQUIREMENTS.md §23.2): sidebar | page ---- */
-.app { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
+/* --side-w and --panel-w: 216 px and 400 px, or the widths the user dragged them to (app.js `applyWidths`). */
+.app { display: grid; grid-template-columns: var(--side-w, 216px) minmax(0, 1fr); min-height: 100vh; }
 .app.rail { grid-template-columns: 56px minmax(0, 1fr); }
 .app.signed-out { grid-template-columns: minmax(0, 1fr); }
 .main-col { display: flex; flex-direction: column; min-width: 0; }
@@ -404,12 +405,26 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 /* ---- The details panel (§23.5): non-modal, beside the list from 1,200 px (the sidebar a rail below 1,600 px),
    over it below. It scrolls on its own; the list keeps its place. No slide (reduced motion or not). ---- */
 .app { --panel-w: 400px; }
-.app.panel-open { grid-template-columns: 216px minmax(0, 1fr) var(--panel-w); }
+.app.panel-open { grid-template-columns: var(--side-w, 216px) minmax(0, 1fr) var(--panel-w); }
 .app.rail.panel-open { grid-template-columns: 56px minmax(0, 1fr) var(--panel-w); }
 .panel { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-left: 1px solid var(--line); background: var(--panel); }
 @media (max-width: 1199px) {
   .app.panel-open, .app.rail.panel-open { grid-template-columns: 56px minmax(0, 1fr); }
   .panel { position: fixed; top: 0; right: 0; z-index: 5; width: min(var(--panel-w), 85vw); box-shadow: var(--shadow); }
+}
+/* The separators (polish round 2): an 8 px strip on the sidebar's and the panel's inner edge; a line shows on hover,
+   focus and while dragging. None for the rail, a closed panel or a signed-out page. */
+.resizer { position: fixed; top: 0; bottom: 0; z-index: 6; width: 8px; cursor: col-resize; touch-action: none; }
+.resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; }
+.resizer:hover::after, .resizer:focus-visible::after, .resizer:active::after { background: var(--accent); }
+.resizer:focus-visible { outline: none; }
+.resizer:focus-visible::after { left: 2px; width: 4px; } /* the focus indicator: a 4 px accent line */
+.resizer-side { left: calc(var(--side-w, 216px) - 4px); }
+.resizer-panel { right: calc(var(--panel-w) - 4px); }
+.app.rail .resizer-side, .app:not(.panel-open) .resizer-panel, .app.signed-out .resizer { display: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+@media (max-width: 1199px) {
+  .resizer-panel { right: calc(min(var(--panel-w), 85vw) - 4px); } /* on the overlaid panel's edge */
 }
 .panel-in { display: grid; align-content: start; gap: var(--s5); padding: var(--s4) var(--s5) var(--s6); }
 .panel-in > *, .psec > * { min-width: 0; }

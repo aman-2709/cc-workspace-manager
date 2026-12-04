@@ -65,7 +65,7 @@ const storage = (v) => ({ getItem: (k) => (k === PREFS_KEY ? v : null) });
 test("view and theme preferences are read defensively", () => {
   // v0.2.2: dark until this browser chooses; an explicit "system" (or light) is kept. v0.4: the table
   // until this browser chooses (an explicit "cards" is kept); the sidebar unfolded.
-  const d = { view: "table", theme: "dark", privacy: null, folded: false, shortcuts: true };
+  const d = { view: "table", theme: "dark", privacy: null, folded: false, shortcuts: true, sideWidth: null, panelWidth: null }; // widths: polish round 2
   assert.deepStrictEqual(readPrefs(storage(null)), d);
   assert.deepStrictEqual(readPrefs(storage('{"theme":"system"}')), { ...d, theme: "system" });
   assert.deepStrictEqual(readPrefs(storage('{"theme":"light"}')), { ...d, theme: "light" });
@@ -1641,7 +1641,7 @@ test("cards: no commit subject line; the subject is in the Git line's tooltip (a
 test("16 px body: the product name still fits the 216 px sidebar (14 px bold)", () => {
   const css = polishCss();
   assert.match(css, /^\.brand \{[^}]*font-size: var\(--t-sm\); font-weight: 700;/m);
-  assert.match(css, /^\.app \{ display: grid; grid-template-columns: 216px minmax\(0, 1fr\);/m, "the sidebar keeps its width (the 1,280 px table budget)");
+  assert.match(css, /^\.app \{ display: grid; grid-template-columns: var\(--side-w, 216px\) minmax\(0, 1fr\);/m, "216 px by default (resizable since polish round 2, clamped so the table fits)");
 });
 
 test("a cut path's screen-reader copy never widens the page: the one-line box is its containing block", () => {
@@ -1682,4 +1682,50 @@ test("tools leave the sidebar: Scan now and a labelled privacy toggle in the hea
   const ids = items([], { privacy: true, liveAvailable: false, missing: 0 }).map((i) => i.id);
   for (const [v] of themes) assert.ok(ids.includes(`theme:${v}`), `the palette sets the theme: ${v}`);
   assert.match(js, /case "theme": setTheme\(arg\);/);
+});
+
+test("resizable sidebar and panel: clamped so the table fits (1,280 px with the panel open too), remembered per browser", () => {
+  const { fitWidths: fit, listMin: lmin, columnSet: cs, SIDE_W: S, PANEL_W: P, COL_MIN: C, readPrefs: rp, PREFS_KEY: KEY } = require("../../web/app.js");
+  const none = { side: null, panel: null };
+  // Defaults where everything fits.
+  assert.deepStrictEqual(fit(1844, none, { rail: false, panelOpen: true }), { side: 216, panel: 400, sideMax: 320, panelMax: 640 });
+  // 1,280 px with the panel open (the sidebar is the rail there): the panel may grow only while the list keeps
+  // its columns' minimums.
+  const at1280 = fit(1280, { side: null, panel: 2000 }, { rail: true, panelOpen: true });
+  assert.strictEqual(at1280.side, S.rail);
+  assert.strictEqual(1280 - at1280.side - at1280.panel, lmin(cs(1280, true, true)), "exactly the list's minimum, no less");
+  assert.strictEqual(at1280.panelMax, at1280.panel);
+  // 1,280 px, panel closed: the sidebar may widen while Latest session and the actions still fit.
+  const closed = fit(1280, { side: 9999, panel: null }, { rail: false, panelOpen: false });
+  assert.ok(closed.side <= S.max && 1280 - closed.side >= lmin(cs(1280, false, true)));
+  // Too narrow for the wanted widths: the panel gives way first, then the sidebar, never below their minimums.
+  const tight = fit(1200, { side: 320, panel: 640 }, { rail: false, panelOpen: true });
+  assert.ok(tight.panel >= P.min && tight.side >= S.min);
+  assert.ok(tight.panel < 640, "the panel gave way");
+  for (const w of [1200, 1280, 1440, 1600, 1844, 2560]) {
+    for (const open of [false, true]) {
+      const f = fit(w, { side: 9999, panel: 9999 }, { rail: false, panelOpen: open });
+      const list = w - f.side - (open && w >= 1200 ? f.panel : 0);
+      assert.ok(list >= lmin(cs(w, open, true)) || (f.side === S.min && f.panel === P.min), `${w} ${open}: the list keeps its minimum`);
+    }
+  }
+  // Below 1,200 px the panel overlays the list: it takes no list width.
+  assert.strictEqual(fit(1100, { side: null, panel: 600 }, { rail: true, panelOpen: true }).panel, 600);
+  assert.strictEqual(lmin(["name", "live", "when", "git"]), C.name + C.live + C.when + C.git + 50);
+  // The fixed columns' minimums are their CSS widths.
+  const css = polishCss();
+  assert.match(css, new RegExp(`\\.pt \\.w-when \\{ width: ${C.when / 16}rem; \\}`));
+  assert.match(css, new RegExp(`\\.pt \\.w-acts \\{ width: ${C.acts / 16}rem; \\}`));
+  // Stored per browser, sanity-checked.
+  const store = (v) => ({ getItem: (k) => (k === KEY ? JSON.stringify(v) : null) });
+  assert.deepStrictEqual([rp(store({ sideWidth: 260, panelWidth: 480 })).sideWidth, rp(store({ sideWidth: 260, panelWidth: 480 })).panelWidth], [260, 480]);
+  for (const bad of [-1, 0, 1.5, "300", 99999, null]) assert.strictEqual(rp(store({ sideWidth: bad })).sideWidth, null, String(bad));
+  // The separators: role, values, keys, double-click; no handle for the rail or a closed panel.
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /class: `resizer resizer-\$\{kind\}`, role: "separator", tabindex: "0",\s*"aria-orientation": "vertical"/);
+  for (const a of ["aria-valuenow", "aria-valuemin", "aria-valuemax"]) assert.match(js, new RegExp(`el\\.setAttribute\\("${a}"`), a);
+  assert.match(js, /const grow = kind === "side" \? "ArrowRight" : "ArrowLeft";/, "← → resize, towards the list grows");
+  assert.match(js, /el\.addEventListener\("dblclick", \(\) => setWidth\(kind, null\)\);/, "double-click resets");
+  assert.match(css, /^\.app\.rail \.resizer-side, \.app:not\(\.panel-open\) \.resizer-panel, \.app\.signed-out \.resizer \{ display: none; \}/m);
+  assert.match(css, /^\.resizer:focus-visible::after \{ left: 2px; width: 4px; \}/m, "a visible focus");
 });
