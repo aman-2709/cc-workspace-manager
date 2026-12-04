@@ -380,12 +380,14 @@ Uncommitted and Missing open Projects with that filter alone. Below 1,200 px, or
 sidebar**, remembered in this browser), the sidebar is a narrow rail of icons. Its foot says what the daemon
 reports: whether the page is connected (Running, Disconnected), the last scan, the sandbox in the daemon's own
 words, where live states come from ("Live states from Claude Code · 2 open"; "from hooks only" or "unavailable",
-with **Why?**), and the version; then **Theme**, **Privacy**, **Scan now** and **Sign out**. Each page has its own
+with **Why?**), and the version; then a row of icons: **Theme**, **Privacy**, **Scan now** and **Sign out** (point
+at one, or tab to it, for its name). On the folded sidebar each status dot can be pointed at or tabbed to for what
+it says. Each page has its own
 address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and Forward and a reload keep it.
 
 **The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
-projects whose open session needs approval or your answer, then those waiting for input, each with "since HH:MM",
-**Details** and **Copy resume**. When the open session is the project's latest recorded one, the row shows its
+projects whose open session needs approval or your answer, then those waiting for input, each with its state ("Needs
+approval · 4 min"; point at it for the time it began), **Details** and **Copy resume**. When the open session is the project's latest recorded one, the row shows its
 title and Copy resume warns that resuming it starts a second copy.
 **Working** and **Also open** are one line of chips each ("background task · 3 h"); a chip opens the details.
 These live sections show only while ccwm has live states and something is in them. **Continue where you left
@@ -395,7 +397,7 @@ projects with changes that are not already above, marked *dormant* when they are
 above); **Show all** opens Projects filtered to them. The line under the heading counts projects, projects with uncommitted changes and recorded
 sessions (point at the last two for what they count).
 
-**Notices.** At most one notice shows above the page, in a space that keeps its height so nothing below it moves:
+**Notices.** At most one notice shows, beside the page heading, in a space that keeps its height so nothing moves:
 "Live updates are disconnected" first (it shows at once), then "Monitoring is degraded", then the Git notice; the
 others are behind its **Details**. While the pointer or keyboard focus is in the page, a new monitoring or Git
 notice waits until they leave.
@@ -405,7 +407,8 @@ buttons **All · Today · This week · Inactive · Dormant**, each with its coun
 activity. **Filters** shows only projects with uncommitted changes or with sessions, brings back missing or
 hidden ones (**Show missing**, **Show hidden**), and has **Missing only**, **Unknown activity** and, while ccwm has
 live states, **Waiting for me**, **Working** and **Open**. Each applied filter appears as a chip under the
-toolbar; its **×** removes it and **Clear filters** removes them all. **Sort** offers last activity (the
+toolbar; its **×** removes it and **Clear filters** removes them all. While a project's details are open beside the
+list, the search box is an icon: click it, tab to it or press **/** and it opens over the toolbar. **Sort** offers last activity (the
 default), last file change, name, latest commit and latest session; the arrow beside it reverses the order. The
 **Project**, **Last activity** and **Latest session** headers sort too.
 
@@ -445,8 +448,9 @@ Code session on its own line (only while one is open), the path, then:
 - the session line: the latest session's title, when it was last active and the number of recorded sessions ("24
   recorded sessions"); "No Claude Code sessions yet" otherwise.
 
-At the bottom: **Details** (first while a session is open), **Copy resume** (when there is a session to resume)
-and **⋯** with more actions. All cards in a row have the same height. How a project was found and whether it is
+At the bottom of every card: **Details** (highlighted while a session is open), **Copy resume** (greyed out, with
+the reason when you point at it, when there is no session to resume or in privacy mode) and **⋯** with more
+actions. All cards in a row have the same height. How a project was found and whether it is
 fully watched are in **Details** ("Found from", "Watching").
 
 **Details.** Click a project's row (or press Enter on it, or **Details** on a card): its details open beside

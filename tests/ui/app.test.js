@@ -697,7 +697,10 @@ test("the card markup: no nested boxes or section labels (v0.4), no source or mo
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   for (const label of ["Files", "Git", "Claude"]) assert.doesNotMatch(js, new RegExp(`(?<!p)section\\("${label}"`), `${label}: no section labels on cards (§23.4; the panel's psection is not one)`);
   const card = js.match(/  function card\(p\) \{[\s\S]*?\n  \}\n/)[0];
-  assert.match(card, /open \? details : null, copy, h\("span", \{ class: "spacer" \}\), open \? null : details/, "Details first while a session is open");
+  // Stop 4 review: the same controls in the same places on every card; only emphasis changes.
+  assert.match(card, /h\("div", \{ class: "foot" \}, details, copy, h\("span", \{ class: "spacer" \}\), stateTagsEl\(p\), \.\.\.moreMenu\(p, "c"\)\)/, "one footer for every card");
+  assert.match(card, /class: `btn\$\{open \? " primary" : ""\}`/, "Details primary while a session is open, never a link");
+  assert.match(card, /"aria-disabled": "true"/, "Copy resume stays in place, disabled with its reason, when there is nothing to copy");
   assert.doesNotMatch(js, /text: "partly watched"|text: "polled"|"badge", text: s\b/, "no monitoring or source tags on cards");
   assert.doesNotMatch(js, /text: "≈"/, "no bare ≈ marker");
   assert.match(js, /"aria-haspopup": "menu", "aria-expanded": "false"/);
@@ -757,7 +760,9 @@ test("session counts say \"recorded\", never \"open\", with the tooltip explaini
   // v0.4: the statistic is in the Overview's subtitle, with its tooltip and as screen-reader text.
   assert.match(js, /part\(`\$\{recordedCount\(stats\.total_sessions\)\} in projects`, RECORDED_STAT_TIP\)/, "the Overview's statistic");
   assert.match(js, /field\("Recorded", h\("span", \{ "data-tip": RECORDED_TIP, text: recordedCount\(s\.total\) \}\)\)/, "the details panel (v0.4), with the tooltip");
-  assert.match(js, /\$\{s\.first\} · \$\{s\.count\}/, "the card's session line says recorded (its tooltip: sessionSummary)");
+  // Stop 4: the title on its own line; "11 min ago · 14 sessions" below it, short enough never to be cut.
+  assert.match(js, /text: s\.count \? `\$\{s\.first\} · \$\{plural\(p\.sessions\.count, "session"\)\}` : s\.first/, "the card's count line");
+  assert.match(js, /"data-tip": s\.count \? RECORDED_TIP : null/, "its tooltip explains recorded sessions");
   assert.doesNotMatch(js, /"sessions in projects"|field\("Sessions", /, "the old wording is gone");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   assert.match(css, /\.pt \.w-live \{ width: 15rem; \}/, "the Claude column holds \"Needs approval · 3 min · 2 open\"; longer labels end in an ellipsis");
@@ -1148,7 +1153,11 @@ test("the disconnected notice never waits; a degraded or Git change waits while 
 
 test("the notice slot keeps its height and an opened notice drops over the page", () => {
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
-  assert.match(css, /^\.notice-slot \{ position: relative; height: 2\.5rem;/m, "a fixed height, never :empty-collapsed");
+  assert.match(css, /^\.notice-slot \{ position: relative; height: 2rem; \}/m, "a fixed height, never :empty-collapsed");
+  // Stop 4 review: in the heading row (no band of its own), its column there with or without a notice.
+  assert.match(css, /^\.head-row \{ display: grid; grid-template-columns: minmax\(0, auto\) minmax\(14rem, 1fr\);/m);
+  const html = fs.readFileSync(path.join(__dirname, "../../web/index.html"), "utf8");
+  assert.match(html, /<div class="head-row">\s*<header id="page-head" class="page-head"><\/header>\s*<div id="banners" class="notice-slot"/);
   assert.doesNotMatch(css, /\.notice-slot:empty/);
   assert.match(css, /^\.notice-slot > \.banner \{ position: absolute;/m);
 });
@@ -1360,7 +1369,7 @@ test("open sessions outside the panel's listing are 'more', never 'not recorded'
 });
 
 // ---- v0.4 step 8: the Overview ---------------------------------------------------------------------
-const { overviewSections, chipText, sinceText, elapsedText, DEFAULT_ROUTE: route8, clockHM: hm8 } = require("../../web/app.js");
+const { overviewSections, chipText, elapsedText, DEFAULT_ROUTE: route8, clockHM: hm8 } = require("../../web/app.js");
 
 test("the Overview's sections: what goes where, in which order, and what is left out", () => {
   const T = 1_700_000_000;
@@ -1399,7 +1408,7 @@ test("the Overview's sections: what goes where, in which order, and what is left
   assert.deepStrictEqual(overviewSections([], true), { waiting: [], working: [], open: [], cont: [], dirty: [], dirtyTotal: 0 });
 });
 
-test("chips carry only the timed part; rows say since when", () => {
+test("chips carry only the timed part (one live-time convention: the label's own time)", () => {
   const T = 1_700_000_000;
   assert.strictEqual(chipText({ state: "working_background", working_background_since: T - 3 * 3600 }, T), "background task · 3 h");
   assert.strictEqual(chipText({ state: "working_background", working_background_since: T - 10 }, T), "background task");
@@ -1407,9 +1416,6 @@ test("chips carry only the timed part; rows say since when", () => {
   assert.strictEqual(chipText({ state: "unknown" }, T), null);
   assert.strictEqual(elapsedText(T - 59, T), null);
   assert.strictEqual(elapsedText(T - 600, T), "10 min");
-  assert.strictEqual(sinceText({ state: "needs_approval", needs_approval_since: T - 60, since: T }), `since ${hm8(T - 60)}`, "the earliest entry for a timed state");
-  assert.strictEqual(sinceText({ state: "waiting", since: T - 30 }), `since ${hm8(T - 30)}`);
-  assert.strictEqual(sinceText({ state: "waiting", sessions: 2, since: null }), null, "several sessions waiting: not known");
   assert.deepStrictEqual(route8, { page: "overview", live: "" }, "the page opens on the Overview");
 });
 
@@ -1485,4 +1491,15 @@ test("the table is one tab stop plus the current row's controls (roving tabindex
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /if \(!current\) for \(const el of tr\.querySelectorAll\('button, \[tabindex="0"\]'\)\) el\.setAttribute\("tabindex", "-1"\);/);
   assert.match(js, /if \(el\.closest\('tr\[data-key\]\[tabindex="-1"\]'\)\) \{ el\.setAttribute\("tabindex", "-1"\); continue; \}/, "cut text too");
+});
+
+test("one timestamp format app-wide, never seconds (stop 4 review)", () => {
+  const { clockHM: c, dateText: d, stamp: st, startedText: started } = require("../../web/app.js");
+  const t = new Date(2026, 11, 3, 19, 2, 37).getTime() / 1000;
+  for (const s of [c(t), d(t), st(t), started(t, t + 60), started(t, t + 5 * 86400)]) assert.doesNotMatch(s, /\d:\d\d:\d\d/, s);
+  assert.strictEqual(st(t), `${d(t)}, ${c(t)}`);
+  assert.strictEqual(started(t, t + 5 * 86400), `started ${st(t)}`, "another day: the full timestamp");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  const calls = js.match(/toLocale\w+\(/g) || [];
+  assert.strictEqual(calls.length, 2, `only clockHM and dateText format: ${calls}`);
 });

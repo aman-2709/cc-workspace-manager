@@ -63,8 +63,10 @@ main { flex: 1; padding: var(--s5) var(--s5) var(--s6); max-width: 80rem; width:
 /* The table view uses the whole width; cards and the other pages keep the 80rem column. */
 main:has(.table-wrap) { max-width: none; }
 main:focus { outline: none; }
-.page-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s1) var(--s3); margin-bottom: var(--s4); }
-.page-head:empty { display: none; }
+/* The heading row: the page heading, and the notice slot in the same row (stop 4 review). The slot's column is
+   there whether or not a notice shows, so a notice appearing moves nothing; an opened one drops over the page. */
+.head-row { display: grid; grid-template-columns: minmax(0, auto) minmax(14rem, 1fr); align-items: start; gap: var(--s2) var(--s4); margin-bottom: var(--s4); }
+.page-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s1) var(--s3); min-height: 2rem; }
 .page-head h1 { margin: 0; font-size: var(--t-lg); font-weight: 650; }
 .page-head .sub { margin: 0; color: var(--muted); font-size: var(--t-sm); }
 
@@ -98,9 +100,9 @@ main:focus { outline: none; }
 .why-note { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: var(--s2); color: var(--fg); }
 .why-note p { margin: 0 0 var(--s1); }
 .why-note p:last-child { margin: 0; }
-.tools { display: grid; gap: var(--s1); margin-top: var(--s1); }
-.tool { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; padding: 0 var(--s2); font-size: var(--t-xs); }
-.tool .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools { display: flex; gap: var(--s1); margin-top: var(--s1); }
+.tool { min-width: 32px; min-height: 30px; }
+.svc .mark[tabindex] { cursor: help; }
 button.nav-link { width: 100%; border: none; background: none; font-size: var(--t-base); text-align: left; }
 button.nav-link:hover { background: var(--hover); }
 #privacy[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn-fg); }
@@ -116,14 +118,15 @@ button.nav-link:hover { background: var(--hover); }
 .app.rail .brand { flex-direction: column; padding: 0 0 var(--s2); }
 .app.rail .brand .full { display: none; }
 .app.rail .brand .short { display: inline; font-size: var(--t-sm); }
-.app.rail .nav-link, .app.rail .tool { justify-content: center; padding: 0; }
-.app.rail .nav-link .label, .app.rail .nav-link .count, .app.rail .tool .label, .app.rail .svc .txt {
+.app.rail .nav-link { justify-content: center; padding: 0; }
+.app.rail .tools { flex-direction: column; align-items: center; }
+.app.rail .nav-link .label, .app.rail .nav-link .count, .app.rail .svc .txt {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
 .app.rail .nav-link:has(.count.hot) { color: var(--live-approval); }
 .app.rail .why, .app.rail .why-note, .app.rail .jump .kbd { display: none; }
 .app.rail .svc { padding: var(--s3) 0 0; }
-.app.rail .svc .row { justify-content: center; min-height: 12px; }
+.app.rail .svc .row { justify-content: center; min-height: 24px; } /* the row carries the tooltip too: a 24 px target */
 
 .muted { color: var(--muted); }
 .small { font-size: var(--t-sm); }
@@ -139,9 +142,9 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 
 /* The notice slot: one notice at a time (§23.2), the others behind its toggle. It keeps one line's height
    whether it holds a notice or not, and an opened notice drops over the page: nothing below ever moves. */
-.notice-slot { position: relative; height: 2.5rem; margin-bottom: var(--s4); }
-.app.signed-out .notice-slot { display: none; }
-.notice-slot > .banner { position: absolute; inset: 0 0 auto 0; z-index: 3; min-height: 100%; }
+.notice-slot { position: relative; height: 2rem; }
+.app.signed-out .notice-slot { visibility: hidden; }
+.notice-slot > .banner { position: absolute; inset: 0 0 auto 0; z-index: 3; min-height: 100%; padding: 0.3rem 0.75rem; font-size: var(--t-sm); }
 .notice-slot > .banner > p { margin: 0; }
 .notice-slot > .banner > p, .notice-slot > .banner > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notice-slot > .banner[open] { max-height: 60vh; overflow: auto; box-shadow: var(--shadow); }
@@ -158,10 +161,11 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 /* ---- Projects: the toolbar (§23.4): search, the activity segment, Filters and Sort menus, the view
    toggle; below it the count, the chips of the applied filters and "Clear filters" ---- */
 .tb { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s2); }
-.search { display: flex; align-items: center; gap: var(--s2); flex: 1 1 9rem; max-width: 30rem; min-height: 32px; padding: 0 var(--s2); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--muted); }
+.tb { position: relative; }
+.search-wrap { display: flex; flex: 1 1 9rem; min-width: 6rem; max-width: 30rem; }
+.search { display: flex; flex: 1; align-items: center; gap: var(--s2); min-width: 0; min-height: 32px; padding: 0 var(--s2); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--muted); }
 /* width 0: the input's intrinsic width (its size attribute) would otherwise be the box's minimum and make the
    toolbar wrap instead of the search box shrinking. */
-.search { min-width: 6rem; }
 .search input { flex: 1; width: 0; min-width: 0; border: none; background: none; padding: 0; outline: none; }
 .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; }
@@ -183,7 +187,12 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
    shrinks first, and below 1,280 px the Sort button shows "Sort" alone (its name and tooltip keep the sort). */
 @media (min-width: 1200px) {
   .app.panel-open .seg .n { display: none; }
-  .app.panel-open .search { flex-basis: 6rem; }
+  .app.panel-open .search-wrap { flex: none; width: 32px; min-width: 32px; }
+  .app.panel-open .search:not(.expanded) { justify-content: center; padding: 0; cursor: text; }
+  .app.panel-open .search:not(.expanded) input, .app.panel-open .search:not(.expanded) .kbd {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* still focusable */
+  .app.panel-open .search.has-q:not(.expanded) { color: var(--accent); border-color: var(--accent); }
+  .app.panel-open .search.expanded { position: absolute; inset: 0 0 auto 0; z-index: 4; box-shadow: var(--shadow); }
 }
 @media (min-width: 1200px) and (max-width: 1279px) {
   .app.panel-open .sort-name { display: none; }
@@ -214,8 +223,8 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .card .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; margin-top: var(--s1); padding-top: var(--s2); border-top: 1px solid var(--line); font-size: var(--t-sm); }
 .card .foot { margin-top: auto; padding-top: var(--s2); display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .card .foot .tags { min-width: 0; overflow: hidden; }
-.btn.ghost { background: none; border-color: transparent; color: var(--accent); }
-.btn.ghost:hover { border-color: var(--line); }
+.btn[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
+.btn[aria-disabled="true"]:hover { background: var(--panel); border-color: var(--line); }
 .badges { list-style: none; display: flex; gap: 0.3rem; margin: 0; padding: 0; flex-wrap: nowrap; }
 .badge { background: var(--badge-bg); color: var(--badge-fg); border-radius: var(--r-pill); padding: 0 0.55rem; font-size: var(--t-xs); white-space: nowrap; }
 .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
@@ -334,7 +343,7 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .btn.primary:hover { background: var(--accent); border-color: var(--focus); }
 /* Waiting for me: the one bold element of the page; the state's colour on the edge only. */
 .attn { display: grid; gap: var(--s2); }
-.attn-row { display: grid; grid-template-columns: minmax(0, 12rem) minmax(0, 16rem) minmax(0, 1fr) auto; align-items: center; gap: var(--s4); padding: var(--s3) var(--s4); background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--live-waiting); border-radius: var(--r-panel); }
+.attn-row { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto; align-items: center; gap: var(--s4); padding: var(--s3) var(--s4); background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--live-waiting); border-radius: var(--r-panel); }
 .attn-row.urgent { border-left-color: var(--live-approval); }
 .attn-row .name { font-weight: 600; }
 .attn-row .who { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0; }
@@ -368,7 +377,7 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .ov-line .ov-line-h { color: var(--fg); font-weight: 650; }
 @media (max-width: 1099px) {
   .attn-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .attn-row .live, .attn-row .what { grid-column: 1; }
+  .attn-row .live { grid-column: 1; }
   .attn-row .acts { grid-column: 2; grid-row: 1 / span 3; }
   .cont-row { grid-template-columns: minmax(0, 1fr) auto; }
   .cont-row .story, .cont-row .git { grid-column: 1; }

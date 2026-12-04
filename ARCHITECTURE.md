@@ -2709,3 +2709,35 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   shows Overview, table, details and cards with new alt texts.
 - **Version 0.4.0**, CHANGELOG 0.4.0. The install instructions and the README's status line still name v0.3.0, the
   published release (they change after the v0.4.0 release, as for v0.3.0).
+
+### Stop 4 review fixes (2026-12-04)
+- **Heading row.** `index.html` puts `#page-head` and `#banners` in `.head-row` (a grid: the heading, then a `minmax(14rem,
+  1fr)` column for the slot, there with or without a notice); the slot is 2rem high, an opened notice drops over the
+  page. The band under the heading is gone.
+- **Search beside the panel.** The search box sits in `.search-wrap`; from 1,200 px with the panel open the wrap is a
+  32 px icon, and the box (`.expanded` on focus) is placed over the toolbar row (`.tb` is positioned), so nothing moves;
+  the input stays focusable while collapsed (clipped, not hidden), so Tab and `/` reach it. A query applied while
+  collapsed colours the icon and is its tooltip ("Search: …").
+- **Cards.** One footer: Details (`.btn`, `.primary` while a session is open), Copy resume (`aria-disabled` with the
+  reason — "No recorded session to resume", "Hidden in privacy mode" — when there is nothing to copy; the delegated
+  listener ignores it), the tags, ⋯. The session title has its own line; "11 min ago · 14 sessions" the next.
+- **Timestamps.** `clockHM` ("7:02 PM"), `dateText` ("Dec 3, 2026") and `stamp` (both) are the only formatters (a node
+  test counts the `toLocale*` calls); no seconds anywhere (the e2e checks the page text and every tooltip).
+- **Live times.** One convention: the label's own time (`liveLabel`: "· N min", "· N h"); the clock time only in the
+  tooltip. The Overview's "since HH:MM" column (`sinceText`) is gone. The table's timed labels were checked live
+  ("Needs approval · 1 min", "Working (background task) · 1 min" after the minute).
+- **Sidebar.** Theme, Privacy, Scan now and Sign out are icon buttons (`aria-label`, `data-tip`) in one row (a column
+  on the rail). `syncStatusMarks` makes each status dot on the rail a focusable `role="img"` named by its row, with the
+  row's tooltip (the rows' native titles are gone; their text is hidden from assistive technology there, so it is not
+  read twice); rail rows are 24 px high.
+- **Tooltips:** a click shows the tooltip only for the activity badge (`.has-tip`), not for every button.
+- **The demo dataset** (`scratch/v0.4-design/demo-env.js`, kept out of the repository like the other screenshot
+  scripts): 20 believable projects in a `ccwm-synth` home emptied of its fixture — every live state (fake `claude`
+  processes and their registry files; the open session is the latest recorded one where B2 shows a title), clean /
+  staged / modified / untracked, ahead and behind through local bare remotes, detached HEAD, not Git, today to dormant
+  through file and commit times, a missing project, 157 recorded sessions with titles. `shots.js` serves it with the
+  v0.3.0 daemon, then this build's (each after 4½ minutes, so the timed states read "· 4 min"), for the before/after
+  screenshots and the docs/images files and demo.gif.
+- **Token rotation** (Playwright `rotation`): the stored `rotate_after` set in the past and the tab reloaded — the page
+  rotates on its first request, the new token works, the old one works within the 60 s grace, the WebSocket rebinds,
+  the dashboard keeps working. (`ROTATE_AFTER_SECS` is a constant; the overdue path is not exercised.)

@@ -58,7 +58,7 @@ function describeUnreadable(status) {
 // folders ("" when there is nothing to add).
 function discoveryTitle(status) {
   if (!status) return "";
-  const at = status.last_success_at ? `Last completed scan: ${new Date(status.last_success_at * 1000).toLocaleString()}` : "";
+  const at = status.last_success_at ? `Last completed scan: ${stamp(status.last_success_at)}` : "";
   return [at, describeUnreadable(status)].filter(Boolean).join("\n");
 }
 
@@ -263,7 +263,7 @@ function liveDescriptor(live, now, asOf = null) {
       title: `Disconnected: as of ${clockHM(asOf)}, not live. ${d.title}` };
   }
   const label = liveLabel(live, now);
-  const clock = (t) => new Date(t * 1000).toLocaleTimeString();
+  const clock = clockHM;
   const since = typeof live.since === "number" ? ` since ${clock(live.since)}` : "";
   const timed = live[TIMED_SINCE[live.state]];
   const began = typeof timed === "number" ? `; ${LIVE_WORDS[live.state]} since ${clock(timed)}` : "";
@@ -469,7 +469,7 @@ function relativeTime(at, now, daysAgo) {
   if (d === 1) return "yesterday";
   if (d < 14) return `${d} days ago`;
   if (d < 60) return `${Math.floor(d / 7)} weeks ago`;
-  return new Date(at * 1000).toLocaleDateString();
+  return dateText(at);
 }
 
 const ESTIMATED_NOTE = "Estimated from file times — not seen live";
@@ -480,7 +480,7 @@ const ESTIMATED_NOTE = "Estimated from file times — not seen live";
 function changeTime(activity, now) {
   if (!activity || typeof activity.at !== "number") return null;
   const rel = relativeTime(activity.at, now, activity.days_ago);
-  const exact = new Date(activity.at * 1000).toLocaleString();
+  const exact = stamp(activity.at);
   if (activity.kind !== "inferred") return { text: rel, exact, title: `${exact} (observed)`, estimated: false };
   return { text: rel.endsWith(" ago") ? `about ${rel}` : `${rel} (estimated)`, exact, title: `${exact}\n${ESTIMATED_NOTE}`, estimated: true };
 }
@@ -852,9 +852,16 @@ function reorderNow(pointerInList, focusInList, menuOpen) {
   return !pointerInList && !focusInList && !menuOpen;
 }
 
-// "15:42": a clock time to the minute ("as of HH:MM", "started HH:MM").
+// One timestamp format app-wide, never seconds (stop 4 review): a time of day "7:02 PM" (the browser's
+// 12/24-hour habit), a date "Dec 3, 2026", and both "Dec 3, 2026, 7:02 PM".
 function clockHM(t) {
-  return new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+function dateText(t) {
+  return new Date(t * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+}
+function stamp(t) {
+  return `${dateText(t)}, ${clockHM(t)}`;
 }
 
 // "started 15:42" for an open session in the details panel (§23.5); with the date when it is not today
@@ -862,7 +869,7 @@ function clockHM(t) {
 function startedText(t, now) {
   if (typeof t !== "number") return null;
   if (calendarDaysAgo(t, now) === 0) return `started ${clockHM(t)}`;
-  return `started ${new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" })}, ${clockHM(t)}`;
+  return `started ${stamp(t)}`;
 }
 
 // ---- v0.4: the Overview (REQUIREMENTS.md §23.3) --------------------------------------------------
@@ -918,12 +925,6 @@ function chipText(live, now) {
   return t ? `background task · ${t}` : "background task";
 }
 
-// "since 16:00" on a Waiting for me row: when the shown state began (the earliest entry for a timed
-// state; with one session, when it entered its state). null when not known (several sessions waiting).
-function sinceText(live) {
-  const t = live ? liveSince(live) : null;
-  return t === null ? null : `since ${clockHM(t)}`;
-}
 
 // ---- v0.4: keyboard and the command palette (REQUIREMENTS.md §23.7) -------------------------------
 
@@ -1053,7 +1054,7 @@ function lastActivityCell(activity, sessions, now) {
   const estimated = a.kind === "inferred" && at === a.at;
   const text = relativeTime(at, now, typeof a.last_at === "number" ? a.last_days_ago : a.days_ago);
   const [, both] = activityTip(a, sessions, now);
-  const tip = [new Date(at * 1000).toLocaleString(), estimated ? ESTIMATED_NOTE : null, `Activity: ${STATUS_LABEL[a.status] || "Unknown"}`,
+  const tip = [stamp(at), estimated ? ESTIMATED_NOTE : null, `Activity: ${STATUS_LABEL[a.status] || "Unknown"}`,
     a.path ? `Last changed file: ${a.path}` : null, both].filter(Boolean).join("\n");
   return { text, estimated, tip };
 }
@@ -1135,8 +1136,8 @@ if (typeof module !== "undefined") {
   module.exports = {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
-    keepInPlace, sameOrder, reorderNow, clockHM, staleLiveLabel, startedText, moreOpenText,
-    overviewSections, chipText, sinceText, elapsedText, URGENT, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
+    keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
+    overviewSections, chipText, elapsedText, URGENT, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
     KEYS, shortcutFor, paletteItems, paletteMatch,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
@@ -1288,8 +1289,9 @@ function startApp() {
       nav[key] = { li: h("li", {}, a), a, count, note, label };
       return nav[key].li;
     };
-    const tool = (id, ico, label, onclick) => h("button", { type: "button", id, class: "tool", title: label, onclick },
-      icon(ico), h("span", { class: "label", text: label }));
+    // The sidebar's tools: a compact row of icon buttons, named and with the shared tooltip (stop 4 review).
+    const tool = (id, ico, label, onclick) => h("button", { type: "button", id, class: "tool icon-btn", "aria-label": label, "data-tip": label, onclick },
+      icon(ico));
     const row = (mark, ...rest) => h("div", { class: "row" }, mark, ...rest);
     const mark = () => h("span", { class: "mark", "aria-hidden": "true" });
 
@@ -1341,7 +1343,7 @@ function startApp() {
 
   // The theme: a three-way menu (Dark, Light, System) of this browser's choice.
   function themeControl() {
-    const btn = h("button", { type: "button", id: "theme", class: "tool", popovertarget: "theme-menu", "aria-haspopup": "menu",
+    const btn = h("button", { type: "button", id: "theme", class: "tool icon-btn", popovertarget: "theme-menu", "aria-haspopup": "menu",
       "aria-expanded": "false", "aria-controls": "theme-menu" });
     const menu = h("div", { id: "theme-menu", class: "menu", role: "menu", popover: "auto", "aria-label": "Theme" },
       ...THEMES.map(([value, label]) => h("button", { type: "button", role: "menuitemradio", tabindex: "-1", class: "menu-item",
@@ -1361,8 +1363,9 @@ function startApp() {
     if (prefs.theme === "system") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", prefs.theme);
     const [, label, ico] = THEMES.find(([v]) => v === prefs.theme) || THEMES[0];
-    side.theme.replaceChildren(icon(ico), h("span", { class: "label", text: `Theme: ${label}` }));
-    side.theme.title = `Theme: ${label}`;
+    side.theme.replaceChildren(icon(ico));
+    side.theme.setAttribute("aria-label", `Theme: ${label}`);
+    side.theme.dataset.tip = `Theme: ${label}`;
     for (const el of side.themeMenu.querySelectorAll("[data-value]")) {
       el.setAttribute("aria-checked", el.dataset.value === prefs.theme ? "true" : "false");
     }
@@ -1371,8 +1374,8 @@ function startApp() {
   function applyPrivacy() {
     const text = priv() ? "Privacy: on" : "Privacy: off";
     side.privacy.setAttribute("aria-pressed", priv() ? "true" : "false");
-    side.privacy.querySelector(".label").textContent = text;
-    side.privacy.title = `${text}. Hides paths, user names, remote URLs, session titles, prompts and resume commands`;
+    side.privacy.setAttribute("aria-label", text);
+    side.privacy.dataset.tip = `${text}. Hides paths, user names, remote URLs, session titles, prompts and resume commands`;
     const q = document.getElementById("q");
     if (q) q.placeholder = priv() ? "Search name or branch" : "Search name, path or branch";
   }
@@ -1388,6 +1391,7 @@ function startApp() {
     const label = prefs.folded ? "Unfold the sidebar" : "Fold the sidebar";
     side.fold.querySelector(".label").textContent = label;
     side.fold.title = label;
+    syncStatusMarks();
   }
   updateRail();
   window.addEventListener("resize", updateRail);
@@ -1417,10 +1421,10 @@ function startApp() {
 
     side.service.textContent = SERVICE_TEXT[link];
     side.serviceMark.dataset.state = link === "live" ? "ok" : link === "lost" ? "bad" : "wait";
-    side.service.parentElement.title = SERVICE_TEXT[link];
+    side.service.parentElement.dataset.tip = SERVICE_TEXT[link];
     side.discovery.textContent = describeDiscovery(status, now());
     const tip = discoveryTitle(status);
-    side.discovery.parentElement.title = tip || side.discovery.textContent;
+    side.discovery.parentElement.dataset.tip = tip || side.discovery.textContent;
     if (describeUnreadable(status)) {
       side.discovery.tabIndex = 0; // focusable, so the list of unreadable folders is reachable without a mouse
       side.discovery.setAttribute("aria-description", tip);
@@ -1428,10 +1432,10 @@ function startApp() {
       side.discovery.removeAttribute("tabindex");
       side.discovery.removeAttribute("aria-description");
     }
-    side.sandbox.replaceChildren(...sandboxLines(svc && svc.sandbox).map((l) => h("div", { class: "row", title: l.title },
+    side.sandbox.replaceChildren(...sandboxLines(svc && svc.sandbox).map((l) => h("div", { class: "row", "data-tip": `${l.text}. ${l.title}` },
       h("span", { class: "mark", "data-state": l.ok ? "ok" : "bad", "aria-hidden": "true" }), h("span", { class: "txt", text: l.text }))));
     side.live.textContent = src.text;
-    side.live.parentElement.title = src.text;
+    side.live.parentElement.dataset.tip = src.text;
     side.liveMark.dataset.state = registryStatus && registryStatus.state === "recognized" ? "ok" : src.available ? "wait" : "bad";
     side.why.hidden = !src.why;
     const whyKey = src.why ? `${src.why.text}|${src.why.hooks}` : "";
@@ -1443,6 +1447,31 @@ function startApp() {
       if (!src.why) { side.whyNote.hidden = true; side.why.setAttribute("aria-expanded", "false"); }
     }
     side.version.textContent = svc ? `v${svc.version} · local only, read-only` : "local only, read-only";
+    syncStatusMarks();
+  }
+
+  // The status rows' dots (stop 4 review): on the rail, where the rows' text is not shown, each dot is an
+  // image named by its row's text, focusable, with the row's tooltip; otherwise decorative.
+  function syncStatusMarks() {
+    const rail = appEl.classList.contains("rail");
+    for (const row of sideEl.querySelectorAll(".svc .row")) {
+      const mark = row.querySelector(":scope > .mark");
+      const txt = row.querySelector(":scope > .txt");
+      if (!mark) continue;
+      const name = txt ? txt.textContent : "";
+      if (rail) {
+        mark.setAttribute("role", "img");
+        mark.setAttribute("aria-label", name);
+        mark.removeAttribute("aria-hidden");
+        mark.setAttribute("tabindex", "0");
+        mark.dataset.tip = row.dataset.tip || name;
+        if (txt) txt.setAttribute("aria-hidden", "true");
+      } else {
+        for (const a of ["role", "aria-label", "tabindex", "data-tip"]) mark.removeAttribute(a);
+        mark.setAttribute("aria-hidden", "true");
+        if (txt) txt.removeAttribute("aria-hidden");
+      }
+    }
   }
 
   // Privacy mode changed (here or in another tab): every payload is refetched in the new mode.
@@ -1648,7 +1677,7 @@ function startApp() {
 
   document.addEventListener("click", (ev) => {
     const btn = ev.target.closest("[data-act]");
-    if (!btn || btn.disabled) return;
+    if (!btn || btn.disabled || btn.getAttribute("aria-disabled") === "true") return;
     const id = btn.dataset.id;
     const p = store.get(id) || (panelProject && panelProject.id === id ? panelProject : null);
     if (!p) return;
@@ -1781,7 +1810,8 @@ function startApp() {
   });
   document.addEventListener("focusin", (ev) => { const el = tipTarget(ev); if (el) showTip(el); });
   document.addEventListener("focusout", (ev) => { if (tipTarget(ev) === tipFor) hideTip(0); });
-  document.addEventListener("click", (ev) => { const el = tipTarget(ev); if (el && el.tagName === "BUTTON" && !el.dataset.act) showTip(el); });
+  // A click (a tap) shows the activity badge's tooltip, which has no other use; other buttons act.
+  document.addEventListener("click", (ev) => { const el = tipTarget(ev); if (el && el.classList.contains("has-tip") && el.tagName === "BUTTON") showTip(el); });
 
   // The badge ("Today") and its hidden description, as two nodes to spread into a parent. Ids are
   // derived from the place and the project, so an updated element keeps pointing at its own.
@@ -1915,7 +1945,7 @@ function startApp() {
     line.append(
       h("span", { class: "sr-only", text: `${SESSION_TITLE_LABEL}: ` }),
       h("span", { class: "session-title", text: quotedTitle(title) }),
-      ` · ${rest}`);
+      rest ? ` · ${rest}` : "");
     return line;
   }
 
@@ -1931,11 +1961,14 @@ function startApp() {
     const live = liveEl(p.live);
     const s = cardSessionLines(p.sessions, now());
     const open = Boolean(live);
-    const details = actionButton("details", p, { class: `btn${open ? "" : " ghost"}`, "aria-label": `Details of ${p.name}`, text: "Details" });
+    // The same controls in the same places on every card (stop 4 review): Details (primary while a session is
+    // open), Copy resume (disabled, with the reason, when there is nothing to copy), then the tags and ⋯.
+    const details = actionButton("details", p, { class: `btn${open ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" });
     const note = secondCopyNote(p);
-    const copy = priv() || !p.sessions || !p.sessions.count ? null
-      : iconAction("copy-resume", p, "btn", "copy", "Copy resume", { "aria-label": `Copy the resume command of ${p.name}${note ? `. ${note}` : ""}`,
-        "data-tip": note || "Copy the resume command" });
+    const why = priv() ? "Hidden in privacy mode" : !p.sessions || !p.sessions.count ? "No recorded session to resume" : null;
+    const copy = iconAction("copy-resume", p, "btn", "copy", "Copy resume", why
+      ? { "aria-disabled": "true", "aria-label": `Copy resume: ${why}`, "data-tip": why }
+      : { "aria-label": `Copy the resume command of ${p.name}${note ? `. ${note}` : ""}`, "data-tip": note || "Copy the resume command" });
     return h("li", { class: `card${p.missing_since ? " missing" : ""}` },
       h("div", { class: "head" },
         h("h3", { class: "cell-text", "data-fit": "", "data-tip": p.name, text: p.name }),
@@ -1945,9 +1978,12 @@ function startApp() {
       h("div", { class: "body" },
         h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, "data-tip": gitSummary(git), text: gitLine(git) }),
         git && git.state !== "not_git" ? h("p", { class: "line muted", "data-tip": commit ? `Latest commit: ${commit}` : "No commit recorded", text: commit || "No commit recorded" }) : null,
-        titledLine("p", `line${s.count ? "" : " muted"}`, sessionSummary(p.sessions, now()), s.title, s.count ? `${s.first} · ${s.count}` : s.first)),
-      h("div", { class: "foot" }, open ? details : null, copy, h("span", { class: "spacer" }), open ? null : details,
-        stateTagsEl(p), ...moreMenu(p, "c")));
+        // The title on a line of its own (it may end in "…"; its tooltip has it whole), then "11 min ago · 14
+        // sessions", which is never cut ("recorded" is in the tooltip; stop 4 review).
+        s.title ? titledLine("p", "line", `${sessionSummary(p.sessions, now())}\n${RECORDED_TIP}`, s.title, null) : null,
+        h("p", { class: "line muted", "data-tip": s.count ? RECORDED_TIP : null,
+          text: s.count ? `${s.first} · ${plural(p.sessions.count, "session")}` : s.first })),
+      h("div", { class: "foot" }, details, copy, h("span", { class: "spacer" }), stateTagsEl(p), ...moreMenu(p, "c")));
   }
 
 
@@ -2090,6 +2126,11 @@ function startApp() {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => { state = { ...state, q: search.value, page: 0 }; reload(); }, SEARCH_DEBOUNCE_MS);
     });
+    // Beside the details panel the search box is an icon that expands over the toolbar row when focused
+    // (a click, Tab, or "/"), so it stays usable without moving anything (stop 4 review).
+    const searchBox = h("label", { class: "search", for: "q" }, icon("search"), search, h("kbd", { class: "kbd slash", "aria-hidden": "true", text: "/" }));
+    search.addEventListener("focus", () => searchBox.classList.add("expanded"));
+    searchBox.addEventListener("focusout", (ev) => { if (!searchBox.contains(ev.relatedTarget)) searchBox.classList.remove("expanded"); });
     const segment = h("div", { class: "seg", role: "group", "aria-label": "Activity" },
       ...ACTIVITY_SEGMENT.map(([v, label]) => h("button", { type: "button", "data-activity": v, "aria-pressed": "false",
         onclick: () => { state = { ...state, activity: v, page: 0 }; syncToolbar(); reload(); } },
@@ -2116,7 +2157,7 @@ function startApp() {
         syncToolbar(); renderContent();
       } }, icon(glyph), h("span", { class: "sr-only", text: label }));
     const bar = h("div", { class: "tb", role: "search" },
-      h("label", { class: "search", for: "q" }, icon("search"), search, h("kbd", { class: "kbd slash", "aria-hidden": "true", text: "/" })),
+      h("span", { class: "search-wrap" }, searchBox),
       segment,
       menuButton("filters", "Filters", filtersMenu), filtersMenu,
       h("span", { class: "sort-group" }, menuButton("sort", h("span", {}, "Sort", h("span", { class: "sort-name" })), sortMenu), order), sortMenu,
@@ -2127,7 +2168,7 @@ function startApp() {
     const clear = h("button", { type: "button", class: "link small", text: "Clear filters",
       onclick: () => { state = clearFilters(state); navigate({ page: "projects", live: "" }); syncToolbar(); reload(); } });
     const meta = h("div", { class: "meta" }, count, chips, clear);
-    return { bar, meta, count, chips, clear, search, segment, filtersMenu, sortMenu, order };
+    return { bar, meta, count, chips, clear, search, searchBox, segment, filtersMenu, sortMenu, order };
   }
 
   // Scan now (the sidebar's status block): one request, then the button rests for 2 s.
@@ -2166,6 +2207,9 @@ function startApp() {
     t.order.dataset.tip = `${words} (click to reverse)`;
     for (const b of t.bar.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", b.dataset.view === state.view ? "true" : "false");
     t.bar.querySelector(".slash").hidden = !prefs.shortcuts;
+    const q = (state.q || "").trim();
+    t.searchBox.classList.toggle("has-q", Boolean(q)); // shown while it is an icon beside the panel
+    if (q) t.searchBox.dataset.tip = `Search: ${q}`; else delete t.searchBox.dataset.tip;
     t.search.setAttribute("aria-keyshortcuts", prefs.shortcuts ? "/" : "");
     const chips = filterChips(state);
     reconcile(t.chips, chips.map((c) => ({ key: c.key, build: () => h("li", { class: "fchip" }, c.label,
@@ -2697,7 +2741,6 @@ function startApp() {
         // The title only when the open session is the latest recorded one (B2), as a quotation.
         title ? h("span", { class: "cell-text session-title small", "data-fit": "", "data-tip": `${SESSION_TITLE_LABEL}: ${quotedTitle(title)}`, text: quotedTitle(title) }) : null),
       liveEl(p.live),
-      h("span", { class: "what faint", text: sinceText(p.live) || "" }),
       h("span", { class: "acts" },
         actionButton("details", p, { class: `btn${urgent ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" }),
         priv() || !p.sessions || !p.sessions.count ? null
@@ -2817,7 +2860,7 @@ function startApp() {
   // card or Details; Esc or Close closes it and focus returns where it came from. It reads the
   // project and its sessions without prompts; "Show last prompt" asks for them (B1, §23.9).
 
-  const when = (t) => (typeof t === "number" ? new Date(t * 1000).toLocaleString() : "unknown");
+  const when = (t) => (typeof t === "number" ? stamp(t) : "unknown");
   const field = (label, value) => h("div", { class: "field" }, h("dt", { text: label }), h("dd", {}, value));
   const psection = (title, ...body) => h("section", { class: "psec", "data-key": title }, h("h3", { text: title }), ...body);
 

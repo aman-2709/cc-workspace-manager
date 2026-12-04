@@ -275,12 +275,12 @@ three runs spread around v0.3.0's (7.58–9.89 s against 7.68–7.88 s); the idl
 | | 109 projects | 509 projects |
 |---|---|---|
 | page load to the table's rows | 176 ms | 175 ms |
-| a live update of one project (a file changed): long tasks, the longest | 3–4, 87–103 ms | 3, 85–113 ms |
-| Projects to the Overview | 81–86 ms | 71–74 ms |
+| a live update of one project (a file changed): long tasks, the longest | 3–4, 87–115 ms | 3, 85–133 ms |
+| Projects to the Overview | 81–95 ms | 71–74 ms |
 
-Two runs each (the second during the full Playwright run). The table shows 100 rows a page; the store holds every
-project (`loadAll`), so a live update re-renders one page's rows in place (`morph`); the longest task stayed under
-115 ms.
+Three runs each (the later ones during full Playwright runs, 2026-12-03 and 12-04). The table shows 100 rows a page;
+the store holds every project (`loadAll`), so a live update re-renders one page's rows in place (`morph`); the
+longest task was 133 ms.
 
 ## Reproducing
 
