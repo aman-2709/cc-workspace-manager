@@ -525,7 +525,10 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   shared popover. (Steps 9–11 run to stop 4.)
 - [x] **Step 10 — palette and shortcuts** (with "Jump to… Ctrl K" and the Keyboard shortcuts switch, moved from step 3).
 - [x] **Step 11 — validation and docs:** the full Playwright run, timings, `bench.py`, README and user-guide images,
-  docs, CHANGELOG 0.4.0, version 0.4.0. **→ Review stop 4** (before/after screenshots).
+  docs, CHANGELOG 0.4.0, version 0.4.0. **→ Review stop 4** (before/after screenshots). Stop 4 (2026-12-04): fixes
+  (notice slot in the heading row, expanding search beside the panel, steady card footers, one timestamp format, one
+  live-time convention, named rail status dots, icon tools), images from a demo dataset, the archive built locally,
+  token rotation tested → the maintainer's final check.
 
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 
