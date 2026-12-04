@@ -24,6 +24,9 @@ table has a "Claude" column; the details panel lists the open sessions, each wit
 when it started and where its state comes from, and says when the session its resume command resumes is open. While ccwm has no live states (the
 sidebar's foot says "Live states unavailable"), the Claude column and these filters are not shown.
 
+**On the Overview** the projects that wait for you come first: needs approval, needs your answer, then waiting
+for input, each with when it began ("since 16:00"); the working and other open sessions follow as chips.
+
 **Disconnected.** While the page has lost its connection to the daemon, every state is muted, stops counting
 and reads "as of HH:MM" (the time of the last update): it is not live. After the page reconnects, the states come
 from the daemon again.

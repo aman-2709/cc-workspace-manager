@@ -517,7 +517,8 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   prompt (B1), open sessions matched by id with "started HH:MM", the second-copy warning, Esc with focus return.
   No pid (B3 declined at stop 3). **→ Review stop 3** (moved here from after step 9 by the maintainer, 2026-12-03),
   approved with two fixes: "N more open sessions"; the toolbar stays on one line with the panel open.
-- [ ] **Step 8 — Overview.** **→ Review stop 3a** (added at stop 3, 2026-12-03).
+- [x] **Step 8 — Overview:** the default route; Waiting for me, Working and Also open, Continue where you left
+  off, Uncommitted changes; the subtitle's tooltips. **→ Review stop 3a** (added at stop 3, 2026-12-03).
 - [ ] **Step 9 — cards.** (Steps 9–11 then run to stop 4.)
 - [ ] **Step 10 — palette and shortcuts** (with "Jump to… Ctrl K" and the Keyboard shortcuts switch, moved from step 3).
 - [ ] **Step 11 — validation and docs:** the full Playwright run, timings, `bench.py`, README and user-guide images,

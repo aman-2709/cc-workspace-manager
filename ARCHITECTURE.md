@@ -2586,3 +2586,34 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   1,200 px it wrapped even with the panel closed. Playwright `panel-steady`: at 1,200, 1,280, 1,440, 1,599, 1,600
   and 1,920 px the toolbar is one line with the panel closed and open, and the table's top does not move (it moved
   40 px at 1,280, 1,440 and 1,600 before the fix).
+
+### Step 8 as built (2026-12-03): the Overview
+- **Route.** `DEFAULT_ROUTE` is `#/overview`. `reload` loads `OVERVIEW_QUERY` (the plain list: present, not hidden,
+  by last activity) on the Overview and the Projects state elsewhere, into the same store; the Overview changes at
+  once (no waiting order, §23.6). `renderPage()` re-renders whichever page shows (a `project` message, the
+  disconnect, the 30 s timer).
+- **Sections.** `overviewSections(list, liveAvailable)` (pure): Waiting for me (`ATTENTION`: needs approval, needs
+  input, waiting; the longest waiting first in each, an unknown time last), Working (working, background task), Also
+  open (unknown), Continue (up to six with a recorded session, not shown above, not missing, newest latest session
+  first), Uncommitted (up to four present projects with changes not in the live sections, newest activity first;
+  `dirtyTotal` counts all of them for "Show all N"). The live sections only with live states available.
+- **Rows.** An attention row: the name, `liveEl` (the state with its time), `sinceText` ("since HH:MM": the earliest
+  entry into a timed state, else the one session's `since`; none with several waiting), Details (`.btn.primary` for
+  the urgent group) and Copy resume, whose tooltip and description carry the second-copy note — no session title
+  (B2). A chip: the dot, the name and `chipText` (only the timed part: "background task · 3 h"); muted with "as of
+  HH:MM" while disconnected. Continue: the name and path, the title as a quotation (never a prompt), "Last session
+  … · N recorded", the Git state (`gitCell`), Copy resume and Details. Uncommitted: tiles that open the details,
+  with a *dormant* tag. No projects: "How projects are found" (`howFound`, shared with the Projects empty state).
+  Sections and rows are keyed (`reconcile`, `keyedBox`), so a live update keeps focus.
+- **Subtitle.** `overviewSub()`: the three statistics with §9's tooltips and screen-reader text (the "—" of an
+  unknown uncommitted count, `RECORDED_STAT_TIP`). The statistics row (`statsList`) is gone.
+- **Fixed on the way:** `actionButton` dropped its children, so the table's Copy resume button (step 6) had no icon.
+- **Checked:** node — `overviewSections` (order within and across groups, unknown times last, six and four at most,
+  nothing shown twice, no missing project, `dirtyTotal`, no live sections without live states, an empty list),
+  `chipText`, `sinceText`, `elapsedText`, the default route. Playwright `overview` (six registry sessions: needs
+  approval, needs input, waiting, background task, working, a process with no status): the three section headings,
+  urgent rows first with a primary Details, "since" on every row, no title in an attention row, the chip lines
+  ("beta · background task", plain "monorepo", "Also open nested-plain"), Continue without the live projects, the
+  Uncommitted note when all are above, the subtitle; Copy resume from a row copies, Details opens the panel and Esc
+  returns focus to it; "Show all 2" opens Projects with the uncommitted chip; disconnected rows and chips read "as
+  of". Every Projects scenario now starts from the Overview (the page opens there).

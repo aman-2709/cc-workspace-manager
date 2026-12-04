@@ -148,9 +148,6 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .banner[open] summary { margin-bottom: 0.25rem; }
 
 /* Summary */
-.stats { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; margin: 0 0 1rem; padding: 0; }
-.stats li { display: flex; align-items: baseline; gap: 0.35rem; }
-.stats strong { font-size: var(--t-lg); font-variant-numeric: tabular-nums; }
 
 /* ---- Projects: the toolbar (§23.4): search, the activity segment, Filters and Sort menus, the view
    toggle; below it the count, the chips of the applied filters and "Clear filters" ---- */
@@ -304,6 +301,54 @@ button.more:hover, button.more[aria-expanded="true"] { border-color: var(--line)
 /* As a button it keeps the text's look: no box, the colour and size of its classes (.muted, .small). */
 button.has-tip { background: none; border-width: 0 0 1px; border-radius: 0; padding: 0; line-height: inherit; }
 .tip { position: fixed; inset: auto; margin: 0; max-width: 24rem; padding: 0.35rem 0.6rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r-ctl); box-shadow: var(--shadow); font-size: var(--t-sm); white-space: pre-line; overflow: visible; }
+
+/* ---- The Overview (§23.3): a reading column, not a wall of widgets ---- */
+.ov { max-width: 72rem; display: grid; gap: var(--s6); }
+.ov-sec { display: grid; gap: var(--s2); min-width: 0; }
+.sec-h { display: flex; align-items: baseline; gap: var(--s2); }
+.sec-h h2 { margin: 0; font-size: var(--t-md); font-weight: 650; }
+.sec-h .n { color: var(--muted); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+.btn.primary:hover { background: var(--accent); border-color: var(--focus); }
+/* Waiting for me: the one bold element of the page; the state's colour on the edge only. */
+.attn { display: grid; gap: var(--s2); }
+.attn-row { display: grid; grid-template-columns: minmax(0, 12rem) minmax(0, 16rem) minmax(0, 1fr) auto; align-items: center; gap: var(--s4); padding: var(--s3) var(--s4); background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--live-waiting); border-radius: var(--r-panel); }
+.attn-row.urgent { border-left-color: var(--live-approval); }
+.attn-row .name { font-weight: 600; }
+.attn-row .live { min-width: 0; max-width: 100%; }
+.attn-row .live-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.acts { display: flex; align-items: center; gap: var(--s2); }
+.working-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); color: var(--muted); font-size: var(--t-sm); }
+.working-line .lead { min-width: 5.5rem; }
+.chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 var(--s3); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--fg); font-size: var(--t-sm); }
+.chip .live { gap: 0; }
+/* Continue where you left off: rows, not cards. */
+.cont { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); overflow: hidden; }
+.cont-row { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) minmax(0, 15rem) auto; gap: var(--s4); align-items: center; padding: var(--s3) var(--s4); border-top: 1px solid var(--line); }
+.cont-row:first-child { border-top: none; }
+.cont-row:hover { background: var(--hover); }
+.cont-row .who, .cont-row .story { display: grid; gap: 2px; min-width: 0; }
+.cont-row .name { font-weight: 600; }
+.cell-path { display: block; font-size: var(--t-xs); }
+.cont-row .when { color: var(--muted); font-size: var(--t-xs); }
+.git.stack { display: grid; gap: 2px; min-width: 0; font-size: var(--t-sm); }
+.git.stack .branch { font-family: var(--mono); font-size: var(--t-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git.stack .toks { display: flex; flex-wrap: wrap; gap: var(--s2); }
+/* Uncommitted changes: tiles that open the details. */
+.dirty-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: var(--s2); }
+.dirty-tile { display: grid; gap: 4px; justify-items: start; text-align: left; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); color: var(--fg); min-width: 0; }
+.dirty-tile:hover { background: var(--panel); border-color: var(--line-strong); }
+.dirty-tile .tile-1 { display: flex; align-items: center; gap: var(--s1); max-width: 100%; min-width: 0; }
+.dirty-tile .tag { margin-left: var(--s1); }
+@media (max-width: 1099px) {
+  .attn-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .attn-row .live, .attn-row .what { grid-column: 1; }
+  .attn-row .acts { grid-column: 2; grid-row: 1 / span 3; }
+  .cont-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .cont-row .story, .cont-row .git { grid-column: 1; }
+  .cont-row .acts { grid-column: 2; grid-row: 1 / span 3; }
+}
 
 /* ---- The details panel (§23.5): non-modal, beside the list from 1,200 px (the sidebar a rail below 1,600 px),
    over it below. It scrolls on its own; the list keeps its place. No slide (reduced motion or not). ---- */

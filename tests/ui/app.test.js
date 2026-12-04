@@ -752,7 +752,8 @@ test("session counts say \"recorded\", never \"open\", with the tooltip explaini
   assert.match(RECORDED_TIP, /after 30 days without activity by default \(cleanupPeriodDays\)\.$/);
   assert.match(RECORDED_STAT_TIP, /sessions outside every project are not counted/);
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  assert.match(js, /item\(stats\.total_sessions, "recorded sessions in projects", RECORDED_STAT_TIP\)/, "the header stat");
+  // v0.4: the statistic is in the Overview's subtitle, with its tooltip and as screen-reader text.
+  assert.match(js, /part\(`\$\{recordedCount\(stats\.total_sessions\)\} in projects`, RECORDED_STAT_TIP\)/, "the Overview's statistic");
   assert.match(js, /field\("Recorded", h\("span", \{ "data-tip": RECORDED_TIP, text: recordedCount\(s\.total\) \}\)\)/, "the details panel (v0.4), with the tooltip");
   assert.match(js, /title: RECORDED_TIP, text: s\.count/, "the card's second line has the tooltip");
   assert.doesNotMatch(js, /"sessions in projects"|field\("Sessions", /, "the old wording is gone");
@@ -804,7 +805,8 @@ test("sorts: last activity is the default, the file change its own option; the f
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   // v0.4: the column shows the last activity and sorts by it; the file change alone is in the Sort menu.
   assert.match(js, /sortHeader\("Last activity", "activity"\)/, "the table's Last activity column sorts by what it shows");
-  assert.match(js, /item\(stats\.modified_today, "active today"\)/);
+  // v0.4: "Today" on the activity segment, its count from modified_today (the bucket of last activity).
+  assert.match(js, /\["today", "Today", "modified_today"\]/);
   assert.doesNotMatch(js, /"changed today"|"Changed today"|Last change, newest/);
 });
 
@@ -1009,7 +1011,7 @@ test("routes carry the page and at most the live filter; a sign-in fragment is n
   }
   assert.strictEqual(routeHash({ page: "projects", live: "" }), "#/projects");
   assert.strictEqual(routeHash({ page: "settings", live: "waiting" }), "#/settings", "the live filter belongs to Projects only");
-  assert.ok(["overview", "projects"].includes(DEFAULT_ROUTE.page) && DEFAULT_ROUTE.live === "");
+  assert.deepStrictEqual(DEFAULT_ROUTE, { page: "overview", live: "" });
 });
 
 test("a sidebar item shows its filter alone; Projects drops the sidebar's filters and keeps the rest", () => {
@@ -1353,4 +1355,63 @@ test("open sessions outside the panel's listing are 'more', never 'not recorded'
   assert.strictEqual(moreOpenText(3), "3 more open sessions");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.doesNotMatch(js, /not recorded yet` \}/, "the old wording claimed something the listing cannot know");
+});
+
+// ---- v0.4 step 8: the Overview ---------------------------------------------------------------------
+const { overviewSections, chipText, sinceText, elapsedText, DEFAULT_ROUTE: route8, clockHM: hm8 } = require("../../web/app.js");
+
+test("the Overview's sections: what goes where, in which order, and what is left out", () => {
+  const T = 1_700_000_000;
+  let n = 0;
+  const P = (o = {}) => ({ id: `p${++n}`, name: `p${n}`, activity: { at: T - n * 60, last_at: T - n * 60 }, git: null, sessions: { count: 0 }, live: null, ...o });
+  const L = (state, extra = {}) => ({ state, sessions: 1, [state]: 1, provenance: "reported", ...extra });
+  const wait = P({ live: L("waiting", { since: T - 50 }) });
+  const appr = P({ live: L("needs_approval", { needs_approval_since: T - 300 }) });
+  const appr2 = P({ live: L("needs_approval", { needs_approval_since: T - 900 }) });
+  const input = P({ live: L("needs_input", { needs_input_since: T - 100 }) });
+  const work = P({ live: L("working") });
+  const bg = P({ live: L("working_background", { working_background_since: T - 7200 }) });
+  const unk = P({ live: L("unknown") });
+  const ses = (at, extra = {}) => P({ sessions: { count: 3, latest: { title: "t", last_activity_at: at } }, ...extra });
+  const s1 = ses(T - 10);
+  const s2 = ses(T - 5);
+  const sMissing = ses(T, { missing_since: T - 99 });
+  const liveWithSession = P({ live: L("waiting"), sessions: { count: 2, latest: { last_activity_at: T } } });
+  const dirty = (at, extra = {}) => P({ git: { dirty: true }, activity: { at, last_at: at, status: "dormant" }, ...extra });
+  const d = [dirty(T - 1), dirty(T - 2), dirty(T - 3), dirty(T - 4), dirty(T - 5)];
+  const dLive = dirty(T, { live: L("working") });
+  const list = [wait, appr, appr2, input, work, bg, unk, s1, s2, sMissing, liveWithSession, ...d, dLive, ...Array.from({ length: 8 }, (_, i) => ses(T - 100 - i))];
+  const o = overviewSections(list, true);
+  assert.deepStrictEqual(o.waiting.map((p) => p.id), [appr2.id, appr.id, input.id, wait.id, liveWithSession.id],
+    "approval (longest first), then your answer, then waiting (unknown time last)");
+  assert.deepStrictEqual(o.working.map((p) => p.id), [work.id, bg.id, dLive.id]);
+  assert.deepStrictEqual(o.open.map((p) => p.id), [unk.id]);
+  assert.deepStrictEqual(o.cont.map((p) => p.id).slice(0, 2), [s2.id, s1.id], "newest latest session first");
+  assert.strictEqual(o.cont.length, 6, "at most six");
+  assert.ok(!o.cont.includes(liveWithSession) && !o.cont.includes(sMissing), "not shown above, not missing");
+  assert.deepStrictEqual(o.dirty.map((p) => p.id), d.slice(0, 4).map((p) => p.id), "four, newest activity first, none from the live sections");
+  assert.strictEqual(o.dirtyTotal, 6, "Show all counts every present project with changes");
+  const none = overviewSections(list, false);
+  assert.deepStrictEqual([none.waiting.length, none.working.length, none.open.length], [0, 0, 0], "no live states: the live sections are absent");
+  assert.ok(none.cont.includes(liveWithSession), "then a project with an open session may continue");
+  assert.deepStrictEqual(overviewSections([], true), { waiting: [], working: [], open: [], cont: [], dirty: [], dirtyTotal: 0 });
+});
+
+test("chips carry only the timed part; rows say since when", () => {
+  const T = 1_700_000_000;
+  assert.strictEqual(chipText({ state: "working_background", working_background_since: T - 3 * 3600 }, T), "background task · 3 h");
+  assert.strictEqual(chipText({ state: "working_background", working_background_since: T - 10 }, T), "background task");
+  assert.strictEqual(chipText({ state: "working" }, T), null, "plain Working has no time (§21.8)");
+  assert.strictEqual(chipText({ state: "unknown" }, T), null);
+  assert.strictEqual(elapsedText(T - 59, T), null);
+  assert.strictEqual(elapsedText(T - 600, T), "10 min");
+  assert.strictEqual(sinceText({ state: "needs_approval", needs_approval_since: T - 60, since: T }), `since ${hm8(T - 60)}`, "the earliest entry for a timed state");
+  assert.strictEqual(sinceText({ state: "waiting", since: T - 30 }), `since ${hm8(T - 30)}`);
+  assert.strictEqual(sinceText({ state: "waiting", sessions: 2, since: null }), null, "several sessions waiting: not known");
+  assert.deepStrictEqual(route8, { page: "overview", live: "" }, "the page opens on the Overview");
+});
+
+test("an action button keeps its children (the table's copy icon, the Overview's chips)", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /const actionButton = \(act, p, attrs, \.\.\.children\) => h\("button", \{ type: "button", "data-act": act, "data-id": p\.id, \.\.\.attrs \}, \.\.\.children\);/);
 });

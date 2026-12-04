@@ -383,6 +383,17 @@ words, where live states come from ("Live states from Claude Code · 2 open"; "f
 with **Why?**), and the version; then **Theme**, **Privacy**, **Scan now** and **Sign out**. Each page has its own
 address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and Forward and a reload keep it.
 
+**The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
+projects whose open session needs approval or your answer, then those waiting for input, each with "since HH:MM",
+**Details** and **Copy resume** (if that project's open session is its latest one, resuming starts a second copy).
+**Working** and **Also open** are one line of chips each ("background task · 3 h"); a chip opens the details.
+These live sections show only while ccwm has live states and something is in them. **Continue where you left
+off** lists up to six other projects with a recorded session, the most recent first: the session's title (never a
+prompt), when it was last active, the Git state and **Copy resume**. **Uncommitted changes** shows up to four
+projects with changes that are not already above, marked *dormant* when they are; **Show all** opens Projects
+filtered to them. The line under the heading counts projects, projects with uncommitted changes and recorded
+sessions (point at the last two for what they count).
+
 **Notices.** At most one notice shows above the page, in a space that keeps its height so nothing below it moves:
 "Live updates are disconnected" first (it shows at once), then "Monitoring is degraded", then the Git notice; the
 others are behind its **Details**. While the pointer or keyboard focus is in the page, a new monitoring or Git

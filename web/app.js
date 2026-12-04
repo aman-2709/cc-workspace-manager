@@ -213,12 +213,18 @@ const APPROVAL_NOTE = "Claude Code does not report an approval: a tool you appro
 const LIVE_FILTERS = [["waiting", "Waiting for me"], ["working", "Working"], ["open", "Open"]];
 const LIVE_STATS = { waiting: "waiting_for_me", working: "working", open: "open" };
 
+// "N min" from the first full minute since `since`, "N h" from the first full hour; null before.
+function elapsedText(since, now) {
+  const m = typeof since === "number" ? Math.floor(Math.max(0, now - since) / 60) : 0;
+  if (m < 1) return null;
+  return m >= 60 ? `${Math.floor(m / 60)} h` : `${m} min`;
+}
+
 // A timed state's label ("Needs approval", "Needs your answer", "Working (background task)"), and
 // from the first full minute since `since` "… · N min", from the first full hour "… · N h".
 function timedLabel(state, since, now) {
-  const m = typeof since === "number" ? Math.floor(Math.max(0, now - since) / 60) : 0;
-  if (m < 1) return LIVE_LABEL[state];
-  return `${LIVE_LABEL[state]} · ${m >= 60 ? `${Math.floor(m / 60)} h` : `${m} min`}`;
+  const t = elapsedText(since, now);
+  return t ? `${LIVE_LABEL[state]} · ${t}` : LIVE_LABEL[state];
 }
 
 // The visible label of a project's (or one session's) indicator: the most urgent state; for a
@@ -706,8 +712,8 @@ function commitText(git) {
 // Routes carry the page and at most the live filter: never search text, a project id or another
 // filter (they would enter the browser's history). A sign-in fragment (`#bt=…`) is never a route.
 const PAGES = ["overview", "projects", "settings"];
-// Until the Overview is built (v0.4 plan, step 8), the page opens on Projects.
-const DEFAULT_ROUTE = { page: "projects", live: "" };
+// The page opens on the Overview (§23.2).
+const DEFAULT_ROUTE = { page: "overview", live: "" };
 
 // "#/projects?live=waiting" -> { page: "projects", live: "waiting" }; null for anything else.
 function parseRoute(hash) {
@@ -855,6 +861,52 @@ function startedText(t, now) {
   if (typeof t !== "number") return null;
   if (calendarDaysAgo(t, now) === 0) return `started ${clockHM(t)}`;
   return `started ${new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" })}, ${clockHM(t)}`;
+}
+
+// ---- v0.4: the Overview (REQUIREMENTS.md §23.3) --------------------------------------------------
+
+// The Overview's sections from the loaded (present, not hidden) projects. With live states: Waiting
+// for me (needs approval, then needs your answer, then waiting for input; the longest waiting first
+// within each), Working (working, background task) and Also open (state unknown). Then Continue where
+// you left off (up to six projects with a recorded session not shown above, the newest latest session
+// first) and Uncommitted changes (up to four present projects with uncommitted changes not in the live
+// sections, newest activity first; `dirtyTotal` all of them, for "Show all N").
+const ATTENTION = { needs_approval: 0, needs_input: 1, waiting: 2 };
+const URGENT = new Set(["needs_approval", "needs_input"]);
+function liveSince(live) {
+  const t = live[TIMED_SINCE[live.state]];
+  return typeof t === "number" ? t : (typeof live.since === "number" ? live.since : null);
+}
+function overviewSections(list, liveAvailable) {
+  const live = liveAvailable ? list.filter((p) => p.live && LIVE_LABEL[p.live.state]) : [];
+  const since = (p) => { const t = liveSince(p.live); return t === null ? Infinity : t; };
+  const waiting = live.filter((p) => p.live.state in ATTENTION)
+    .sort((a, b) => ATTENTION[a.live.state] - ATTENTION[b.live.state] || since(a) - since(b));
+  const working = live.filter((p) => p.live.state === "working" || p.live.state === "working_background");
+  const open = live.filter((p) => p.live.state === "unknown");
+  const shown = new Set(live.map((p) => p.id));
+  const sessionAt = (p) => (p.sessions && p.sessions.latest && typeof p.sessions.latest.last_activity_at === "number" ? p.sessions.latest.last_activity_at : -Infinity);
+  const cont = list.filter((p) => !shown.has(p.id) && !p.missing_since && p.sessions && p.sessions.count > 0)
+    .sort((a, b) => sessionAt(b) - sessionAt(a)).slice(0, 6);
+  const lastAt = (p) => { const a = p.activity || {}; const t = typeof a.last_at === "number" ? a.last_at : a.at; return typeof t === "number" ? t : -Infinity; };
+  const dirtyAll = list.filter((p) => !p.missing_since && p.git && p.git.dirty);
+  const dirty = dirtyAll.filter((p) => !shown.has(p.id)).sort((a, b) => lastAt(b) - lastAt(a)).slice(0, 4);
+  return { waiting, working, open, cont, dirty, dirtyTotal: dirtyAll.length };
+}
+
+// A chip's text after the name (§23.3): only the timed part of the label — "background task · 3 h";
+// plain "Working" and an open session of unknown state have none.
+function chipText(live, now) {
+  if (!live || live.state !== "working_background") return null;
+  const t = elapsedText(live.working_background_since, now);
+  return t ? `background task · ${t}` : "background task";
+}
+
+// "since 16:00" on a Waiting for me row: when the shown state began (the earliest entry for a timed
+// state; with one session, when it entered its state). null when not known (several sessions waiting).
+function sinceText(live) {
+  const t = live ? liveSince(live) : null;
+  return t === null ? null : `since ${clockHM(t)}`;
 }
 
 // The open sessions of a project the panel's listing does not hold (stop 3 review): "1 more open session".
@@ -1007,6 +1059,7 @@ if (typeof module !== "undefined") {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, staleLiveLabel, startedText, moreOpenText,
+    overviewSections, chipText, sinceText, elapsedText, URGENT,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
     plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
@@ -1393,11 +1446,13 @@ function startApp() {
     return r.status === 204 ? null : r.json();
   }
 
-  async function loadAll() {
+  // The Overview reads the plain list (present, not hidden, by last activity), whatever Projects shows.
+  const OVERVIEW_QUERY = { ...DEFAULT_QUERY };
+  async function loadAll(query) {
     const all = [];
     let cursor = null;
     do {
-      const got = await api(`/projects?${buildQuery(state, PAGE_LIMIT, cursor, priv())}`);
+      const got = await api(`/projects?${buildQuery(query, PAGE_LIMIT, cursor, priv())}`);
       all.push(...got.items);
       cursor = got.next_cursor;
     } while (cursor);
@@ -1450,7 +1505,7 @@ function startApp() {
   // ---- actions on a project (§23.6) -------------------------------------------------------------
   // Buttons carry `data-act` and the project's `data-id`; one delegated listener reads the project
   // from the store at click time, so an element kept across live updates never acts on stale data.
-  const actionButton = (act, p, attrs) => h("button", { type: "button", "data-act": act, "data-id": p.id, ...attrs });
+  const actionButton = (act, p, attrs, ...children) => h("button", { type: "button", "data-act": act, "data-id": p.id, ...attrs }, ...children);
 
   // Fetch the latest session's resume command and copy it (absent in privacy mode and for projects
   // without sessions). No prompt is read (§23.9 B1).
@@ -1477,6 +1532,13 @@ function startApp() {
   // Both also in the status region.
   function copyFeedback(btn, said) {
     announce(said);
+    const label = btn.querySelector(":scope > .btn-label"); // a button with an icon and a label
+    if (label) {
+      const text = label.textContent;
+      label.textContent = said;
+      setTimeout(() => { label.textContent = text; }, 2000);
+      return;
+    }
     if (btn.classList.contains("icon-btn")) {
       const tip = btn.dataset.tip;
       btn.dataset.tip = said;
@@ -1917,21 +1979,7 @@ function startApp() {
         tbody));
   }
 
-  function statsList() {
-    if (!stats) return h("ul", { class: "stats" });
-    const item = (n, label, title) => h("li", { title }, h("strong", { text: String(n) }), h("span", { class: "muted small", text: label }),
-      title ? h("span", { class: "sr-only", text: `. ${title}` }) : null);
-    const dirty = uncommittedStat(stats);
-    return h("ul", { class: "stats", "aria-label": "Summary" },
-      item(stats.total_projects, "projects"),
-      item(stats.modified_today, "active today"),
-      item(stats.modified_this_week, "this week"),
-      item(stats.inactive, "inactive"),
-      item(stats.dormant, "dormant"),
-      item(dirty.text, "with uncommitted changes", dirty.title),
-      item(stats.total_sessions, "recorded sessions in projects", RECORDED_STAT_TIP),
-      stats.missing ? item(stats.missing, "missing") : null);
-  }
+
 
   // ---- the toolbar (§23.4): search, the activity segment, Filters and Sort menus, the view toggle;
   // below it the result count, the chips of the applied filters and "Clear filters" ----------------
@@ -2094,6 +2142,11 @@ function startApp() {
       return h("section", { class: "state" }, h("h2", { text: "No projects match" }),
         h("p", { text: "Change the search or the filters to see more projects." }));
     }
+    return howFound(scanning);
+  }
+
+  // "How projects are found" (§9 States): no project at all.
+  function howFound(scanning) {
     return h("section", { class: "state", "aria-labelledby": "t" },
       h("h2", { id: "t", text: scanning ? "Looking for projects…" : "No projects found" }),
       h("p", { text: "A folder is a project when a Claude Code session was started in it (or in a folder inside its Git repository), or when it contains a file named exactly CLAUDE.md (a symlink to a file inside the folder counts)." }),
@@ -2293,7 +2346,7 @@ function startApp() {
   async function reload(opts = {}) {
     const seq = ++loadSeq;
     try {
-      const [list, st] = await Promise.all([loadAll(), api("/stats")]);
+      const [list, st] = await Promise.all([loadAll(page === "overview" ? OVERVIEW_QUERY : state), api("/stats")]);
       if (seq !== loadSeq) return; // a newer request superseded this one
       stats = st;
       liveAsOf = now();
@@ -2308,7 +2361,7 @@ function startApp() {
         pendingOrder = null;
       }
       if (page === "projects") renderContent();
-      else renderStats(); // the Overview's subtitle and the sidebar's counts
+      else renderStats(); // the Overview and the sidebar's counts
     } catch (e) {
       if (e.message === "unauthenticated" || seq !== loadSeq) return;
       showError("Could not load projects", e.message);
@@ -2327,8 +2380,14 @@ function startApp() {
     if (!p || !store.has(p.id)) return;
     store.set(p.id, p);
     liveAsOf = now();
-    if (page === "projects") renderContent();
+    renderPage();
     updateSide();
+  }
+
+  // The current page's list, re-rendered in place (Projects or the Overview).
+  function renderPage() {
+    if (page === "projects") renderContent();
+    else if (page === "overview") renderOverview();
   }
 
   async function loadStatus() {
@@ -2412,7 +2471,7 @@ function startApp() {
       link = "lost";
       updateSide();
       renderBanners();
-      if (wasLive) renderContent(); // the live labels: muted, "as of HH:MM" (§23.6)
+      if (wasLive) renderPage(); // the live labels: muted, "as of HH:MM" (§23.6)
       if (ev.code === WS_CLOSE_UNAUTHORIZED) {
         // Rotated out or revoked: an API call tells which (a 401 signs this tab out).
         try { await api("/stats"); } catch (_) { return; }
@@ -2470,7 +2529,7 @@ function startApp() {
     rotationTimer = setInterval(() => { ensureFreshToken(); }, ROTATION_CHECK_MS);
     clearInterval(liveTimer);
     // One 30 s timer (§23.6): the timed live labels, and the list's relative times (patched in place).
-    liveTimer = setInterval(() => { refreshTimedLabels(); if (page === "projects" && link !== "lost") renderContent(); }, 30 * 1000);
+    liveTimer = setInterval(() => { refreshTimedLabels(); if (link !== "lost") renderPage(); }, 30 * 1000);
   }
 
   // ---- routes (§23.2) ---------------------------------------------------------------------------
@@ -2511,20 +2570,135 @@ function startApp() {
     if (session) showRoute(parseRoute(window.location.hash) || DEFAULT_ROUTE);
   });
 
-  // The Overview (§23.3). Until its sections are built (v0.4 plan, step 8) it shows the subtitle and
-  // the summary.
+  // ---- the Overview (§23.3) --------------------------------------------------------------------
+  // A reading column: Waiting for me, Working and Also open (only with live states and something in
+  // them), Continue where you left off, Uncommitted changes. Sections and rows are keyed (§23.6); the
+  // Overview changes at once (no waiting order). Actions go through the delegated listener.
+  let ovEl = null;
+
   function showOverview() {
     page = "overview";
     ui = null;
+    ovEl = h("div", { class: "ov" });
+    pageEl.replaceChildren(ovEl);
     setHead("Overview", overviewSubtitle(stats));
     renderOverview();
     updateSide();
     reload();
   }
 
+  const secHead = (id, title, count, link) => h("div", { class: "sec-h" }, h("h2", { id, text: title }),
+    typeof count === "number" ? h("span", { class: "n", text: String(count) }) : null, h("span", { class: "spacer" }), link || null);
+  const sideLink = (text, key) => h("button", { type: "button", class: "link small", text, onclick: () => goTo(key) });
+
+  // A button-styled action with an icon; its label is a span, so copy feedback can replace it.
+  const iconAction = (act, p, cls, glyph, label, attrs = {}) => actionButton(act, p, { class: cls, ...attrs }, icon(glyph), h("span", { class: "btn-label", text: label }));
+  const SECOND_COPY = "If this project's open session is its latest one, resuming it starts a second copy.";
+
+  function attentionRow(p) {
+    const urgent = URGENT.has(p.live.state);
+    const note = `second-copy-${p.id}`;
+    return h("div", { class: `attn-row ${urgent ? "urgent" : "waiting"}` },
+      h("span", { class: "cell-text name", "data-fit": "", "data-tip": p.name, text: p.name }),
+      liveEl(p.live),
+      h("span", { class: "what faint", text: sinceText(p.live) || "" }),
+      h("span", { class: "acts" },
+        actionButton("details", p, { class: `btn${urgent ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" }),
+        priv() || !p.sessions || !p.sessions.count ? null
+          : iconAction("copy-resume", p, "btn", "copy", "Copy resume", { "aria-label": `Copy the resume command of ${p.name}`, "aria-describedby": note, "data-tip": SECOND_COPY }),
+        h("span", { id: note, hidden: true, text: SECOND_COPY })));
+  }
+
+  function chip(p) {
+    const stale = link === "lost" && typeof liveAsOf === "number";
+    const d = liveDescriptor(p.live, now(), stale ? liveAsOf : null);
+    const extra = stale ? `as of ${clockHM(liveAsOf)}` : chipText(p.live, now());
+    return actionButton("details", p, { class: "chip", "aria-label": `${p.name}: ${d.label}. Details`, "data-tip": d.title },
+      h("span", { class: d.cls }, h("span", { class: "live-dot", "aria-hidden": "true" })),
+      h("span", { text: p.name }), extra ? h("span", { class: "muted", text: `· ${extra}` }) : null);
+  }
+
+  function gitBrief(git) {
+    const c = gitCell(git, true);
+    return h("span", { class: "git stack", "data-tip": c.tip },
+      c.branch ? h("span", { class: "branch", text: c.branch }) : null,
+      h("span", { class: "toks" }, ...c.tokens.map((t) => h("span", { class: `tok ${t.cls}`, text: t.text, "aria-label": t.label || null }))));
+  }
+
+  function continueRow(p) {
+    const s = latestSessionCell(p.sessions, now());
+    const f = sessionFacts(p.sessions, now());
+    return h("li", { class: "cont-row" },
+      h("div", { class: "who" }, h("span", { class: "cell-text name", "data-fit": "", "data-tip": p.name, text: p.name }), pathEl(p, "span", "path cell-path")),
+      h("div", { class: "story" }, h("span", { class: `cell-text ${s.title ? "session-title" : "faint"}`, "data-fit": "", "data-tip": s.tip, text: s.text }),
+        h("span", { class: "when", "data-tip": RECORDED_TIP, text: `Last session ${f.when} · ${p.sessions.count} recorded` })),
+      gitBrief(p.git),
+      h("span", { class: "acts" },
+        priv() ? null : iconAction("copy-resume", p, "btn", "copy", "Copy resume", { "aria-label": `Copy the resume command of ${p.name}` }),
+        actionButton("details", p, { class: "icon-btn", "aria-label": `Details of ${p.name}`, "data-tip": "Details", text: "›" })));
+  }
+
+  function dirtyTile(p) {
+    const a = lastActivityCell(p.activity, p.sessions, now());
+    return actionButton("details", p, { class: "dirty-tile", "aria-label": `${p.name}: uncommitted changes. Details` },
+      h("span", { class: "tile-1" }, h("b", { class: "cell-text", text: p.name }), h("span", { class: "faint", text: ` · ${a.text}` }),
+        p.activity && p.activity.status === "dormant" ? h("span", { class: "tag", text: "dormant" }) : null),
+      gitBrief(p.git));
+  }
+
+  // The subtitle's three statistics keep §9's tooltips, also as screen-reader text (§23.10).
+  function overviewSub() {
+    if (!stats) return [];
+    const dirty = uncommittedStat(stats);
+    const part = (text, tip) => (tip ? h("span", { "data-tip": tip }, text, h("span", { class: "sr-only", text: ` (${tip})` })) : h("span", { text }));
+    return [part(plural(stats.total_projects, "project")), " · ", part(`${dirty.text} with uncommitted changes`, dirty.title),
+      " · ", part(`${recordedCount(stats.total_sessions)} in projects`, RECORDED_STAT_TIP)];
+  }
+
   function renderOverview() {
-    if (headSub) headSub.textContent = overviewSubtitle(stats);
-    pageEl.replaceChildren(statsList());
+    if (headSub && page === "overview") {
+      const fresh = h("p", { class: "sub" }, ...overviewSub());
+      if (!headSub.isEqualNode(fresh)) headSub.replaceChildren(...fresh.childNodes);
+    }
+    if (page !== "overview" || !ovEl) return;
+    const list = listed();
+    if (list.length === 0 && stats) {
+      ovEl.replaceChildren(howFound(status && status.phase === "scanning"));
+      return;
+    }
+    if (ovEl.firstElementChild && ovEl.firstElementChild.classList.contains("state")) ovEl.replaceChildren();
+    const o = overviewSections(list, liveAvailable());
+    const blocks = [];
+    if (o.waiting.length) {
+      blocks.push({ key: "waiting", build: () => h("section", { class: "ov-sec", "aria-labelledby": "ov-waiting" },
+        secHead("ov-waiting", "Waiting for me", o.waiting.length),
+        keyedBox("div", "attn", o.waiting, attentionRow)) });
+    }
+    if (o.working.length || o.open.length) {
+      blocks.push({ key: "work", build: () => h("section", { class: "ov-sec work", "aria-label": "Working and other open sessions" },
+        o.working.length ? h("div", { class: "working-line" }, h("span", { class: "lead", text: "Working" }), keyedBox("span", "chips", o.working, chip)) : null,
+        o.open.length ? h("div", { class: "working-line" }, h("span", { class: "lead", text: "Also open" }), keyedBox("span", "chips", o.open, chip)) : null) });
+    }
+    if (o.cont.length) {
+      blocks.push({ key: "cont", build: () => h("section", { class: "ov-sec", "aria-labelledby": "ov-cont" },
+        secHead("ov-cont", "Continue where you left off", null, sideLink("All projects", "projects")),
+        keyedBox("ul", "cont", o.cont, continueRow)) });
+    }
+    if (o.dirtyTotal) {
+      blocks.push({ key: "dirty", build: () => h("section", { class: "ov-sec", "aria-labelledby": "ov-dirty" },
+        secHead("ov-dirty", "Uncommitted changes", o.dirtyTotal, sideLink(`Show all ${o.dirtyTotal}`, "uncommitted")),
+        o.dirty.length ? keyedBox("div", "dirty-list", o.dirty, dirtyTile)
+          : h("p", { class: "muted small", text: "Every project with uncommitted changes is shown above." })) });
+    }
+    reconcile(ovEl, blocks);
+    fitPaths(ovEl);
+    fitFocus(ovEl);
+    if (tipFor && !document.contains(tipFor)) hideTip(0);
+  }
+
+  // A container whose children are keyed by project id (morph then matches them by key).
+  function keyedBox(tag, cls, items, build) {
+    return h(tag, { class: cls }, ...items.map((p) => { const el = build(p); el.dataset.key = p.id; return el; }));
   }
 
   async function setIgnored(p, ignored) {
