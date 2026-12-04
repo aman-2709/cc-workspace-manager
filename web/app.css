@@ -413,8 +413,12 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .panel-h h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .panel .full-path { margin: 2px 0 0; font-size: var(--t-xs); overflow-wrap: anywhere; }
 .panel .close { font-size: var(--t-lg); line-height: 1; }
+/* Section headings in the text colour, a step above the body; "Right now" and "Resume" lead as raised blocks, the
+   other sections follow under a rule (polish round, 2026-12-04). */
 .psec { display: grid; gap: var(--s2); }
-.psec h3 { margin: 0; font-size: var(--t-sm); font-weight: 650; color: var(--muted); }
+.psec h3 { margin: 0; font-size: var(--t-md); font-weight: 650; color: var(--fg); }
+.psec.lead { padding: var(--s3) var(--s4) var(--s4); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-panel); }
+.psec:not(.lead) { padding-top: var(--s4); border-top: 1px solid var(--line); }
 .kv { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 6px var(--s3); margin: 0; font-size: var(--t-sm); }
 .kv .field { display: contents; }
 .kv dt { color: var(--muted); }

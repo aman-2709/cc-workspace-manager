@@ -2937,6 +2937,8 @@ function startApp() {
   const when = (t) => (typeof t === "number" ? stamp(t) : "unknown");
   const field = (label, value) => h("div", { class: "field" }, h("dt", { text: label }), h("dd", {}, value));
   const psection = (title, ...body) => h("section", { class: "psec", "data-key": title }, h("h3", { text: title }), ...body);
+  // "Right now" and "Resume" lead the panel (polish round, 2026-12-04): a raised block each; the others follow plain.
+  const leadSection = (title, ...body) => { const el = psection(title, ...body); el.classList.add("lead"); return el; };
 
   // The panel's state: the project, its detail and sessions as last loaded, the prompts once asked
   // for (`prompts`: the sessions listing with `prompts=1`, for the latest session), and where focus
@@ -3009,7 +3011,7 @@ function startApp() {
     if (r.via_continuation) parts.push(h("p", { class: "small", text: `This session was continued in a later one; the command resumes that session (${r.session_id}).` }));
     if (r.continuation_cwd) parts.push(h("p", { class: "small" }, "The continuation not offered was started in ", h("bdi", { class: "path", text: r.continuation_cwd }), "."));
     if (r.warnings && r.warnings.length) parts.push(h("ul", { class: "warnings" }, ...r.warnings.map((w) => h("li", { text: resumeWarningText(w) }))));
-    return psection("Resume", ...parts);
+    return leadSection("Resume", ...parts);
   }
 
   // Right now (§23.5): the project's state, its counts and where it comes from; one line per open
@@ -3022,7 +3024,7 @@ function startApp() {
     if (PROVENANCE[d.live.provenance]) notes.push(PROVENANCE[d.live.provenance]);
     if (d.live.state === "needs_approval" && d.live.provenance === "hook") notes.push(APPROVAL_NOTE);
     const unlisted = Math.max(0, (d.live.sessions || 0) - open.length);
-    return psection("Right now",
+    return leadSection("Right now",
       h("p", { class: "now-label" }, liveEl(d.live)),
       h("p", { class: "note", text: notes.join(". ") }),
       open.length ? h("ul", { class: "open-sessions" }, ...open.map((x) => h("li", {},

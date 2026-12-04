@@ -1616,3 +1616,14 @@ test("the activity segment: nothing pressed under a sidebar item's filter; All t
   assert.strictEqual(withActivity({ ...base, q: "api", sort: "name" }, "all").sort, "name", "sort and search stay");
   assert.strictEqual(withActivity({ ...base, q: "api", sort: "name" }, "all").q, "api");
 });
+
+test("details panel: stronger section headings; Right now and Resume lead as raised blocks", () => {
+  const css = polishCss();
+  assert.match(css, /^\.psec h3 \{ margin: 0; font-size: var\(--t-md\); font-weight: 650; color: var\(--fg\); \}/m, "headings a step above the body, not muted");
+  assert.match(css, /^\.psec\.lead \{[^}]*background: var\(--raised\);[^}]*border: 1px solid var\(--line\);/m);
+  assert.match(css, /^\.psec:not\(\.lead\) \{[^}]*border-top: 1px solid var\(--line\);/m, "the other sections under a rule");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /return leadSection\("Right now",/);
+  assert.match(js, /return leadSection\("Resume", \.\.\.parts\);/);
+  for (const t of ["Latest session", "Git", "Project"]) assert.match(js, new RegExp(`psection\\("${t}",`), `${t} stays plain`);
+});
