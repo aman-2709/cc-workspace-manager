@@ -2684,3 +2684,28 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   closes the palette before the panel, a filter from the palette (its chip), `g o`, `g u`, `/` (Projects, search
   focused), "g" and "o" typed into the search box type, `?`, the switch off (g o and / do nothing, remembered, no
   hint; Ctrl K works) and back on from Settings, Jump to…, no copies in privacy mode.
+
+### Step 11 as built (2026-12-03): validation, docs, version 0.4.0
+- **Found and fixed by the validation run:** a long name or path ran out of its table cell without an ellipsis or a
+  focus stop (an inner grid's track grew to its text; every inner grid that holds cut text has
+  `grid-template-columns: minmax(0, 1fr)` now); Tab walked every row's controls before reaching the list's current
+  row — rows are now a roving tab stop: only the current row's controls are in the Tab order (`row`, `fitFocus`;
+  the `focusin` of a row re-renders so the order follows).
+- **Playwright (§23.11; `scratch/v0.4-design/e2e.js`, 31 scenarios):** 0 (`empty-home`), 21, 109 and 509 projects
+  (`scale-100`, `scale-500`: pagination at 100, the timings in docs/benchmarks.md); every live state from registry
+  files; the registry absent and unreadable; hooks only; privacy (no path, title, prompt or command in the text, any
+  attribute, localStorage or the palette, on the Overview, the table, the cards and the open panel); disconnect and
+  reconnect; long strings; 900–3,440 px; keyboard only (Tab into the list, Enter, Esc back); reduced motion (no
+  pulse); 200 % text (no sideways scroll); focus never under the sticky header; sign-in by `#bt=`, Sign out, a
+  revoked token (the tab signs itself out); the selection and the panel across live updates; the CSP header byte
+  for byte; no request outside the page's origin in any scenario; §23.10 walked (`carried-over`: the ⋯ menu by
+  keyboard, Hide / Show hidden / Unhide, Forget in two steps for a missing project, "Nothing changed.", Clear
+  session index arming first). Not run: token rotation (it needs the clock past `rotate_after`), screen readers.
+- **Benchmarks:** `scripts/bench.py` for v0.4.0 and v0.3.0 release builds on this host, and the ignore scenario
+  twice more each: no regression beyond noise (docs/benchmarks.md "v0.4.0").
+- **Images:** `scratch/v0.4-design/shots.js` serves one synthetic environment with the v0.3.0 daemon, then this
+  build's, for the before/after screenshots of stop 4; then `docs/images/overview-dark.png` (new), `table-dark.png`,
+  `detail-dark.png` (the panel), `cards-dark.png` and `demo.gif` (six frames, one palette, PIL) from it. README
+  shows Overview, table, details and cards with new alt texts.
+- **Version 0.4.0**, CHANGELOG 0.4.0. The install instructions and the README's status line still name v0.3.0, the
+  published release (they change after the v0.4.0 release, as for v0.3.0).

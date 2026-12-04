@@ -211,7 +211,7 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .card .head { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
 .card h3 { flex: 1; min-width: 0; margin: 0; font-size: var(--t-md); font-weight: 600; }
 .card .path { font-size: var(--t-xs); }
-.card .body { display: grid; gap: 4px; min-width: 0; margin-top: var(--s1); padding-top: var(--s2); border-top: 1px solid var(--line); font-size: var(--t-sm); }
+.card .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; margin-top: var(--s1); padding-top: var(--s2); border-top: 1px solid var(--line); font-size: var(--t-sm); }
 .card .foot { margin-top: auto; padding-top: var(--s2); display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .card .foot .tags { min-width: 0; overflow: hidden; }
 .btn.ghost { background: none; border-color: transparent; color: var(--accent); }
@@ -242,7 +242,9 @@ table.pt { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 .pt tbody tr:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pt tr.group th { height: 30px; padding: 0 var(--s3); background: var(--bg); color: var(--muted); font-size: var(--t-xs); font-weight: 600; text-align: left; border-bottom: 1px solid var(--line); }
 .cell-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pt .nm { display: grid; gap: 1px; min-width: 0; }
+/* minmax(0, 1fr): a grid track would otherwise grow to its text, so a long name or path ran out of the cell (clipped
+   by it, without the ellipsis or a focus stop). The same for every inner grid that holds text cut short. */
+.pt .nm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0; }
 .pt .nm-1 { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .pt .nm-text { font-weight: 600; color: var(--fg); }
 .pt .nm-2 { display: block; font-size: var(--t-xs); }
@@ -335,7 +337,7 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .attn-row { display: grid; grid-template-columns: minmax(0, 12rem) minmax(0, 16rem) minmax(0, 1fr) auto; align-items: center; gap: var(--s4); padding: var(--s3) var(--s4); background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--live-waiting); border-radius: var(--r-panel); }
 .attn-row.urgent { border-left-color: var(--live-approval); }
 .attn-row .name { font-weight: 600; }
-.attn-row .who { display: grid; gap: 1px; min-width: 0; }
+.attn-row .who { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0; }
 .attn-row .live { min-width: 0; max-width: 100%; }
 .attn-row .live-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .acts { display: flex; align-items: center; gap: var(--s2); }
@@ -349,11 +351,11 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .cont-row { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) minmax(0, 15rem) auto; gap: var(--s4); align-items: center; padding: var(--s3) var(--s4); border-top: 1px solid var(--line); }
 .cont-row:first-child { border-top: none; }
 .cont-row:hover { background: var(--hover); }
-.cont-row .who, .cont-row .story { display: grid; gap: 2px; min-width: 0; }
+.cont-row .who, .cont-row .story { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 .cont-row .name { font-weight: 600; }
 .cell-path { display: block; font-size: var(--t-xs); }
 .cont-row .when { color: var(--muted); font-size: var(--t-xs); }
-.git.stack { display: grid; gap: 2px; min-width: 0; font-size: var(--t-sm); }
+.git.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; font-size: var(--t-sm); }
 .git.stack .branch { font-family: var(--mono); font-size: var(--t-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git.stack .toks { display: flex; flex-wrap: wrap; gap: var(--s2); }
 /* Uncommitted changes: tiles that open the details. */

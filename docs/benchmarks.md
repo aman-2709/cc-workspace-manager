@@ -246,6 +246,42 @@ every rewritten file gets the full check. That test gave 1.2–2.7 % over the bu
 same load): the host's load, not the code. (An earlier version of this table, measured the same morning, said
 0.12 % / 0.17 % idle; whether its 8 projects were all watched then was not checked.)
 
+### v0.4.0: the redesign, against v0.3.0 on this host (2026-12-03)
+
+v0.4.0 changes the dashboard and two API details (prompts on request; whether a project's latest session is the
+open one, one more column in the project query). Both release builds (v0.3.0 from `git archive v0.3.0`) ran
+`scripts/bench.py` with the defaults, one after the other, nothing else running; then the ignore scenario twice
+more each, alternating, because its first numbers differed.
+
+| | v0.3.0 | v0.4.0 |
+|---|---|---|
+| 500 projects: first scan / CPU quiet after start | 0.36 s / 1.87 s | 0.46 s / 1.97 s |
+| RSS after start | 22.5 MiB | 22.4 MiB |
+| idle CPU over 600 s | 0.08 s (0.013 %) | 0.11 s (0.018 %) |
+| burst of 10,000 files: settled after / CPU | 2.93 s / 2.0 s | 2.91 s / 1.83 s |
+| watch exhaustion: a reconciliation | 0.3 s | 0.2 s |
+| ~506 MiB of sessions: indexed / CPU / peak RSS | 0.66 s / 0.50 s / 15.6 MiB | 0.66 s / 0.56 s / 15.9 MiB |
+| ignore rules at their limits: first scan (three runs) | 7.78, 7.68, 7.88 s | 9.89, 8.17, 7.58 s |
+| ignore: RSS after ten polled scans | 434.3 MiB | 434.0 MiB |
+| registry, 32 processes: idle CPU over 60 s | 0.03 s | 0.06 s |
+| registry: file change to API, median / p95 | 109.0 / 116.4 ms | 110.1 / 114.0 ms |
+| registry: every file rewritten each second, CPU | 2.01 % | 1.94 % |
+
+No regression beyond run-to-run noise: the code the ignore scenario exercises is unchanged, and v0.4.0's
+three runs spread around v0.3.0's (7.58–9.89 s against 7.68–7.88 s); the idle differences are 0.03 s.
+
+**The frontend** (v0.4.0; Playwright's Chromium against a debug-build daemon in `ccwm-synth`, 1,280 × 800):
+
+| | 109 projects | 509 projects |
+|---|---|---|
+| page load to the table's rows | 176 ms | 175 ms |
+| a live update of one project (a file changed): long tasks, the longest | 3–4, 87–103 ms | 3, 85–113 ms |
+| Projects to the Overview | 81–86 ms | 71–74 ms |
+
+Two runs each (the second during the full Playwright run). The table shows 100 rows a page; the store holds every
+project (`loadAll`), so a live update re-renders one page's rows in place (`morph`); the longest task stayed under
+115 ms.
+
 ## Reproducing
 
 ```bash

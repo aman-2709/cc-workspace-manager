@@ -1571,6 +1571,8 @@ function startApp() {
   // tooltip is reachable without a pointer (§23.4); text that fits does not add a tab stop.
   function fitFocus(root) {
     for (const el of root.querySelectorAll("[data-fit]")) {
+      // In a table row that is not the current one, out of the Tab order like the row's other controls.
+      if (el.closest('tr[data-key][tabindex="-1"]')) { el.setAttribute("tabindex", "-1"); continue; }
       const inner = el.querySelector(":scope > .live-label"); // a live label is cut inside the indicator
       const box = inner || el;
       const cut = el.dataset.path ? el.firstChild.textContent !== el.dataset.path : box.scrollWidth > box.clientWidth + 1;
@@ -2006,9 +2008,15 @@ function startApp() {
       "data-tip": note ? `Copy the resume command. ${note}` : "Copy the resume command" }, icon("copy"));
   }
 
+  // One row is current (roving tabindex): Tab enters the table there and goes through that row's controls,
+  // then leaves; ↑/↓ change the current row. The other rows' controls are out of the Tab order (still
+  // reachable: move to the row, then Tab), so a long table is not hundreds of tab stops.
   function row(p, cols, focusKey) {
-    return h("tr", { tabindex: p.id === focusKey ? "0" : "-1", "aria-selected": selectedId === p.id ? "true" : null,
+    const current = p.id === focusKey;
+    const tr = h("tr", { tabindex: current ? "0" : "-1", "aria-selected": selectedId === p.id ? "true" : null,
       "data-missing": p.missing_since ? "true" : null }, ...cols.map((c) => CELL[c](p)));
+    if (!current) for (const el of tr.querySelectorAll('button, [tabindex="0"]')) el.setAttribute("tabindex", "-1");
+    return tr;
   }
 
   // The header row; morphed on every render, so the sort shown follows the state (its buttons read
@@ -2030,10 +2038,10 @@ function startApp() {
     });
     tbody.addEventListener("focusin", (ev) => {
       const tr = ev.target.closest("tr[data-key]");
-      if (!tr || tr.classList.contains("group")) return;
+      if (!tr || tr.classList.contains("group") || tr.dataset.key === rowFocusKey) return;
       rowFocusKey = tr.dataset.key;
-      for (const r of tbody.querySelectorAll('tr[tabindex="0"]')) if (r !== tr) r.setAttribute("tabindex", "-1");
-      tr.setAttribute("tabindex", "0");
+      // The rows' Tab order follows (morph keeps the focused element).
+      queueMicrotask(() => renderContent());
     });
     tbody.addEventListener("keydown", (ev) => {
       const tr = ev.target;

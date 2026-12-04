@@ -3,6 +3,74 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-12-03
+
+A redesigned dashboard (REQUIREMENTS.md §23): it opens on an Overview of what needs you and where you left off,
+Projects is a table that fits the window, and a project's details open beside the list instead of over it. The
+backend changes only where the dashboard needs it: prompts are read only when asked for, and a project says
+whether its latest session is the open one. Tested on the same environment as 0.3.0 (Linux x86_64, Ubuntu 24.04,
+systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer checks it on real data.
+
+### Added
+- **The Overview** is the start page: **Waiting for me** (needs approval, needs your answer, then waiting for input,
+  each with "since HH:MM", Details and Copy resume), **Working** and **Also open** as chips, **Continue where you
+  left off** (up to six projects with their latest session's title), **Uncommitted changes** (up to four, "Show all
+  N"). The live sections show only while ccwm has live states.
+- **A sidebar** with Overview, Projects, Waiting for me, Uncommitted, Missing and Settings and their counts, folding
+  to an icon rail (below 1,200 px, or by choice); at its foot what the daemon reports — the connection, the last
+  scan, the sandbox in the daemon's own words, where live states come from (with **Why?** when they are degraded),
+  the version — and Theme (Dark, Light, System), Privacy, Scan now and Sign out. Each page has its own address
+  (`#/overview`, `#/projects`, `#/projects?live=waiting`, `#/settings`): Back, Forward and reload keep it.
+- **The details panel**, beside the list (over it on a narrow window): Right now (each open session with its title
+  and when it started), Resume (with "resuming starts a second copy" when the session is open), Latest session,
+  Git, Project, and Copy path. **Show last prompt** reads the prompt only when you ask.
+- **The command palette** (Ctrl K / ⌘K, or **Jump to…**): pages, filters, a project's details, copying its resume
+  command or path; it searches what the page has loaded and sends nothing. **Keyboard shortcuts**: `/`, `g o`,
+  `g p`, `g u`, `?`, and in the table ↑ ↓ (j k), Enter and `c`; a switch (Settings, or the `?` list) turns the
+  single-key ones off.
+- **API:** `GET /projects/{id}/sessions?prompts=0|1` and `sessions.latest.live` on projects (below).
+
+### Changed
+- **Projects is a table by default** (`ui.default_view` now defaults to `table`; an explicit `cards` in
+  `config.toml`, or a browser that chose cards, keeps them). The table never scrolls sideways: the columns it
+  shows depend on the window and on the details panel. Columns: Project (the name over its path), Claude, Last
+  activity (an estimated time says "estimated" under it), Git ("clean" or "N changed"; the counts per kind on a
+  wide window), Latest session. Open sessions come first under "Open sessions · N".
+- **The toolbar**: search; All · Today · This week · Inactive · Dormant with their counts; **Filters** and **Sort**
+  menus; applied filters as removable chips with "Clear filters".
+- **Cards** are flat: name and last activity, the session's state, the path, the Git line, the session line, and
+  Details first while a session is open.
+- **Prompts are read only on request.** `GET /projects/{id}/sessions` takes `prompts=0|1`, **default `0`**:
+  without `prompts=1` no session file is opened and nothing is cached; `last_prompt` (and `first_prompt`) say
+  `not_requested`. Copying a resume command reads no session file any more.
+- **Live updates change the page in place**: focus, hover, open menus, the selection and the open panel survive. A
+  new order waits while the pointer or keyboard focus is in the list ("Order updated · Apply"). While disconnected,
+  live states are muted and read "as of HH:MM"; they come back from the daemon on reconnect.
+- **One notice at a time** above the page (disconnected, then monitoring degraded, then the Git notice), in a space
+  that keeps its height; "disconnected" shows at once, the others wait while you work in the list.
+- Tooltips (times, live states, cut-off text) use one shared tooltip that keyboard focus shows too; text cut with
+  "…" can be focused for it.
+
+### API
+- `GET /projects/{id}/sessions`: `prompts=0|1` (default `0`); another value is a 400; privacy mode still hides the
+  prompts whatever the flag.
+- Projects: `sessions.latest.live` — the latest recorded session's state (`state`, `since`, `provenance`) when it
+  is open, else `null`; the same in privacy mode; never a session id or pid.
+
+### Fixed
+- The sign-in opened the WebSocket twice; the browser's icon request got a 404; screen-reader text in the table
+  widened the page where the table scrolled.
+
+### Upgrading and going back
+- **No database change.** 0.3.0 opens a database that 0.4.0 has used.
+- A browser that has never chosen a view now gets the table (the new default).
+- Scripts that read prompts from `GET /projects/{id}/sessions` must add `prompts=1`.
+
+### Not run
+- CI, a release build of the archive, the release workflow, and the check on the maintainer's real data — the
+  maintainer's steps. Screen readers were not run; the accessibility checks are what a browser can verify
+  (`docs/design/v0.4/`, ARCHITECTURE.md §17).
+
 ## [0.3.0] — 2026-12-02
 
 The live session indicator reads Claude Code's own session registry first (REQUIREMENTS.md §22): it needs no

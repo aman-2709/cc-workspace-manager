@@ -1480,3 +1480,9 @@ test("the palette: pages, filters and project actions from loaded data; privacy 
   assert.deepStrictEqual(paletteMatch("zzz", items), []);
   assert.strictEqual(paletteMatch("a", items, 3).length, 3, "limited");
 });
+
+test("the table is one tab stop plus the current row's controls (roving tabindex)", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /if \(!current\) for \(const el of tr\.querySelectorAll\('button, \[tabindex="0"\]'\)\) el\.setAttribute\("tabindex", "-1"\);/);
+  assert.match(js, /if \(el\.closest\('tr\[data-key\]\[tabindex="-1"\]'\)\) \{ el\.setAttribute\("tabindex", "-1"\); continue; \}/, "cut text too");
+});
