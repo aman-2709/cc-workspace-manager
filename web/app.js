@@ -1479,7 +1479,7 @@ function startApp() {
     const t = changeTime(activity, now());
     if (!t) return h("span", { text: "Last change unknown" });
     return h("time", {
-      datetime: new Date(activity.at * 1000).toISOString(), title: t.title, tabindex: "0",
+      datetime: new Date(activity.at * 1000).toISOString(), "data-tip": t.title, tabindex: "0",
       "aria-label": `Last change ${t.exact}, ${t.estimated ? ESTIMATED_NOTE.toLowerCase() : "observed"}`, text: t.text,
     });
   }
@@ -1503,7 +1503,9 @@ function startApp() {
   // tooltip is reachable without a pointer (§23.4); text that fits does not add a tab stop.
   function fitFocus(root) {
     for (const el of root.querySelectorAll("[data-fit]")) {
-      const cut = el.dataset.path ? el.firstChild.textContent !== el.dataset.path : el.scrollWidth > el.clientWidth + 1;
+      const inner = el.querySelector(":scope > .live-label"); // a live label is cut inside the indicator
+      const box = inner || el;
+      const cut = el.dataset.path ? el.firstChild.textContent !== el.dataset.path : box.scrollWidth > box.clientWidth + 1;
       if (cut) el.setAttribute("tabindex", "0"); else el.removeAttribute("tabindex");
     }
   }
@@ -1708,12 +1710,13 @@ function startApp() {
 
   // The badge ("Today") and its hidden description, as two nodes to spread into a parent. Ids are
   // derived from the place and the project, so an updated element keeps pointing at its own.
-  function activityBadge(p, cls, place) {
+  // `text`: what the badge shows (cards: the last activity's time; else the bucket, "Today").
+  function activityBadge(p, cls, place, text) {
     const status = p.activity.status;
-    const lines = activityTip(p.activity, p.sessions, now());
+    const lines = [...activityTip(p.activity, p.sessions, now()), `Activity: ${STATUS_LABEL[status] || status}`];
     const id = `tip-${place}-${p.id}`;
     const badge = h("button", { type: "button", class: `${cls} has-tip`, "aria-describedby": id, "data-tip": lines.join("\n"),
-      text: STATUS_LABEL[status] || status });
+      text: text || STATUS_LABEL[status] || status });
     return [badge, h("span", { id, hidden: true, text: lines.join(". ") })];
   }
   let openMenu = null;
@@ -1796,7 +1799,9 @@ function startApp() {
     const stale = link === "lost" && typeof liveAsOf === "number";
     const d = liveDescriptor(live, now(), stale ? liveAsOf : null);
     if (!d) return null;
-    const el = h("span", { class: d.cls, title: d.title },
+    // The whole state in the shared tooltip (hover; keyboard focus while the label is cut short) and,
+    // after the label, for screen readers.
+    const el = h("span", { class: d.cls, "data-tip": d.title, "data-fit": "" },
       h("span", { class: "live-dot", "aria-hidden": "true" }),
       h("span", { class: "live-label", text: d.label }),
       h("span", { class: "sr-only", text: `. ${d.title}` }));
@@ -1827,7 +1832,7 @@ function startApp() {
   // (quotation marks, italics, named for screen readers and in the tooltip), so it cannot be read
   // as the state of the project.
   function titledLine(tag, cls, tip, title, rest) {
-    const line = h(tag, { class: cls, title: tip });
+    const line = h(tag, { class: cls, "data-tip": tip });
     if (!title) {
       line.textContent = rest;
       return line;
@@ -1839,47 +1844,37 @@ function startApp() {
     return line;
   }
 
-  // The session line of a table row (the tooltip: the whole line, then what "recorded" means).
-  function sessionLine(p, tag, cls) {
-    const { title, rest } = sessionParts(p.sessions, now());
-    const tip = p.sessions && p.sessions.count ? `${sessionSummary(p.sessions, now())}\n${RECORDED_TIP}` : sessionSummary(p.sessions, now());
-    return titledLine(tag, cls, tip, title, rest);
-  }
 
-  // A labeled section of a card ("Files", "Git", "Claude"): two lines at most, and room for two
-  // always, so the sections of neighbouring cards line up.
-  function section(label, ...lines) {
-    return h("section", { class: "sec" }, h("h4", { class: "sec-label", text: label }), ...lines);
-  }
 
+  // A card (§23.4, the secondary view): no nested boxes, no section labels. The head (name, last
+  // activity), the live line under the name, the path, the Git line and the latest commit's subject, the
+  // session line, then the footer — Details first while a session is open — with the state tags and ⋯.
+  // The grid gives every card in a row the same height (§9).
   function card(p) {
-    const status = p.activity.status;
     const git = p.git;
     const commit = git && git.commit && git.commit.subject;
     const live = liveEl(p.live);
-    const file = p.activity.path;
     const s = cardSessionLines(p.sessions, now());
-    return h("li", { class: `card${p.missing_since ? " missing" : ""}`, "data-status": status },
+    const open = Boolean(live);
+    const details = actionButton("details", p, { class: `btn${open ? "" : " ghost"}`, "aria-label": `Details of ${p.name}`, text: "Details" });
+    const note = secondCopyNote(p);
+    const copy = priv() || !p.sessions || !p.sessions.count ? null
+      : iconAction("copy-resume", p, "btn", "copy", "Copy resume", { "aria-label": `Copy the resume command of ${p.name}${note ? `. ${note}` : ""}`,
+        "data-tip": note || "Copy the resume command" });
+    return h("li", { class: `card${p.missing_since ? " missing" : ""}` },
       h("div", { class: "head" },
-        h("h3", { class: "line", title: p.name, text: p.name }),
-        ...activityBadge(p, "small muted activity", "c")),
-      // The session's state on a line of its own, away from the activity label ("Today").
+        h("h3", { class: "cell-text", "data-fit": "", "data-tip": p.name, text: p.name }),
+        ...activityBadge(p, "small muted activity", "c", lastActivityCell(p.activity, p.sessions, now()).text)),
       live ? h("p", { class: "line live-line" }, live) : null,
       pathEl(p),
-      h("div", { class: "secs" },
-        section("Files",
-          h("p", { class: "line" }, changeTime(p.activity, now()) ? "Changed " : null, timeEl(p.activity)),
-          file ? pathLine(file, file) : null),
-        git && git.state === "not_git"
-          ? section("Git", h("p", { class: "line muted", text: gitLine(git) }))
-          : section("Git",
-            h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, title: gitSummary(git), text: gitLine(git) }),
-            h("p", { class: "line muted", title: commit ? `Latest commit: ${commit}` : "", text: commit || "No commit recorded" })),
-        section("Claude",
-          titledLine("p", `line${s.count ? "" : " muted"}`, sessionSummary(p.sessions, now()), s.title, s.first),
-          s.count ? h("p", { class: "line muted", title: RECORDED_TIP, text: s.count }) : null)),
-      h("div", { class: "foot" }, stateTagsEl(p), copyResumeButton(p), detailsButton(p), ...moreMenu(p, "c")));
+      h("div", { class: "body" },
+        h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, "data-tip": gitSummary(git), text: gitLine(git) }),
+        git && git.state !== "not_git" ? h("p", { class: "line muted", "data-tip": commit ? `Latest commit: ${commit}` : "No commit recorded", text: commit || "No commit recorded" }) : null,
+        titledLine("p", `line${s.count ? "" : " muted"}`, sessionSummary(p.sessions, now()), s.title, s.count ? `${s.first} · ${s.count}` : s.first)),
+      h("div", { class: "foot" }, open ? details : null, copy, h("span", { class: "spacer" }), open ? null : details,
+        stateTagsEl(p), ...moreMenu(p, "c")));
   }
+
 
   // ---- the Projects table (§23.4) ----------------------------------------------------------------
   // The renderer chooses the columns (`columnSet`); each column has its header, its width class and

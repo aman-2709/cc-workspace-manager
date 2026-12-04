@@ -521,7 +521,8 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   off, Uncommitted changes; the subtitle's tooltips. **→ Review stop 3a** (added at stop 3, 2026-12-03).
 - [x] **B2 — is the latest recorded session open** (approved at stop 3a): `sessions.latest.live` (a state, no id),
   the title in Waiting for me rows only then, the definite second-copy note; a privacy-mode test.
-- [ ] **Step 9 — cards.** (Steps 9–11 then run to stop 4.)
+- [x] **Step 9 — cards:** flat, the live line, Details first while open, equal heights; content tooltips through the
+  shared popover. (Steps 9–11 run to stop 4.)
 - [ ] **Step 10 — palette and shortcuts** (with "Jump to… Ctrl K" and the Keyboard shortcuts switch, moved from step 3).
 - [ ] **Step 11 — validation and docs:** the full Playwright run, timings, `bench.py`, README and user-guide images,
   docs, CHANGELOG 0.4.0, version 0.4.0. **→ Review stop 4** (before/after screenshots).

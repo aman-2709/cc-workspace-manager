@@ -195,26 +195,21 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .path > bdi { unicode-bidi: isolate; }
 .probe { position: absolute; visibility: hidden; white-space: pre; }
 
-/* Cards */
-.cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); grid-auto-rows: 1fr; }
-.card { position: relative; display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); padding: 0.75rem 0.9rem 0.75rem 1.1rem; overflow: hidden; }
-.card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--unknown); }
-.card[data-status="today"]::before { background: var(--today); }
-.card[data-status="recent"]::before { background: var(--recent); }
-.card[data-status="inactive"]::before { background: var(--inactive); }
-.card[data-status="dormant"]::before { background: var(--dormant); }
+/* Cards (§23.4, the secondary view): flat, no nested boxes or section labels; the footer at the bottom, so every
+   card in a row has the same height (§9). */
+.cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); grid-auto-rows: 1fr; }
+.card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: var(--s4); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
+.card:hover { border-color: var(--line-strong); }
 /* Missing: a dashed border and the "Missing" tag. Not dimmed: an opacity would take its text below 4.5:1. */
 .card.missing { border-style: dashed; }
-.card h3 { margin: 0; font-size: var(--t-md); }
-.card .head { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
-.card .head h3 { flex: 1; min-width: 0; }
-.card .foot { margin-top: auto; padding-top: 0.5rem; display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
-.card .foot .tags { flex: 1; min-width: 0; overflow: hidden; }
-/* Files, Git, Claude: each a labeled box of two lines (room for two always, so the sections of
-   neighbouring cards line up). */
-.card .secs { display: grid; gap: 0.35rem; margin-top: 0.4rem; font-size: var(--t-sm); }
-.card .sec { display: grid; grid-template-rows: auto repeat(2, 1.5em); min-width: 0; background: var(--raised); border-radius: var(--r-ctl); padding: 0.25rem 0.55rem 0.3rem; }
-.card .sec-label { margin: 0; font-size: var(--t-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); line-height: 1.4; }
+.card .head { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
+.card h3 { flex: 1; min-width: 0; margin: 0; font-size: var(--t-md); font-weight: 600; }
+.card .path { font-size: var(--t-xs); }
+.card .body { display: grid; gap: 4px; min-width: 0; margin-top: var(--s1); padding-top: var(--s2); border-top: 1px solid var(--line); font-size: var(--t-sm); }
+.card .foot { margin-top: auto; padding-top: var(--s2); display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.card .foot .tags { min-width: 0; overflow: hidden; }
+.btn.ghost { background: none; border-color: transparent; color: var(--accent); }
+.btn.ghost:hover { border-color: var(--line); }
 .badges { list-style: none; display: flex; gap: 0.3rem; margin: 0; padding: 0; flex-wrap: nowrap; }
 .badge { background: var(--badge-bg); color: var(--badge-fg); border-radius: var(--r-pill); padding: 0 0.55rem; font-size: var(--t-xs); white-space: nowrap; }
 .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }

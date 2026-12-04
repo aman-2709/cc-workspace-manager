@@ -434,22 +434,20 @@ off. While you point at the list or work in it, a new order waits: "Order update
 applies once you leave the list.
 
 **Cards or table.** Switch with the two buttons at the right of the toolbar (Table, Cards); your choice is
-remembered in this browser, and Settings → "Default view" sets it for the others. A card shows the project's name, its activity
-("Today", "Recent"…), the state of an open Claude Code session on its own line (only while one is open), the
-path, and three labeled sections:
+remembered in this browser, and Settings → "Default view" sets it for the others. A card shows the project's name
+and its last activity (point at it for the activity, Today, Recent…, and both times), the state of an open Claude
+Code session on its own line (only while one is open), the path, then:
 
-- **Files**: when the project last changed, and the file. "about 2 days ago" means the time was estimated
-  from file times at a scan, not seen live (hover over it for the exact time).
-- **Git**: branch · status (for example `main · 2 modified`), then the latest commit's subject; "Not a Git
-  repository" otherwise. "status unavailable" means ccwm did not run Git status for this project (with
-  Git older than 2.41, see [Requirements](#1-requirements)); **Details** says why. While any project's
-  status is unavailable, the "with uncommitted changes" count at the top shows "—" (point at it for how
-  many).
-- **Claude**: the latest session's title and when it was last active, then the number of recorded sessions
-  ("24 recorded sessions"); "No Claude Code sessions yet" otherwise.
+- the Git line: branch · status (for example `main · 2 modified`), then the latest commit's subject; "Not a Git
+  repository" otherwise. "status unavailable" means ccwm did not run Git status for this project (with Git older
+  than 2.41, see [Requirements](#1-requirements)); **Details** says why. While any project's status is
+  unavailable, the "with uncommitted changes" count shows "—" (point at it for how many);
+- the session line: the latest session's title, when it was last active and the number of recorded sessions ("24
+  recorded sessions"); "No Claude Code sessions yet" otherwise.
 
-At the bottom: **Copy resume** (when there is a session to resume), **Details**, and **⋯** with more actions.
-How a project was found and whether it is fully watched are in **Details** ("Found from", "Watching").
+At the bottom: **Details** (first while a session is open), **Copy resume** (when there is a session to resume)
+and **⋯** with more actions. All cards in a row have the same height. How a project was found and whether it is
+fully watched are in **Details** ("Found from", "Watching").
 
 **Details.** Click a project's row (or press Enter on it, or **Details** on a card): its details open beside
 the list (over it on a window narrower than 1,200 px), and the list stays where it was. **Right now** (only while

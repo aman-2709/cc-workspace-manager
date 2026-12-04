@@ -693,9 +693,11 @@ test("the type scale: every font size is a token, and none is below 12 px", () =
   assert.deepStrictEqual(scale, { xs: 12, sm: 13, base: 14, md: 16, lg: 20 });
 });
 
-test("the card markup: labeled sections, no source or monitoring tags, the ⋯ menu as an accessible popover", () => {
+test("the card markup: no nested boxes or section labels (v0.4), no source or monitoring tags, the ⋯ menu as an accessible popover", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  for (const label of ["Files", "Git", "Claude"]) assert.match(js, new RegExp(`section\\("${label}"`), label);
+  for (const label of ["Files", "Git", "Claude"]) assert.doesNotMatch(js, new RegExp(`(?<!p)section\\("${label}"`), `${label}: no section labels on cards (§23.4; the panel's psection is not one)`);
+  const card = js.match(/  function card\(p\) \{[\s\S]*?\n  \}\n/)[0];
+  assert.match(card, /open \? details : null, copy, h\("span", \{ class: "spacer" \}\), open \? null : details/, "Details first while a session is open");
   assert.doesNotMatch(js, /text: "partly watched"|text: "polled"|"badge", text: s\b/, "no monitoring or source tags on cards");
   assert.doesNotMatch(js, /text: "≈"/, "no bare ≈ marker");
   assert.match(js, /"aria-haspopup": "menu", "aria-expanded": "false"/);
@@ -705,7 +707,7 @@ test("the card markup: labeled sections, no source or monitoring tags, the ⋯ m
   assert.match(js, /\["ignored", "Show hidden"\]/, "the Filters menu says Show hidden (the query keeps include_ignored)");
   assert.doesNotMatch(js, /Show ignored|Un-ignore|"Ignore"/, "no Ignore wording left in the page");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
-  assert.match(css, /\.card \.sec \{[^}]*grid-template-rows: auto repeat\(2, 1\.5em\)/, "room for two lines in every section");
+  assert.doesNotMatch(css, /\.card \.sec\b|text-transform: uppercase/, "no boxed or uppercase sections");
   assert.match(css, /\.cards \{[^}]*grid-auto-rows: 1fr/, "uniform card heights");
   assert.doesNotMatch(css.replace(/@keyframes[^}]*\}[^}]*\}/g, "").replace(/\.live--working \.live-dot \{[^}]*\}/, ""), /opacity:\s*0?\.\d/,
     "no dimmed text: an opacity below 1 would take it under 4.5:1 (only the working dot's pulse animates opacity)");
@@ -755,7 +757,7 @@ test("session counts say \"recorded\", never \"open\", with the tooltip explaini
   // v0.4: the statistic is in the Overview's subtitle, with its tooltip and as screen-reader text.
   assert.match(js, /part\(`\$\{recordedCount\(stats\.total_sessions\)\} in projects`, RECORDED_STAT_TIP\)/, "the Overview's statistic");
   assert.match(js, /field\("Recorded", h\("span", \{ "data-tip": RECORDED_TIP, text: recordedCount\(s\.total\) \}\)\)/, "the details panel (v0.4), with the tooltip");
-  assert.match(js, /title: RECORDED_TIP, text: s\.count/, "the card's second line has the tooltip");
+  assert.match(js, /\$\{s\.first\} · \$\{s\.count\}/, "the card's session line says recorded (its tooltip: sessionSummary)");
   assert.doesNotMatch(js, /"sessions in projects"|field\("Sessions", /, "the old wording is gone");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   assert.match(css, /\.pt \.w-live \{ width: 15rem; \}/, "the Claude column holds \"Needs approval · 3 min · 2 open\"; longer labels end in an ellipsis");
@@ -812,7 +814,7 @@ test("sorts: last activity is the default, the file change its own option; the f
 
 test("the activity badge: an underlined button, its tooltip on hover, keyboard focus and click, and described for screen readers", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  const badge = js.match(/function activityBadge\(p, cls, place\) \{[\s\S]*?\n  \}/)[0];
+  const badge = js.match(/function activityBadge\(p, cls, place, text\) \{[\s\S]*?\n  \}/)[0];
   assert.match(badge, /h\("button", \{ type: "button", class: `\$\{cls\} has-tip`, "aria-describedby": id/, "a button: focusable and announced");
   assert.match(badge, /const id = `tip-\$\{place\}-\$\{p\.id\}`/, "a stable id: an element kept by a live update keeps its description");
   // v0.4: delegated, so an element kept across live updates keeps its tooltip (§23.6).
@@ -821,7 +823,7 @@ test("the activity badge: an underlined button, its tooltip on hover, keyboard f
   assert.doesNotMatch(badge, /title:/, "no native title (keyboard focus never shows it)");
   assert.match(js, /class: "tip", popover: "manual", "aria-hidden": "true"/, "the visible tooltip is not read twice");
   assert.match(js, /ev\.key === "Escape" && tipFor/, "Escape hides it");
-  assert.match(js, /\.\.\.activityBadge\(p, "small muted activity", "c"\)/, "on cards");
+  assert.match(js, /\.\.\.activityBadge\(p, "small muted activity", "c", lastActivityCell\(/, "on cards (v0.4: the time, the bucket in the tooltip)");
   // v0.4: the table's Last activity cell carries the same tooltip, focusable (§23.4).
   assert.match(js, /h\("span", \{ class: "when has-tip", tabindex: "0", "data-tip": c\.tip \}/, "in the table");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
@@ -975,7 +977,7 @@ test("a long live label ends in an ellipsis in the table cell and on cards, the 
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /h\("p", \{ class: "line live-line" \}, live\)/, "the card's live line has the class");
   assert.match(js, /h\("td", \{ class: "c-live" \}, liveEl\(p\.live\) \|\|/, "the table's indicator is a direct child of its cell");
-  assert.match(js, /const el = h\("span", \{ class: d\.cls, title: d\.title \}/, "the tooltip is on the indicator");
+  assert.match(js, /const el = h\("span", \{ class: d\.cls, "data-tip": d\.title, "data-fit": "" \}/, "the tooltip is on the indicator (the shared one: keyboard focus too)");
   // Whatever the label says, the tooltip says too: the state, the count, and when a timed state began.
   for (const [state, key] of [["needs_approval", "needs_approval_since"], ["needs_input", "needs_input_since"], ["working_background", "working_background_since"]]) {
     const at = 10_000;

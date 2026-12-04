@@ -2641,3 +2641,21 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   neither session id, a pid, the cwd nor a title in privacy mode in any listing or project payload; `null` after
   `SessionEnd`); node (`waitingTitle`, `secondCopyNote`, the definite wording); Playwright `overview` (alpha's open
   session is its latest: title and note; gamma's and delta's are not: neither).
+
+### Step 9 as built (2026-12-03): the cards
+- **Markup.** `card(p)` (§23.4): the head (the name, `data-fit`; the last activity as a time — `activityBadge(…,
+  text)` with `lastActivityCell`'s text, the bucket and both times in its tooltip), the live line (only with an open
+  session), the path, a body under a rule (the Git line `gitLine` with `gitSummary` in its tooltip; the latest
+  commit's subject unless not Git; the session line `titledLine` with "· N recorded sessions"), the footer
+  (Details as `.btn` first while a session is open, else `.btn.ghost` after a spacer; Copy resume with the B2 note;
+  the state tags; ⋯). No section boxes or labels (`section()` and `.card .sec` gone), no activity stripe. A flex
+  column with the footer at `margin-top: auto` in a `grid-auto-rows: 1fr` grid: equal heights in a row.
+- **Tooltips.** The last native `title`s on content (`timeEl`, `liveEl`, `titledLine`) are `data-tip`s now (the
+  shared tooltip: keyboard focus too); a live indicator is `data-fit`, focusable while its label is cut short
+  (`fitFocus` measures the label). `sessionLine` (unused since step 6) is gone.
+- **Not changed yet:** the README's card screenshot and its alt text (step 11 regenerates the images).
+- **Checked:** node — the card pins now check no section labels, Details first while open, no boxed or uppercase
+  sections, the badge's text. Playwright `cards` (two registry sessions): alpha has the live line and Details first,
+  gamma neither and Details last, no `.sec`, equal heights per row, alpha's Copy resume carries the definite note,
+  focus on a card's button survives a registry change, no sideways scroll at 900 and 1,920 px; screenshots in both
+  themes.
