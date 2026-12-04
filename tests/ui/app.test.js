@@ -1654,8 +1654,8 @@ test("a cut path's screen-reader copy never widens the page: the one-line box is
 
 test("paths are re-fitted when their list changes width (the panel opening), on Projects and the Overview", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  assert.match(js, /function refitOnResize\(root\) \{[\s\S]*?new ResizeObserver\([\s\S]*?fitPaths\(root\); fitFocus\(root\);[\s\S]*?\.observe\(root\);/);
-  assert.match(js, /refitOnResize\(content\);/, "the Projects list");
+  assert.match(js, /function refitOnResize\(root, after = \(\) => \{\}\) \{[\s\S]*?new ResizeObserver\([\s\S]*?fitPaths\(root\); fitFocus\(root\);[\s\S]*?\.observe\(root\);/);
+  assert.match(js, /refitOnResize\(content, sizeColumns\);/, "the Projects list (and its column widths, polish round 2)");
   assert.match(js, /pageEl\.replaceChildren\(ovEl\);\n    refitOnResize\(ovEl\);/, "the Overview");
   assert.strictEqual((js.match(/new ResizeObserver/g) || []).length, 1, "one place observes");
   const css = polishCss();
@@ -1728,4 +1728,42 @@ test("resizable sidebar and panel: clamped so the table fits (1,280 px with the 
   assert.match(js, /el\.addEventListener\("dblclick", \(\) => setWidth\(kind, null\)\);/, "double-click resets");
   assert.match(css, /^\.app\.rail \.resizer-side, \.app:not\(\.panel-open\) \.resizer-panel, \.app\.signed-out \.resizer \{ display: none; \}/m);
   assert.match(css, /^\.resizer:focus-visible::after \{ left: 2px; width: 4px; \}/m, "a visible focus");
+});
+
+test("table columns: Claude fits its longest label before Latest session takes the rest; Project and Git give way first", () => {
+  const { columnWidths: cw, COL_MIN: C, COL_SHARE: SH } = require("../../web/app.js");
+  const full = ["name", "live", "when", "git", "session", "acts"];
+  const beside = ["name", "live", "when", "git"];
+  const rest = (W, cols, w) => W - Object.values(w).reduce((a, b) => a + b, 0) - C.when - (cols.includes("acts") ? C.acts : 0);
+  // Wide: Claude its label, Project and Git their share, Latest session the rest.
+  let w = cw(1578, full, 324);
+  assert.deepStrictEqual(w, { name: Math.round(1578 * 0.22), git: Math.round(1578 * 0.19), live: 324 });
+  assert.ok(rest(1578, full, w) > 300);
+  // 1,280 px, panel closed (a 1,014 px table): Project and Git give way so Claude fits; Latest session keeps its minimum.
+  w = cw(1014, full, 324);
+  assert.strictEqual(w.live, 324, "the longest label fits at 1,280");
+  assert.ok(w.name >= C.name && w.git >= C.git && rest(1014, full, w) >= C.session);
+  // 1,280 px with the panel open (rail, 400 px panel: a 774 px table): Git takes the rest and keeps its minimum (its
+  // counts never clip), Project is at its minimum, and the very longest label gets what is left: 318 of 324 px.
+  w = cw(774, beside, 324);
+  assert.deepStrictEqual(w, { name: C.name, live: 774 - C.when - C.git - C.name });
+  assert.strictEqual(w.live, 318);
+  assert.ok(rest(774, beside, w) >= C.git && w.git === undefined, "Git is the remaining column here");
+  assert.strictEqual(cw(790, beside, 324).live, 324, "16 px more list (the panel one ← narrower) and it fits");
+  // Too narrow even at the minimums: only then does Claude give way, never below its own minimum.
+  w = cw(700, beside, 324);
+  assert.ok(w.live < 324 && w.live >= C.live && w.name === C.name);
+  // No open session on the page: Claude at its minimum, the rest to Latest session.
+  assert.strictEqual(cw(1014, full, 0).live, C.live);
+  // No Claude column (live states unavailable).
+  assert.strictEqual(cw(1014, ["name", "when", "git", "session", "acts"], 0).live, undefined);
+  // The shares are the CSS fallbacks (before the first measurement).
+  const css = polishCss();
+  assert.match(css, new RegExp(`\\.pt \\.w-name \\{ width: ${SH.session.name * 100}%; \\}`));
+  assert.match(css, new RegExp(`\\.pt \\.w-git \\{ width: ${SH.session.git * 100}%; \\}`));
+  assert.match(css, new RegExp(`\\.pt\\.no-session \\.w-git \\{ width: auto; \\} \\.pt\\.no-session \\.w-name \\{ width: ${SH.git.name * 100}%; \\}`));
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /    sizeColumns\(\);\n    fitPaths\(ui\.content\);/, "after every render");
+  assert.match(js, /if \(page === "projects"\) sizeColumns\(\); \/\/ "· 9 min" became "· 10 min"/, "when a timed label grows");
+  assert.match(js, /need = Math\.max\(need, \(dot \? dot\.offsetWidth : 0\) \+ gap \+ \(label \? label\.scrollWidth : 0\) \+ pad \+ 2\);/, "the label's whole text");
 });

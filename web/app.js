@@ -790,10 +790,36 @@ const PANEL_W = { def: 400, min: 340, max: 640 };
 // Each table column's minimum width (px): below it a column's text would no longer say anything. `when` and `acts`
 // are fixed (8.5rem and 4.5rem in app.css; a node test keeps them equal). The list never gets narrower than its
 // columns' minimums, so the table fits — never scrolls sideways — whatever the sidebar and the panel are dragged to.
-const COL_MIN = { name: 176, live: 144, when: 136, git: 160, session: 144, acts: 72 };
+const COL_MIN = { name: 150, live: 144, when: 136, git: 170, session: 144, acts: 72 }; // git: the branch gives way, the counts never clip
 const LIST_CHROME = 50; // main's padding (24 px each side) and the table's border
 function listMin(cols) {
   return cols.reduce((sum, c) => sum + COL_MIN[c], LIST_CHROME);
+}
+
+// The table's column widths (px) for a table `W` px wide showing `cols`, whose Claude column needs `need` px for its
+// longest label (polish round 2): Last activity and the actions keep their CSS widths; Claude gets its longest label
+// first; Project and Git keep their share (22 % and 19 %; Project 25 % when Git takes the rest) and give way, down to
+// their minimums, before the column that takes the remaining width (Latest session, else Git) would go below its
+// own; only then does Claude give way (its label ends in "…"). Returns the widths to set: name, live and, when it is
+// not the remaining column, git.
+const COL_SHARE = { session: { name: 0.22, git: 0.19 }, git: { name: 0.25 } };
+function columnWidths(W, cols, need) {
+  const rest = cols.includes("session") ? "session" : "git";
+  const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+  const fixed = cols.filter((c) => c === "when" || c === "acts").reduce((a, c) => a + COL_MIN[c], 0);
+  const room = W - fixed - COL_MIN[rest]; // for Claude, Project and (beside Latest session) Git
+  const out = {};
+  for (const [c, share] of Object.entries(COL_SHARE[rest])) if (cols.includes(c)) out[c] = Math.max(COL_MIN[c], Math.round(W * share));
+  const live = cols.includes("live") ? Math.max(COL_MIN.live, Math.ceil(need)) : 0;
+  let over = live + sum(out) - room;
+  if (over > 0) {
+    const spare = Object.entries(out).reduce((a, [c, w]) => a + (w - COL_MIN[c]), 0);
+    const k = spare > 0 ? Math.min(1, over / spare) : 0;
+    for (const c of Object.keys(out)) out[c] = Math.max(COL_MIN[c], Math.floor(out[c] - (out[c] - COL_MIN[c]) * k));
+    over = live + sum(out) - room;
+  }
+  if (cols.includes("live")) out.live = Math.max(COL_MIN.live, live - Math.max(0, over));
+  return out;
 }
 
 // The widths to apply for a window `win`: the user's (`want`, null for the default) clamped to their range, then,
@@ -1256,7 +1282,7 @@ if (typeof module !== "undefined") {
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
     changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
-    parseRoute, routeHash, currentNav, withSideFilter, segmentPressed, withActivity, isRail, SIDE_W, PANEL_W, COL_MIN, LIST_CHROME, listMin, fitWidths, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
+    parseRoute, routeHash, currentNav, withSideFilter, segmentPressed, withActivity, isRail, SIDE_W, PANEL_W, COL_MIN, LIST_CHROME, listMin, fitWidths, COL_SHARE, columnWidths, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
   };
 }
 
@@ -1883,13 +1909,39 @@ function startApp() {
   // changes width — a window resize, the details panel opening beside it. The Projects list and the Overview,
   // whose columns share the free width (polish round, 2026-12-04: a path fitted with the panel closed wrapped once
   // it opened).
-  function refitOnResize(root) {
+  function refitOnResize(root, after = () => {}) {
     if (typeof ResizeObserver !== "function") return;
     let frame = 0;
     new ResizeObserver(() => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => { fitPaths(root); fitFocus(root); });
+      frame = requestAnimationFrame(() => { fitPaths(root); fitFocus(root); after(); });
     }).observe(root);
+  }
+
+  // The table's column widths (`columnWidths`, polish round 2), from the longest Claude label on the page: the dot,
+  // the gap and the label's whole text, plus the cell's padding. Set on the <col> elements, only when they change.
+  function sizeColumns() {
+    const t = ui && ui.content && ui.content.querySelector("table.pt");
+    if (!t || !t.clientWidth) return;
+    let need = 0;
+    const lives = t.querySelectorAll("td.c-live > .live");
+    if (lives.length) {
+      const td = getComputedStyle(lives[0].parentElement);
+      const pad = parseFloat(td.paddingLeft) + parseFloat(td.paddingRight);
+      const gap = parseFloat(getComputedStyle(lives[0]).columnGap) || 0;
+      for (const live of lives) {
+        const dot = live.querySelector(".live-dot");
+        const label = live.querySelector(".live-label");
+        need = Math.max(need, (dot ? dot.offsetWidth : 0) + gap + (label ? label.scrollWidth : 0) + pad + 2);
+      }
+    }
+    const cols = [...t.querySelectorAll("col")];
+    const widths = columnWidths(t.clientWidth, cols.map((c) => c.className.slice(2)), need);
+    for (const col of cols) {
+      const w = widths[col.className.slice(2)];
+      const v = typeof w === "number" ? `${w}px` : "";
+      if (col.style.width !== v) col.style.width = v;
+    }
   }
 
   // A missing project can be forgotten (ccwm's database only; its folder is already gone).
@@ -2120,6 +2172,7 @@ function startApp() {
       const live = { state, [TIMED_SINCE[state]]: Number(el.dataset.timedSince), sessions: Number(el.dataset.open) };
       label.textContent = liveLabel(live, now());
     }
+    if (page === "projects") sizeColumns(); // "· 9 min" became "· 10 min": the Claude column follows
   }
 
   // A line that may start with a recorded session title. The title is set apart as a quotation
@@ -2424,7 +2477,7 @@ function startApp() {
     content.addEventListener("focusout", () => setTimeout(() => applyPending(), 0)); // after focus has moved
     pageEl.replaceChildren(tools.bar, tools.meta, content);
     ui = { tools, content, frame: null };
-    refitOnResize(content);
+    refitOnResize(content, sizeColumns);
     syncToolbar();
   }
 
@@ -2570,6 +2623,7 @@ function startApp() {
       frame.pager.hidden = true;
       reconcile(frame.rows, list.map((p) => ({ key: p.id, build: () => card(p) })));
     }
+    sizeColumns();
     fitPaths(ui.content);
     fitFocus(ui.content);
     if (tipFor && !document.contains(tipFor)) hideTip(0);
