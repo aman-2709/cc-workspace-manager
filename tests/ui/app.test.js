@@ -1544,3 +1544,17 @@ test("Copy resume: disabled with the reason in privacy mode and without a sessio
   assert.match(js, /async function copyResumeOf\(p\) \{\n[^\n]*\n    if \(copyResumeBlocked\(p, priv\(\)\)\) return copyResumeBlocked\(p, priv\(\)\);/, "the copy itself refuses in privacy mode");
   assert.strictEqual((js.match(/iconAction\("copy-resume"|actionButton\("copy-resume"/g) || []).length, 2, "one control for every list (copyResumeControl)");
 });
+
+// ---- the polish round after the maintainer's real-data review of 4fb04b8 (2026-12-04) ----------------
+const polishCss = () => fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
+
+test("wide screens: no width cap on the page column; cards reflow; the Overview fills up to the panel", () => {
+  const css = polishCss();
+  const main = css.match(/^main \{([^}]*)\}/m)[1];
+  assert.doesNotMatch(main, /max-width/, "the table and the cards use the width up to the panel (no dead band)");
+  assert.doesNotMatch(css, /main:has\(/, "no view-specific cap left");
+  assert.match(css, /^\.cards \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\([0-9.]+rem, 1fr\)\)/m, "more columns when wider");
+  assert.match(css, /^\.ov \{ max-width: 100rem;/m, "panel closed: the Overview may widen, to 1,600 px (rows wider than that spread out)");
+  assert.match(css, /^\.app\.panel-open \.ov \{ max-width: none; \}/m, "panel open: up to the panel at any width");
+  assert.match(css, /^\.dirty-list \{[^}]*repeat\(auto-fill/m, "the Uncommitted tiles reflow");
+});

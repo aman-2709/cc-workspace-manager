@@ -60,9 +60,10 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-size: var(--t-ba
 .app.rail { grid-template-columns: 56px minmax(0, 1fr); }
 .app.signed-out { grid-template-columns: minmax(0, 1fr); }
 .main-col { display: flex; flex-direction: column; min-width: 0; }
-main { flex: 1; padding: var(--s5) var(--s5) var(--s6); max-width: 80rem; width: 100%; }
-/* The table view uses the whole width; cards and the other pages keep the 80rem column. */
-main:has(.table-wrap) { max-width: none; }
+/* No width cap on the page column: the table and the cards use the whole width up to the details panel (cards reflow to
+   more columns), so there is never a dead band between the content and the panel (polish round, 2026-12-04). The
+   Overview and Settings cap their own content. */
+main { flex: 1; padding: var(--s5) var(--s5) var(--s6); width: 100%; }
 main:focus { outline: none; }
 /* The heading row: the page heading, and the notice slot in the same row (stop 4 review). The slot's column is
    there whether or not a notice shows, so a notice appearing moves nothing; an opened one drops over the page. */
@@ -335,7 +336,9 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .keys dd { margin: 0; }
 
 /* ---- The Overview (§23.3): a reading column, not a wall of widgets ---- */
-.ov { max-width: 72rem; display: grid; gap: var(--s6); }
+.ov { max-width: 100rem; display: grid; gap: var(--s6); }
+/* Beside the details panel it fills the page column at any width, up to the panel. */
+.app.panel-open .ov { max-width: none; }
 .ov-sec { display: grid; gap: var(--s2); min-width: 0; }
 .sec-h { display: flex; align-items: baseline; gap: var(--s2); }
 .sec-h h2 { margin: 0; font-size: var(--t-md); font-weight: 650; }
@@ -358,7 +361,7 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .chip .live { gap: 0; }
 /* Continue where you left off: rows, not cards. */
 .cont { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); overflow: hidden; }
-.cont-row { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) minmax(0, 15rem) auto; gap: var(--s4); align-items: center; padding: var(--s3) var(--s4); border-top: 1px solid var(--line); }
+.cont-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr) auto; gap: var(--s4); align-items: center; padding: var(--s3) var(--s4); border-top: 1px solid var(--line); }
 .cont-row:first-child { border-top: none; }
 .cont-row:hover { background: var(--hover); }
 .cont-row .who, .cont-row .story { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
