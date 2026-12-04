@@ -1819,3 +1819,7 @@ test("names: cut with an ellipsis, and only then a tooltip and a tab stop (round
   }
   assert.doesNotMatch(js, /"data-tip": p\.name, text: p\.name/, "every name goes through nameText");
 });
+
+test("cards: at least 20rem wide (fewer, readable columns beside the panel; round 3)", () => {
+  assert.match(polishCss(), /^\.cards \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\(20rem, 1fr\)\);/m);
+});
