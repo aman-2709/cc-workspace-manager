@@ -92,9 +92,10 @@ main:focus { outline: none; }
 .nav-link .count.hot { color: var(--live-approval); font-weight: 700; }
 .ico { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
-/* The status block: what the daemon reports, in its words; text wraps rather than hides. */
-.svc { margin-top: auto; display: grid; gap: 6px; padding: var(--s3) var(--s1) 0; border-top: 1px solid var(--line); font-size: var(--t-xs); color: var(--muted); }
-.svc .rows { display: grid; gap: 6px; }
+/* The status block: what the daemon reports, in its words; text wraps rather than hides. Status lines only (the
+   tools are in the heading row and Settings), at 14 px so they read at a glance (polish round 2). */
+.svc { margin-top: auto; display: grid; gap: var(--s2); padding: var(--s3) var(--s1) 0; border-top: 1px solid var(--line); font-size: var(--t-sm); color: var(--muted); }
+.svc .rows { display: grid; gap: var(--s2); }
 .svc .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .svc .txt { min-width: 0; overflow-wrap: anywhere; }
 .svc .mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
@@ -102,7 +103,7 @@ main:focus { outline: none; }
 .svc .mark[data-state="bad"] { background: var(--dirty); }
 .svc .mark[data-state="wait"] { background: transparent; border: 2px solid var(--muted); }
 .faint { color: var(--faint); }
-.why { flex: none; border: none; background: none; padding: 4px 2px; font-size: var(--t-xs); color: var(--accent); text-decoration: underline dotted; }
+.why { flex: none; border: none; background: none; padding: 4px 2px; font-size: var(--t-sm); color: var(--accent); text-decoration: underline dotted; }
 .why:hover { background: none; }
 .why-note { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: var(--s2); color: var(--fg); }
 .why-note p { margin: 0 0 var(--s1); }

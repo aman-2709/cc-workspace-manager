@@ -693,7 +693,7 @@ test("the type scale: every font size is a token, and none is below 13 px", () =
   assert.deepStrictEqual(scale, { xs: 13, sm: 14, base: 16, md: 18, lg: 22 }, "one step up after real use, the body to 16 px in the polish round (2026-12-04)");
   assert.ok(Object.values(scale).every((px) => px >= 13), "nothing below 13 px");
   assert.match(css, /^body \{[^}]*font-size: var\(--t-base\)/m, "the body is 16 px");
-  assert.match(css, /^\.svc \{[^}]*font-size: var\(--t-xs\)/m, "the sidebar's status block is 13 px");
+  assert.match(css, /^\.svc \{[^}]*font-size: var\(--t-sm\)/m, "the sidebar's status block is 14 px (polish round 2)");
 });
 
 test("the card markup: no nested boxes or section labels (v0.4), no source or monitoring tags, the ⋯ menu as an accessible popover", () => {
