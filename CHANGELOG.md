@@ -62,11 +62,18 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
 - Projects: `sessions.latest.live` — the latest recorded session's state (`state`, `since`, `provenance`) when it
   is open, else `null`; the same in privacy mode; never a session id or pid.
 
+### Security
+- **Privacy mode could leak a resume command to the clipboard.** Affected: **0.1.0 to 0.3.0**. After privacy mode was
+  turned on, the lists kept their Copy resume buttons until the page had reloaded its projects, and a click on one
+  fetched the resume command without asking for the privacy variant: the command, with the session's working folder
+  (which privacy mode hides), went to the clipboard. Reproduced on 0.3.0 against a synthetic environment in Chromium:
+  a click in the same moment privacy mode turned on, and one 50 ms later, both copied
+  `cd -- '<folder>' && claude --resume <id>`. 0.1.0, 0.1.1, 0.2.0, 0.2.1 and 0.2.2 have the same code (from their
+  source; not run). Fixed in 0.4.0: the copy refuses in privacy mode whatever a button looks like, the lists update
+  at once, and Copy resume is disabled with the reason in privacy mode; the same steps on 0.4.0 copy nothing. Only
+  the clipboard of the person at the screen was affected; nothing left the machine.
+
 ### Fixed
-- **Privacy mode:** a Copy resume clicked in the moment privacy mode turned on could copy the resume command, with the
-  session's folder, to the clipboard (the lists re-rendered only after the reload, and the copy did not ask for the
-  privacy variant). The copy now refuses in privacy mode and the lists update at once. The same code path exists in
-  0.3.0 (read from its source, not run there).
 - The sign-in opened the WebSocket twice; the browser's icon request got a 404; screen-reader text in the table
   widened the page where the table scrolled.
 
