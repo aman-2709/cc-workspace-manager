@@ -374,9 +374,10 @@ Or restore the backup from step 2, which also undoes any other change made to th
 ## 7. Everyday use
 
 **The dashboard.** A sidebar on the left: **Overview**, **Projects** (with the number of projects), **Waiting for
-me** (open sessions that need you; shown only while ccwm has live states), **Uncommitted** (projects with
-uncommitted changes), **Missing** (only when a project's folder is gone) and **Settings**. Waiting for me,
-Uncommitted and Missing open Projects with that filter alone. Below 1,200 px, or when you fold it (**Fold the
+me** (open sessions that need you), **Open sessions** (projects with at least one open Claude Code session; both
+shown only while ccwm has live states), **Uncommitted** (projects with uncommitted changes), **Missing** (only when
+a project's folder is gone) and **Settings**. Waiting for me, Open sessions, Uncommitted and Missing open Projects
+with that filter alone. (Projects with recorded sessions, open or not, are **Filters → Has sessions**.) Below 1,200 px, or when you fold it (**Fold the
 sidebar**, remembered in this browser), the sidebar is a narrow rail of icons. Its foot says what the daemon
 reports: whether the page is connected (Running, Disconnected), the last scan, the sandbox in the daemon's own
 words, where live states come from ("Live states from Claude Code · 2 open"; "from hooks only" or "unavailable",

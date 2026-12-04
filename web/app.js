@@ -736,6 +736,7 @@ function currentNav(page, q) {
   if (page !== "projects") return page;
   const plain = !(q.q || "").trim() && !q.sessions && !q.ignored && !q.missing;
   if (plain && q.live === "waiting" && !q.dirty && q.activity === "all") return "waiting";
+  if (plain && q.live === "open" && !q.dirty && q.activity === "all") return "open";
   if (plain && !q.live && q.dirty && q.activity === "all") return "uncommitted";
   if (plain && !q.live && !q.dirty && q.activity === "missing") return "missing";
   return "projects";
@@ -750,6 +751,7 @@ function withSideFilter(state, item) {
   }
   const plain = { ...state, q: "", activity: "all", dirty: false, missing: false, ignored: false, sessions: false, live: "", page: 0 };
   if (item === "waiting") return { ...plain, live: "waiting" };
+  if (item === "open") return { ...plain, live: "open" };
   if (item === "uncommitted") return { ...plain, dirty: true };
   if (item === "missing") return { ...plain, activity: "missing" };
   return state;
@@ -1183,6 +1185,7 @@ const ICON_PATHS = {
   monitor: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4"],
   out: ["M9 4H5v16h4", "M14 8l4 4-4 4", "M18 12H9"],
   fold: ["M4 4h16v16H4z", "M9 4v16"],
+  terminal: ["M4 5h16v14H4z", "M7 9l3 3-3 3", "M12 15h5"],
   copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
   search: ["M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z", "M21 21l-5-5"],
   table: ["M4 6h16", "M4 12h16", "M4 18h16"],
@@ -1327,6 +1330,8 @@ function startApp() {
         item("overview", "home", "Overview", "#/overview"),
         item("projects", "list", "Projects", "#/projects"),
         item("waiting", "bell", "Waiting for me", "#/projects?live=waiting"),
+        // Projects with at least one open session (2026-12-04; "active" stays file activity).
+        item("open", "terminal", "Open sessions", "#/projects?live=open"),
         item("uncommitted", "diff", "Uncommitted", "#/projects"),
         item("missing", "folder", "Missing", "#/projects")),
       h("ul", { class: "nav nav-end" }, item("settings", "gear", "Settings", "#/settings"), h("li", {}, fold)),
@@ -1410,6 +1415,7 @@ function startApp() {
     const dirty = stats ? uncommittedStat(stats) : null;
     set("projects", stats ? stats.total_projects : null);
     set("waiting", stats && stats.live ? stats.live.waiting_for_me : null, src.available);
+    set("open", stats && stats.live ? stats.live.open : null, src.available);
     set("uncommitted", dirty ? dirty.text : null, true, (dirty && dirty.title) || "");
     set("missing", stats ? stats.missing : null, Boolean(stats && stats.missing > 0));
     // The urgent colour while a shown project needs approval or an answer.

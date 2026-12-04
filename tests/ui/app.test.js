@@ -1029,12 +1029,13 @@ test("a sidebar item shows its filter alone; Projects drops the sidebar's filter
     sort: "name", order: "asc", view: "cards", page: 4 };
   const plain = { q: "", activity: "all", dirty: false, missing: false, ignored: false, sessions: false, page: 0, sort: "name", order: "asc", view: "cards" };
   assert.deepStrictEqual(withSideFilter(busy, "waiting"), { ...busy, ...plain, live: "waiting" });
+  assert.deepStrictEqual(withSideFilter(busy, "open"), { ...busy, ...plain, live: "open" }, "Open sessions: its filter alone (2026-12-04)");
   assert.deepStrictEqual(withSideFilter(busy, "uncommitted"), { ...busy, ...plain, live: "", dirty: true });
   assert.deepStrictEqual(withSideFilter(busy, "missing"), { ...busy, ...plain, live: "", activity: "missing" });
   assert.deepStrictEqual(withSideFilter(busy, "projects"), { ...busy, live: "", dirty: false, page: 0 }, "search and other filters stay");
   assert.strictEqual(withSideFilter({ ...busy, activity: "missing" }, "projects").activity, "all", "Missing's filter goes");
   // Each item is then the one the sidebar marks as current.
-  for (const item of ["waiting", "uncommitted", "missing"]) assert.strictEqual(currentNav("projects", withSideFilter(busy, item)), item);
+  for (const item of ["waiting", "open", "uncommitted", "missing"]) assert.strictEqual(currentNav("projects", withSideFilter(busy, item)), item);
   assert.strictEqual(currentNav("projects", withSideFilter(busy, "projects")), "projects");
 });
 
