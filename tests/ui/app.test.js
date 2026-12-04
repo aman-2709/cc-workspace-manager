@@ -690,9 +690,9 @@ test("the type scale: every font size is a token, and none is below 13 px", () =
   assert.ok(sizes.length > 10);
   for (const size of sizes) assert.match(size, /^var\(--t-(xs|sm|base|md|lg)\)$/, `font-size: ${size}`);
   const scale = Object.fromEntries([...css.matchAll(/--t-([a-z]+):\s*([0-9.]+)rem/g)].map((m) => [m[1], Number(m[2]) * 16]));
-  assert.deepStrictEqual(scale, { xs: 13, sm: 14, base: 15, md: 17, lg: 22 }, "one step up after real use (2026-12-04)");
+  assert.deepStrictEqual(scale, { xs: 13, sm: 14, base: 16, md: 18, lg: 22 }, "one step up after real use, the body to 16 px in the polish round (2026-12-04)");
   assert.ok(Object.values(scale).every((px) => px >= 13), "nothing below 13 px");
-  assert.match(css, /^body \{[^}]*font-size: var\(--t-base\)/m, "the body is 15 px");
+  assert.match(css, /^body \{[^}]*font-size: var\(--t-base\)/m, "the body is 16 px");
   assert.match(css, /^\.svc \{[^}]*font-size: var\(--t-xs\)/m, "the sidebar's status block is 13 px");
 });
 
@@ -1636,4 +1636,10 @@ test("cards: no commit subject line; the subject is in the Git line's tooltip (a
   const { gitCell: cell } = require("../../web/app.js");
   const tip = cell({ state: "ok", branch: "main", modified: 1, staged: 0, untracked: 0, commit: { subject: "Fix the flaky test" } }, true).tip;
   assert.match(tip, /Latest commit: Fix the flaky test/);
+});
+
+test("16 px body: the product name still fits the 216 px sidebar (14 px bold)", () => {
+  const css = polishCss();
+  assert.match(css, /^\.brand \{[^}]*font-size: var\(--t-sm\); font-weight: 700;/m);
+  assert.match(css, /^\.app \{ display: grid; grid-template-columns: 216px minmax\(0, 1fr\);/m, "the sidebar keeps its width (the 1,280 px table budget)");
 });
