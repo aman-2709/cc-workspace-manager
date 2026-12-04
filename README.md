@@ -4,9 +4,9 @@ A local dashboard that finds your Claude Code projects, shows where you left off
 
 CC Workspace Manager is an **independent, unofficial** open-source project. Claude and Claude Code are trademarks of Anthropic, PBC. This project is not affiliated with or endorsed by Anthropic.
 
-![The Overview: a session in "delta" goes from Waiting for input to Working and to Needs approval, then back; then the Projects table and a project's details beside it](docs/images/demo.gif)
+![The Overview: the session in "finch-search" goes from Waiting for input to Working and to Needs approval, then back; then the Projects table and harbor-api's details beside it](docs/images/demo.gif)
 
-*Synthetic test data (`ccwm-synth`), not real projects.*
+*Synthetic demo data (made-up projects and sessions in a throw-away home), not real projects.*
 
 ## Why this exists
 
