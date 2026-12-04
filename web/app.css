@@ -246,6 +246,8 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 /* A control that is there but does nothing (Copy resume in privacy mode or without a session; §23.10): faint text and
    icon, a dashed border, no fill, and no hover change, in every list — the text and icon buttons alike. The reason is
    in its tooltip and accessible name (app.js `copyResumeControl`). */
+/* Copy resume without a recorded session (round 3): nothing shows, the space stays. */
+.placeholder { visibility: hidden; }
 button[aria-disabled="true"], button[aria-disabled="true"]:hover {
   color: var(--faint); background: transparent; border-color: var(--line); border-style: dashed; cursor: not-allowed; }
 .badges { list-style: none; display: flex; gap: 0.3rem; margin: 0; padding: 0; flex-wrap: nowrap; }

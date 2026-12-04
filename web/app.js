@@ -1128,6 +1128,13 @@ function copyResumeBlocked(p, privacy) {
   return null;
 }
 
+// What a list shows for Copy resume (round 3): "copy"; "disabled" with the reason in privacy mode (the command
+// would hold the session's folder); "space" — nothing, its place kept — when there is no recorded session.
+function copyResumeShown(p, privacy) {
+  if (privacy) return "disabled";
+  return p && p.sessions && p.sessions.count ? "copy" : "space";
+}
+
 // The open sessions of a project the panel's listing does not hold (stop 3 review): "1 more open session".
 function moreOpenText(n) {
   return `${n} more open ${n === 1 ? "session" : "sessions"}`;
@@ -1278,7 +1285,7 @@ if (typeof module !== "undefined") {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
-    copyResumeBlocked, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
+    copyResumeBlocked, copyResumeShown, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
     KEYS, shortcutFor, paletteItems, paletteMatch, THEMES,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
@@ -1849,13 +1856,18 @@ function startApp() {
   // Copy resume as every list shows it (cards, the table, the Overview): enabled, with the second-copy note when
   // the session is open; or disabled with the reason (`copyResumeBlocked`) — never a working copy in privacy mode.
   // `icon`: the table's icon button; else a button with an icon and a label.
+  // Round 3: without a recorded session there is nothing to copy, so nothing shows — but the space stays, so every
+  // card's and row's controls keep their places (a hidden, inert placeholder: no tab stop, nothing read).
   function copyResumeControl(p, icon_ = false) {
+    const shown = copyResumeShown(p, priv());
     const why = copyResumeBlocked(p, priv());
     const note = secondCopyNote(p);
-    const attrs = why ? { "aria-disabled": "true", "aria-label": `Copy resume: ${why}`, "data-tip": why }
-      : { "aria-label": `Copy the resume command of ${p.name}${note ? `. ${note}` : ""}`, "data-tip": note || "Copy the resume command" };
-    return icon_ ? actionButton("copy-resume", p, { class: "icon-btn", ...attrs }, icon("copy"))
-      : iconAction("copy-resume", p, "btn", "copy", "Copy resume", attrs);
+    const attrs = shown === "space" ? { "aria-disabled": "true", "aria-hidden": "true", tabindex: "-1", inert: true }
+      : why ? { "aria-disabled": "true", "aria-label": `Copy resume: ${why}`, "data-tip": why }
+        : { "aria-label": `Copy the resume command of ${p.name}${note ? `. ${note}` : ""}`, "data-tip": note || "Copy the resume command" };
+    const space = shown === "space" ? " placeholder" : "";
+    return icon_ ? actionButton("copy-resume", p, { class: `icon-btn${space}`, ...attrs }, icon("copy"))
+      : iconAction("copy-resume", p, `btn${space}`, "copy", "Copy resume", attrs);
   }
 
   // Copy the latest session's resume command: "Copied", "No command" or "Open details to copy"

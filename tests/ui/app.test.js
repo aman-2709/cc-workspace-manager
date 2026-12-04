@@ -704,7 +704,7 @@ test("the card markup: no nested boxes or section labels (v0.4), no source or mo
   assert.match(card, /h\("div", \{ class: "foot" \}, details, copy, h\("span", \{ class: "spacer" \}\), stateTagsEl\(p\), \.\.\.moreMenu\(p, "c"\)\)/, "one footer for every card");
   assert.match(card, /class: `btn\$\{attentionState\(p\.live\) \? " primary" : ""\}`/, "Details filled only while a session waits for the user (round 3), never a link");
   assert.match(card, /const copy = copyResumeControl\(p\);/, "Copy resume stays in place, disabled with its reason (copyResumeControl), when there is nothing to copy");
-  assert.match(js, /const attrs = why \? \{ "aria-disabled": "true", "aria-label": `Copy resume: \$\{why\}`, "data-tip": why \}/);
+  assert.match(js, /: why \? \{ "aria-disabled": "true", "aria-label": `Copy resume: \$\{why\}`, "data-tip": why \}/, "disabled with the reason (privacy mode)");
   assert.doesNotMatch(js, /text: "partly watched"|text: "polled"|"badge", text: s\b/, "no monitoring or source tags on cards");
   assert.doesNotMatch(js, /text: "≈"/, "no bare ≈ marker");
   assert.match(js, /"aria-haspopup": "menu", "aria-expanded": "false"/);
@@ -1836,4 +1836,16 @@ test("filled Details only where a session waits for the user (approval, answer, 
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /actionButton\("details", p, \{ class: "btn primary", "aria-label": `Details of \$\{p\.name\}`, text: "Details" \}\), \/\/ every row here waits for you/, "Waiting for me rows");
   assert.strictEqual((js.match(/" primary"|btn primary/g) || []).length, 2, "nowhere else");
+});
+
+test("Copy resume without a recorded session: nothing shows, the space stays; privacy mode: disabled with the reason (round 3)", () => {
+  const { copyResumeShown: shown } = require("../../web/app.js");
+  assert.strictEqual(shown({ sessions: { count: 2 } }, false), "copy");
+  assert.strictEqual(shown({ sessions: { count: 0 } }, false), "space");
+  assert.strictEqual(shown({ sessions: null }, false), "space");
+  assert.strictEqual(shown({ sessions: { count: 0 } }, true), "disabled", "privacy wins: the reason is shown");
+  assert.strictEqual(shown({ sessions: { count: 2 } }, true), "disabled");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /const attrs = shown === "space" \? \{ "aria-disabled": "true", "aria-hidden": "true", tabindex: "-1", inert: true \}/, "hidden, inert, not read");
+  assert.match(polishCss(), /^\.placeholder \{ visibility: hidden; \}/m, "its space kept");
 });
