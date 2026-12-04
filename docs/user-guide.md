@@ -468,6 +468,15 @@ cd -- '/home/you/dev/my-project' && claude --resume <session-id>
 **Copy** it (or **Copy resume** on the card or table row, or **c** on a row) and paste it into a terminal. ccwm
 never runs it. When that session is still open somewhere, the details say so: resuming it starts a second copy.
 
+**Keyboard.** **Ctrl K** (⌘K on a Mac), or **Jump to…** at the top of the sidebar, opens the command palette: type
+part of a page, a filter or a project's name and press Enter to go there, apply the filter, open the project's
+details, or copy its resume command or path. The palette searches what the page has loaded; what you type never
+leaves the browser. Other keys: **/** search, **g o** / **g p** / **g u** Overview, Projects, Uncommitted, **?**
+the list of keys; in the table ↑ ↓ (or j k) move between rows, Enter opens the details and **c** copies the resume
+command; **Esc** closes the palette, the details or a menu. Single keys never act while you type in a field, and
+Settings → "Keyboard shortcuts" (or the switch in the **?** list) turns them off in this browser; Ctrl K and the
+arrow keys keep working. Everything is also reachable with the pointer and Tab.
+
 **Theme.** The dashboard is dark by default. **Theme** at the foot of the sidebar is a menu: Dark, Light or System
 (follows your desktop); your choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
 chosen get.

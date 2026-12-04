@@ -280,7 +280,8 @@ including the responses to ignore/un-ignore and to saving the settings), for RES
 sandbox notes of the service status can name paths too (the broad read rules, a rule that could not be added):
 in privacy mode only their number is sent, and a settings save that fails does not name the configuration file.
 Switching it on makes the page fetch its projects and an open details panel again, and drops a prompt the panel
-had read (v0.4). It hides information from people looking at your screen; it is not access control.
+had read (v0.4). The command palette (v0.4) matches what the page has loaded, in the page: its text is never sent
+or run, and in privacy mode it offers no copies (no paths or commands are loaded). It hides information from people looking at your screen; it is not access control.
 
 **Resume commands** are built from the session's first recorded cwd (POSIX single-quoted) and a strictly
 validated UUID, and are only shown for copying; ccwm never runs them. Running one starts Claude Code, which is

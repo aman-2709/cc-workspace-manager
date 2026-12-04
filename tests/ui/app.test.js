@@ -65,7 +65,7 @@ const storage = (v) => ({ getItem: (k) => (k === PREFS_KEY ? v : null) });
 test("view and theme preferences are read defensively", () => {
   // v0.2.2: dark until this browser chooses; an explicit "system" (or light) is kept. v0.4: the table
   // until this browser chooses (an explicit "cards" is kept); the sidebar unfolded.
-  const d = { view: "table", theme: "dark", privacy: null, folded: false };
+  const d = { view: "table", theme: "dark", privacy: null, folded: false, shortcuts: true };
   assert.deepStrictEqual(readPrefs(storage(null)), d);
   assert.deepStrictEqual(readPrefs(storage('{"theme":"system"}')), { ...d, theme: "system" });
   assert.deepStrictEqual(readPrefs(storage('{"theme":"light"}')), { ...d, theme: "light" });
@@ -1433,4 +1433,50 @@ test("B2: a Waiting row's title and the second-copy note only when the open sess
   assert.strictEqual(latestIsOpen({ sessions: { count: 0, latest: null } }), false);
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.doesNotMatch(js, /If this project's open session is its latest one/, "the conditional wording is gone");
+});
+
+// ---- v0.4 step 10: keyboard and the command palette ------------------------------------------------
+const { shortcutFor, paletteItems, paletteMatch, KEYS, readPrefs: readPrefs10 } = require("../../web/app.js");
+
+test("shortcuts: Ctrl K always; single keys only while not typing and switched on; g o / g p / g u", () => {
+  const none = {};
+  assert.deepStrictEqual(shortcutFor("k", { ctrl: true }, true, false, null), { action: "palette", pending: null }, "even while typing, even switched off");
+  assert.strictEqual(shortcutFor("K", { meta: true }, false, true, null).action, "palette", "⌘K");
+  assert.strictEqual(shortcutFor("k", { ctrl: true, alt: true }, false, true, null).action, null);
+  assert.strictEqual(shortcutFor("/", none, false, true, null).action, "search");
+  assert.strictEqual(shortcutFor("?", none, false, true, null).action, "help");
+  assert.strictEqual(shortcutFor("/", none, true, true, null).action, null, "typing: off (2.1.4)");
+  assert.strictEqual(shortcutFor("/", none, false, false, null).action, null, "switched off (2.1.4)");
+  assert.deepStrictEqual(shortcutFor("g", none, false, true, null), { action: null, pending: "g" });
+  for (const [k, a] of [["o", "overview"], ["p", "projects"], ["u", "uncommitted"], ["x", null]]) {
+    assert.deepStrictEqual(shortcutFor(k, none, false, true, "g"), { action: a, pending: null }, `g ${k}`);
+  }
+  assert.strictEqual(shortcutFor("o", none, false, true, null).action, null, "o alone does nothing");
+  assert.strictEqual(shortcutFor("g", { ctrl: true }, false, true, null).pending, null);
+  assert.ok(KEYS.some(([k]) => k === "?") && KEYS.some(([k]) => k === "Ctrl K"));
+  assert.strictEqual(readPrefs10({ getItem: () => '{"shortcuts":false}' }).shortcuts, false);
+  assert.strictEqual(readPrefs10({ getItem: () => "{}" }).shortcuts, true, "on by default");
+});
+
+test("the palette: pages, filters and project actions from loaded data; privacy mode copies nothing", () => {
+  const projects = [
+    { id: "a", name: "harbor-api", path: "/h/harbor-api", sessions: { count: 2 } },
+    { id: "b", name: "atlas-docs", path: "/h/atlas-docs", sessions: { count: 0 } },
+  ];
+  const items = paletteItems(projects, { privacy: false, liveAvailable: true, missing: 0 });
+  const ids = items.map((i) => i.id);
+  for (const id of ["go:overview", "go:projects", "go:waiting", "go:uncommitted", "go:settings", "activity:today", "filter:dirty", "live:waiting",
+    "details:a", "copy:a", "path:a", "details:b", "path:b"]) assert.ok(ids.includes(id), id);
+  assert.ok(!ids.includes("copy:b"), "no session: nothing to resume");
+  assert.ok(!ids.includes("go:missing"), "Missing only when there are missing projects");
+  const priv = paletteItems(projects, { privacy: true, liveAvailable: false, missing: 1 }).map((i) => i.id);
+  assert.ok(!priv.some((i) => /^(copy|path):/.test(i)), "privacy mode: no copies");
+  assert.ok(!priv.includes("go:waiting") && !priv.some((i) => i.startsWith("live:")), "no live states: no live entries");
+  assert.ok(priv.includes("go:missing"));
+  assert.deepStrictEqual(paletteMatch("", items).map((i) => i.kind), items.filter((i) => i.kind === "Page").map(() => "Page"), "empty: the pages");
+  assert.deepStrictEqual(paletteMatch("harb", items).map((i) => i.id), ["details:a", "copy:a", "path:a"]);
+  assert.deepStrictEqual(paletteMatch("harbor copy path", items).map((i) => i.id), ["path:a"], "every word, label or kind");
+  assert.strictEqual(paletteMatch("docs", items)[0].id, "details:b", "a word start");
+  assert.deepStrictEqual(paletteMatch("zzz", items), []);
+  assert.strictEqual(paletteMatch("a", items, 3).length, 3, "limited");
 });

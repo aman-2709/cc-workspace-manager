@@ -2659,3 +2659,28 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   gamma neither and Details last, no `.sec`, equal heights per row, alpha's Copy resume carries the definite note,
   focus on a card's button survives a registry change, no sideways scroll at 900 and 1,920 px; screenshots in both
   themes.
+
+### Step 10 as built (2026-12-03): keyboard and the command palette
+- **Keys.** One `keydown` listener on the document asks `shortcutFor(key, mods, typing, enabled, pending)`: Ctrl/⌘ K
+  opens the palette always (also while typing — it is not a single-key shortcut); `/`, `?` and the sequences
+  `g o`/`g p`/`g u` (the pending `g` expires after 1.5 s) only while no editable field has focus and the
+  "Keyboard shortcuts" switch is on (`prefs.shortcuts`, default on; WCAG 2.1.4). The table's `j`/`k`/`c` follow the
+  switch too; the arrow keys, Enter and Esc do not. `/` from another page goes to Projects and focuses the search
+  box (which shows a `/` hint while the switch is on; `aria-keyshortcuts`). Esc: a menu first, the palette or the
+  keys sheet next (modal dialogs), then the panel.
+- **Palette.** A modal `<dialog>` with a combobox input (`aria-activedescendant`) and a listbox. `paletteItems`
+  builds the entries from the loaded store (pages; the activity, Filters and live filters; per project Open
+  details, Copy resume command — with a session, not in privacy mode — and Copy path — not in privacy mode);
+  `paletteMatch` keeps those whose label or kind holds every word, best first (label start, word start, anywhere), at
+  most 50. Choosing runs `goTo`/`navigate`, sets a filter, opens the panel, or copies (`copyResumeOf`, shared with
+  the buttons; the outcome in the status region). Nothing typed is sent; a backdrop click or Esc closes it and focus
+  returns. "Jump to… Ctrl K" in the sidebar opens it by pointer (moved here from step 3).
+- **The keys sheet** (`?`): `KEYS` and the switch; Settings → This browser has the same switch.
+- **Checked:** node — `shortcutFor` (Ctrl K while typing and switched off, ⌘K, Alt+Ctrl K ignored, `/` and `?`, off
+  while typing and switched off, the `g` sequences and a stray key), the `shortcuts` preference, `paletteItems`
+  (pages, filters, the project actions, none to copy in privacy mode or without a session, live entries only with
+  live states, Missing only with missing projects), `paletteMatch` (empty, prefix, every word, a word start, none,
+  the limit). Playwright `keys`: Ctrl K, no request carries the typed text, Enter on a project opens its panel, Esc
+  closes the palette before the panel, a filter from the palette (its chip), `g o`, `g u`, `/` (Projects, search
+  focused), "g" and "o" typed into the search box type, `?`, the switch off (g o and / do nothing, remembered, no
+  hint; Ctrl K works) and back on from Settings, Jump to…, no copies in privacy mode.

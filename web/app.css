@@ -105,6 +105,12 @@ button.nav-link { width: 100%; border: none; background: none; font-size: var(--
 button.nav-link:hover { background: var(--hover); }
 #privacy[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn-fg); }
 
+/* "Jump to… Ctrl K": the command palette by pointer (§23.2). */
+.jump { border: 1px solid var(--line); background: var(--bg); color: var(--muted); }
+.jump .kbd { margin-left: auto; }
+.kbd { font-family: var(--mono); font-size: var(--t-xs); padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); background: var(--panel); white-space: nowrap; }
+.search .kbd { flex: none; }
+
 /* The rail (below 1,200 px, or folded): icons only. Labels and counts stay for screen readers. */
 .app.rail .side { padding: var(--s3) var(--s2); }
 .app.rail .brand { flex-direction: column; padding: 0 0 var(--s2); }
@@ -115,7 +121,7 @@ button.nav-link:hover { background: var(--hover); }
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
 .app.rail .nav-link:has(.count.hot) { color: var(--live-approval); }
-.app.rail .why, .app.rail .why-note { display: none; }
+.app.rail .why, .app.rail .why-note, .app.rail .jump .kbd { display: none; }
 .app.rail .svc { padding: var(--s3) 0 0; }
 .app.rail .svc .row { justify-content: center; min-height: 12px; }
 
@@ -296,6 +302,25 @@ button.more:hover, button.more[aria-expanded="true"] { border-color: var(--line)
 /* As a button it keeps the text's look: no box, the colour and size of its classes (.muted, .small). */
 button.has-tip { background: none; border-width: 0 0 1px; border-radius: 0; padding: 0; line-height: inherit; }
 .tip { position: fixed; inset: auto; margin: 0; max-width: 24rem; padding: 0.35rem 0.6rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r-ctl); box-shadow: var(--shadow); font-size: var(--t-sm); white-space: pre-line; overflow: visible; }
+
+/* ---- The command palette and the keys sheet (§23.7): modal dialogs near the top, no animation ---- */
+dialog.palette, dialog.keys-sheet { margin: 12vh auto auto; padding: 0; width: min(36rem, calc(100vw - 2rem)); max-height: 70vh; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); color: var(--fg); box-shadow: var(--shadow); }
+dialog.palette::backdrop, dialog.keys-sheet::backdrop { background: rgb(0 0 0 / 0.45); }
+.pal-h { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line); color: var(--muted); }
+.pal-in { flex: 1; min-width: 0; border: none; background: none; font-size: var(--t-md); padding: var(--s2) 0; outline: none; }
+.pal-list { list-style: none; margin: 0; padding: var(--s1); max-height: 50vh; overflow-y: auto; }
+.pal-opt { display: flex; align-items: center; gap: var(--s3); min-height: 32px; padding: 0 var(--s3); border-radius: var(--r-ctl); cursor: pointer; }
+.pal-opt[aria-selected="true"] { background: var(--sel); }
+.pal-opt:hover { background: var(--hover); }
+.pal-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-kind { flex: none; color: var(--muted); font-size: var(--t-xs); }
+.pal-none { padding: var(--s3); color: var(--muted); }
+.pal-ft { margin: 0; padding: var(--s2) var(--s3); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--t-xs); }
+dialog.keys-sheet { padding: var(--s4) var(--s5); }
+.keys-h { display: flex; align-items: center; justify-content: space-between; }
+.keys-h h2 { margin: 0; font-size: var(--t-md); }
+.keys { display: grid; grid-template-columns: max-content 1fr; gap: var(--s2) var(--s4); margin: var(--s3) 0; font-size: var(--t-sm); }
+.keys dd { margin: 0; }
 
 /* ---- The Overview (§23.3): a reading column, not a wall of widgets ---- */
 .ov { max-width: 72rem; display: grid; gap: var(--s6); }

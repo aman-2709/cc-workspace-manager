@@ -113,8 +113,9 @@ function preferStored(current, stored) {
 
 // `privacy` is null until this browser chose (then the Settings default applies). The theme is dark
 // until the browser (or the Settings default) chooses another (v0.2.2).
-// v0.4: the table is the default view (§23.4); `folded` is the sidebar folded to its rail (§23.2).
-const DEFAULT_PREFS = { view: "table", theme: "dark", privacy: null, folded: false };
+// v0.4: the table is the default view (§23.4); `folded` is the sidebar folded to its rail (§23.2);
+// `shortcuts` the single-key shortcuts (§23.7, WCAG 2.1.4: on unless this browser turned them off).
+const DEFAULT_PREFS = { view: "table", theme: "dark", privacy: null, folded: false, shortcuts: true };
 
 function readPrefs(storage) {
   try {
@@ -124,6 +125,7 @@ function readPrefs(storage) {
       theme: ["system", "light", "dark"].includes(p.theme) ? p.theme : DEFAULT_PREFS.theme,
       privacy: typeof p.privacy === "boolean" ? p.privacy : null,
       folded: p.folded === true,
+      shortcuts: p.shortcuts !== false,
     };
   } catch (_) {
     return { ...DEFAULT_PREFS };
@@ -923,6 +925,67 @@ function sinceText(live) {
   return t === null ? null : `since ${clockHM(t)}`;
 }
 
+// ---- v0.4: keyboard and the command palette (REQUIREMENTS.md §23.7) -------------------------------
+
+// The keys, as the `?` sheet lists them.
+const KEYS = [
+  ["/", "Search projects"], ["Ctrl K", "Command palette (⌘K on a Mac)"], ["g o", "Go to Overview"], ["g p", "Go to Projects"],
+  ["g u", "Go to Uncommitted"], ["↑ ↓  j k", "Move between rows (in the list)"], ["Enter", "Open the details (in the list)"],
+  ["c", "Copy the resume command (in the list)"], ["Esc", "Close the details, the palette or a menu"], ["?", "These keys"],
+];
+
+// What a key press does (§23.7): `{ action, pending }`. Ctrl/⌘ K opens the palette always; the single-key
+// shortcuts only while the user is not typing and the "Keyboard shortcuts" switch is on (WCAG 2.1.4). "g"
+// starts a two-key sequence (`pending`), which the next key completes or drops.
+function shortcutFor(key, mods, typing, enabled, pending) {
+  if ((mods.ctrl || mods.meta) && !mods.alt && (key === "k" || key === "K")) return { action: "palette", pending: null };
+  if (mods.ctrl || mods.meta || mods.alt || typing || !enabled) return { action: null, pending: null };
+  if (pending === "g") return { action: { o: "overview", p: "projects", u: "uncommitted" }[key] || null, pending: null };
+  if (key === "g") return { action: null, pending: "g" };
+  if (key === "/") return { action: "search", pending: null };
+  if (key === "?") return { action: "help", pending: null };
+  return { action: null, pending: null };
+}
+
+// The palette's entries from the loaded, privacy-aware projects (§23.7): pages, filters, and per project
+// "Open details", "Copy resume command" (with a session, not in privacy mode) and "Copy path" (not in privacy
+// mode). It navigates, filters, opens details or copies — nothing else.
+function paletteItems(projects, o) {
+  const items = [
+    { id: "go:overview", label: "Go to Overview", kind: "Page" }, { id: "go:projects", label: "Go to Projects", kind: "Page" },
+    o.liveAvailable ? { id: "go:waiting", label: "Waiting for me", kind: "Page" } : null,
+    { id: "go:uncommitted", label: "Uncommitted", kind: "Page" }, o.missing ? { id: "go:missing", label: "Missing", kind: "Page" } : null,
+    { id: "go:settings", label: "Settings", kind: "Page" },
+    ...ACTIVITY_SEGMENT.filter(([v]) => v !== "all").map(([v, l]) => ({ id: `activity:${v}`, label: `Show ${l === "Today" ? "active today" : l.toLowerCase()}`, kind: "Filter" })),
+    ...FILTER_ITEMS.map(([k, l]) => ({ id: `filter:${k}`, label: l, kind: "Filter" })),
+    ...(o.liveAvailable ? LIVE_FILTERS.map(([v, l]) => ({ id: `live:${v}`, label: `Show ${l === "Open" ? "open sessions" : l.toLowerCase()}`, kind: "Filter" })) : []),
+  ].filter(Boolean);
+  for (const p of projects) {
+    items.push({ id: `details:${p.id}`, label: `${p.name}`, kind: "Open details" });
+    if (!o.privacy && p.sessions && p.sessions.count) items.push({ id: `copy:${p.id}`, label: `${p.name}`, kind: "Copy resume command" });
+    if (!o.privacy && p.path) items.push({ id: `path:${p.id}`, label: `${p.name}`, kind: "Copy path" });
+  }
+  return items;
+}
+
+// The entries that match `query` (every word, in the label or the kind), best first: a label starting with
+// the query, then a word starting with it, then anywhere; at most `limit`. Matching happens here, in the page:
+// the query never reaches the server.
+function paletteMatch(query, items, limit = 50) {
+  const words = (query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return items.filter((i) => i.kind === "Page").slice(0, limit);
+  const q = words.join(" ");
+  const scored = [];
+  for (const [n, i] of items.entries()) {
+    const text = `${i.label} ${i.kind}`.toLowerCase();
+    if (!words.every((w) => text.includes(w))) continue;
+    const label = i.label.toLowerCase();
+    const rank = label.startsWith(q) ? 0 : label.split(/[\s\-_/.]+/).some((w) => w.startsWith(words[0])) ? 1 : 2;
+    scored.push([rank, n, i]);
+  }
+  return scored.sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, limit).map((x) => x[2]);
+}
+
 // The open sessions of a project the panel's listing does not hold (stop 3 review): "1 more open session".
 function moreOpenText(n) {
   return `${n} more open ${n === 1 ? "session" : "sessions"}`;
@@ -1074,6 +1137,7 @@ if (typeof module !== "undefined") {
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, staleLiveLabel, startedText, moreOpenText,
     overviewSections, chipText, sinceText, elapsedText, URGENT, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
+    KEYS, shortcutFor, paletteItems, paletteMatch,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
     plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
@@ -1250,9 +1314,13 @@ function startApp() {
     const scan = tool("refresh", "refresh", "Scan now", scanNow);
     const signout = tool("signout", "out", "Sign out", signOut);
 
+    // "Jump to… Ctrl K" (§23.2): the command palette, by pointer too.
+    const jump = h("button", { type: "button", class: "nav-link jump", "aria-keyshortcuts": "Control+K", title: "Jump to… (Ctrl K)",
+      onclick: () => openPalette() }, icon("search"), h("span", { class: "label", text: "Jump to…" }), h("kbd", { class: "kbd", text: "Ctrl K" }));
     sideEl.append(
       h("div", { class: "brand", title: "CC Workspace Manager (ccwm)" },
         h("span", { class: "full", text: "CC Workspace Manager" }), h("span", { class: "short", "aria-hidden": "true", text: "ccwm" })),
+      jump,
       h("ul", { class: "nav" },
         item("overview", "home", "Overview", "#/overview"),
         item("projects", "list", "Projects", "#/projects"),
@@ -1530,18 +1598,23 @@ function startApp() {
     return actionButton("copy-resume", p, { class: "link small", "aria-label": `Copy the resume command of ${p.name}`, text: "Copy resume" });
   }
 
-  async function copyResume(btn, p) {
-    let said = "Copied";
+  // Copy the latest session's resume command: "Copied", "No command" or "Open details to copy"
+  // (null when signed out). No prompt is read (B1).
+  async function copyResumeOf(p) {
     try {
       const s = await api(`/projects/${encodeURIComponent(p.id)}/sessions?limit=1`);
       const cmd = s.items[0] && s.items[0].resume && s.items[0].resume.command;
-      if (!cmd) said = "No command";
-      else await navigator.clipboard.writeText(cmd);
+      if (!cmd) return "No command";
+      await navigator.clipboard.writeText(cmd);
+      return "Copied";
     } catch (e) {
-      if (e.message === "unauthenticated") return;
-      said = "Open details to copy";
+      return e.message === "unauthenticated" ? null : "Open details to copy";
     }
-    copyFeedback(btn, said);
+  }
+
+  async function copyResume(btn, p) {
+    const said = await copyResumeOf(p);
+    if (said) copyFeedback(btn, said);
   }
 
   // "Copied" (or why not) for 2 s (§23.7): in a text button its text; in an icon button its tooltip.
@@ -1965,6 +2038,7 @@ function startApp() {
     tbody.addEventListener("keydown", (ev) => {
       const tr = ev.target;
       if (!(tr instanceof HTMLTableRowElement) || !tr.dataset.key || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (!prefs.shortcuts && ["j", "k", "c"].includes(ev.key)) return; // the single-key ones follow the switch (2.1.4)
       const rows = [...tbody.querySelectorAll("tr[data-key]:not(.group)")];
       const i = rows.indexOf(tr);
       const go = (j) => { ev.preventDefault(); if (rows[j]) rows[j].focus(); };
@@ -2034,7 +2108,7 @@ function startApp() {
         syncToolbar(); renderContent();
       } }, icon(glyph), h("span", { class: "sr-only", text: label }));
     const bar = h("div", { class: "tb", role: "search" },
-      h("label", { class: "search", for: "q" }, icon("search"), search),
+      h("label", { class: "search", for: "q" }, icon("search"), search, h("kbd", { class: "kbd slash", "aria-hidden": "true", text: "/" })),
       segment,
       menuButton("filters", "Filters", filtersMenu), filtersMenu,
       h("span", { class: "sort-group" }, menuButton("sort", h("span", {}, "Sort", h("span", { class: "sort-name" })), sortMenu), order), sortMenu,
@@ -2083,6 +2157,8 @@ function startApp() {
     t.order.replaceChildren(icon(asc ? "up" : "down"), h("span", { class: "sr-only", text: words }));
     t.order.dataset.tip = `${words} (click to reverse)`;
     for (const b of t.bar.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", b.dataset.view === state.view ? "true" : "false");
+    t.bar.querySelector(".slash").hidden = !prefs.shortcuts;
+    t.search.setAttribute("aria-keyshortcuts", prefs.shortcuts ? "/" : "");
     const chips = filterChips(state);
     reconcile(t.chips, chips.map((c) => ({ key: c.key, build: () => h("li", { class: "fchip" }, c.label,
       h("button", { type: "button", "aria-label": `Remove the filter ${c.label}`, text: "×", onclick: () => {
@@ -3019,7 +3095,7 @@ function startApp() {
 
   // Esc closes the panel, unless a menu, a tooltip or a field takes it first.
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "Escape" || !panel || ev.defaultPrevented) return;
+    if (ev.key !== "Escape" || !panel || ev.defaultPrevented || paletteDlg.open || helpDlg.open) return;
     if (openMenu || (ev.target instanceof HTMLInputElement && ev.target.type === "search")) return;
     if (tipFor) return; // the first Esc hides the tooltip
     ev.preventDefault();
@@ -3029,6 +3105,129 @@ function startApp() {
   // An open "⋯" menu stays where it was opened: it closes when anything scrolls or the window resizes.
   window.addEventListener("scroll", () => { closeMenu(); hideTip(0); }, { capture: true, passive: true });
   window.addEventListener("resize", () => { closeMenu(); hideTip(0); });
+
+  // ---- keyboard and the command palette (§23.7) ----------------------------------------------------
+  // The palette navigates, applies filters, opens details or copies (a resume command, a path); it matches
+  // the loaded, privacy-aware projects in the page — its text never reaches the server and is never run.
+  const paletteInput = h("input", { type: "text", class: "pal-in", role: "combobox", "aria-expanded": "true", "aria-controls": "pal-list",
+    "aria-autocomplete": "list", "aria-label": "Jump to a page, a filter or a project", placeholder: "Jump to a page, a filter or a project…",
+    autocomplete: "off", spellcheck: "false" });
+  const paletteList = h("ul", { id: "pal-list", class: "pal-list", role: "listbox", "aria-label": "Results" });
+  const paletteDlg = h("dialog", { class: "palette", "aria-label": "Command palette" },
+    h("div", { class: "pal-h" }, icon("search"), paletteInput),
+    paletteList,
+    h("p", { class: "pal-ft" }, "↑ ↓ to move · Enter to choose · Esc to close"));
+  const helpDlg = h("dialog", { class: "keys-sheet", "aria-labelledby": "keys-title" });
+  document.body.append(paletteDlg, helpDlg);
+  let paletteFrom = null;
+  let paletteShown = [];
+  let paletteAt = 0;
+
+  function openPalette() {
+    if (!session || paletteDlg.open) return;
+    paletteFrom = document.activeElement;
+    closeMenu();
+    hideTip(0);
+    paletteInput.value = "";
+    paletteDlg.showModal();
+    renderPalette();
+    paletteInput.focus();
+  }
+
+  function renderPalette() {
+    const items = paletteItems(listed(), { privacy: priv(), liveAvailable: liveAvailable(), missing: stats ? stats.missing : 0 });
+    paletteShown = paletteMatch(paletteInput.value, items);
+    paletteAt = Math.min(paletteAt, Math.max(0, paletteShown.length - 1));
+    if (paletteInput.value === "") paletteAt = 0;
+    paletteList.replaceChildren(...(paletteShown.length ? paletteShown.map((it, i) => h("li", {
+      id: `pal-${i}`, role: "option", class: "pal-opt", "aria-selected": i === paletteAt ? "true" : "false",
+      onclick: () => runPalette(it) }, h("span", { class: "pal-label", text: it.label }), h("span", { class: "pal-kind", text: it.kind })))
+      : [h("li", { class: "pal-none", role: "presentation", text: "Nothing matches." })]));
+    paletteInput.setAttribute("aria-activedescendant", paletteShown.length ? `pal-${paletteAt}` : "");
+    const active = paletteList.querySelector('[aria-selected="true"]');
+    if (active) active.scrollIntoView({ block: "nearest" });
+  }
+
+  paletteInput.addEventListener("input", () => { paletteAt = 0; renderPalette(); });
+  paletteInput.addEventListener("keydown", (ev) => {
+    const move = (d) => { ev.preventDefault(); if (paletteShown.length) { paletteAt = (paletteAt + d + paletteShown.length) % paletteShown.length; renderPalette(); } };
+    if (ev.key === "ArrowDown") move(1);
+    else if (ev.key === "ArrowUp") move(-1);
+    else if (ev.key === "Enter") { ev.preventDefault(); if (paletteShown[paletteAt]) runPalette(paletteShown[paletteAt]); }
+  });
+  paletteDlg.addEventListener("close", () => {
+    const back = paletteFrom;
+    paletteFrom = null;
+    if (back && back.isConnected && back !== document.body && document.activeElement === document.body) back.focus();
+  });
+  // A click outside the box (on the backdrop) closes it.
+  paletteDlg.addEventListener("click", (ev) => { if (ev.target === paletteDlg) paletteDlg.close(); });
+
+  async function runPalette(it) {
+    const [kind, arg] = it.id.split(/:(.*)/s);
+    const p = store.get(arg);
+    paletteFrom = null; // where focus goes is the choice's business
+    paletteDlg.close();
+    const toProjects = () => navigate({ page: "projects", live: state.live });
+    switch (kind) {
+      case "go": goTo(arg); break;
+      case "activity": state = { ...state, activity: arg, page: 0 }; ui = null; toProjects(); break;
+      case "filter": state = withFilter(state, arg, true); ui = null; toProjects(); break;
+      case "live": navigate({ page: "projects", live: arg }); break;
+      case "details": if (p) openDetail(p, document.activeElement); break;
+      case "copy": if (p) { const said = await copyResumeOf(p); if (said) announce(said === "Copied" ? `Resume command of ${p.name} copied` : said); } break;
+      case "path":
+        if (p && p.path) {
+          try { await navigator.clipboard.writeText(p.path); announce(`Path of ${p.name} copied`); } catch (_) { announce("Copy failed"); }
+        }
+        break;
+      default: break;
+    }
+  }
+
+  // The `?` sheet: the keys, and the switch for the single-key ones.
+  function openHelp() {
+    const sw = h("input", { type: "checkbox", id: "shortcuts-sheet" });
+    sw.checked = prefs.shortcuts;
+    sw.addEventListener("change", () => setShortcuts(sw.checked));
+    helpDlg.replaceChildren(
+      h("div", { class: "keys-h" }, h("h2", { id: "keys-title", text: "Keyboard shortcuts" }),
+        h("button", { type: "button", class: "icon-btn", "aria-label": "Close", text: "×", onclick: () => helpDlg.close() })),
+      h("dl", { class: "keys" }, ...KEYS.flatMap(([k, what]) => [h("dt", {}, h("kbd", { class: "kbd", text: k })), h("dd", { text: what })])),
+      h("p", {}, h("label", { class: "inline", for: "shortcuts-sheet" }, sw, "Single-key shortcuts"),
+        h("span", { class: "small muted", text: " (/, g, ?, j, k, c). Off: only Ctrl K and the arrow keys. Remembered in this browser." })));
+    helpDlg.showModal();
+  }
+
+  function setShortcuts(on) {
+    prefs = { ...prefs, shortcuts: Boolean(on) };
+    savePrefs();
+    for (const id of ["shortcuts", "shortcuts-sheet"]) { const el = document.getElementById(id); if (el) el.checked = prefs.shortcuts; }
+    syncToolbar();
+  }
+
+  // Typing: an editable field has focus (single keys are text there, not shortcuts).
+  const typingIn = (t) => t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+  let pendingKey = null;
+  let pendingTimer = 0;
+  document.addEventListener("keydown", (ev) => {
+    if (!session || paletteDlg.open || helpDlg.open || ev.defaultPrevented) return;
+    const r = shortcutFor(ev.key, { ctrl: ev.ctrlKey, meta: ev.metaKey, alt: ev.altKey }, typingIn(ev.target), prefs.shortcuts, pendingKey);
+    clearTimeout(pendingTimer);
+    pendingKey = r.pending;
+    if (pendingKey) pendingTimer = setTimeout(() => { pendingKey = null; }, 1500);
+    if (!r.action) return;
+    ev.preventDefault();
+    switch (r.action) {
+      case "palette": openPalette(); break;
+      case "help": openHelp(); break;
+      case "search":
+        if (page !== "projects") navigate({ page: "projects", live: state.live });
+        setTimeout(() => { const q = document.getElementById("q"); if (q) { q.focus(); q.select(); } }, 0);
+        break;
+      default: goTo(r.action); break;
+    }
+  });
 
   // ---- settings page ------------------------------------------------------------------------
 
@@ -3121,8 +3320,13 @@ function startApp() {
           h("span", { text: p.name }), p.display_path ? h("span", { class: "path small", text: ` ${p.display_path}` }) : null, " ",
           h("button", { type: "button", class: "link small", "aria-label": `Unhide ${p.name}`, text: "Unhide", onclick: () => setIgnored({ id: p.id, name: p.name, ignored: true }, false) }))))
         : h("p", { class: "muted small", text: "No project is hidden." }));
+    const keys = h("input", { type: "checkbox", id: "shortcuts" });
+    keys.checked = prefs.shortcuts;
+    keys.addEventListener("change", () => setShortcuts(keys.checked));
     const browser = h("section", {}, h("h2", { class: "settings-h", text: "This browser" }),
-      h("p", { class: "small muted", text: "The theme, privacy mode, view and the folded sidebar are remembered in this browser; the defaults above apply until it chooses." }),
+      h("p", { class: "small muted", text: "The theme, privacy mode, view, the folded sidebar and the keyboard shortcuts are remembered in this browser; the defaults above apply until it chooses." }),
+      h("p", {}, h("label", { class: "inline", for: "shortcuts" }, keys, "Keyboard shortcuts"),
+        h("span", { class: "small muted", text: " — / search, g o / g p / g u, ?, and j k c in the list. Ctrl K (the palette) and the arrow keys always work." })),
       h("button", { type: "button", text: "Sign out", onclick: signOut }));
     return h("section", { class: "settings-page", "aria-label": "Settings" },
       h("p", { class: "small muted", text: "Saved to config.toml (comments there are not kept). Changes marked \"requires restart\" take effect after ccwm restarts." }),
