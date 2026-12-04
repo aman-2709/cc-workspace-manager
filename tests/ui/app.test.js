@@ -1596,3 +1596,23 @@ test("Waiting rows: state, time and actions side by side (a subgrid); the title 
   assert.match(js, /const title = waitingTitle\(p, focus\);/);
   assert.match(js, /h\("span", \{ class: "attn-state" \}, liveEl\(p\.live, focus\),\n\s*sinceText\(p\.live\) \? h\("span", \{ class: "what faint"/, "the time under the state");
 });
+
+test("the activity segment: nothing pressed under a sidebar item's filter; All then shows every project", () => {
+  const { segmentPressed, withActivity, withSideFilter: side, currentNav: nav, DEFAULT_QUERY: Q } = require("../../web/app.js");
+  const base = { ...Q, view: "table", page: 0 };
+  assert.strictEqual(segmentPressed(base), "all", "plain Projects: All");
+  for (const item of ["waiting", "open", "uncommitted", "missing"]) {
+    const s = side(base, item);
+    assert.strictEqual(segmentPressed(s), null, `${item}: All must not look selected`);
+    const all = withActivity(s, "all");
+    assert.strictEqual(nav("projects", all), "projects", `${item}: All leaves the sidebar filter`);
+    assert.strictEqual(segmentPressed(all), "all", `${item}: and is pressed`);
+    assert.ok(!all.live && !all.dirty && all.activity === "all");
+  }
+  const today = withActivity(side(base, "uncommitted"), "today");
+  assert.ok(today.dirty && today.activity === "today", "the other values narrow the filtered list");
+  assert.strictEqual(segmentPressed(today), "today");
+  assert.strictEqual(segmentPressed({ ...base, dirty: true, q: "api" }), "all", "with a search the list is not the sidebar item's");
+  assert.strictEqual(withActivity({ ...base, q: "api", sort: "name" }, "all").sort, "name", "sort and search stay");
+  assert.strictEqual(withActivity({ ...base, q: "api", sort: "name" }, "all").q, "api");
+});

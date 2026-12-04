@@ -757,6 +757,20 @@ function withSideFilter(state, item) {
   return state;
 }
 
+// The activity segment's pressed value: none while a sidebar item's filter names the list (Waiting for me, Open
+// sessions, Uncommitted, Missing), where a pressed "All" would claim every project is shown (polish round,
+// 2026-12-04); otherwise the activity.
+function segmentPressed(state) {
+  return currentNav("projects", state) === "projects" ? state.activity : null;
+}
+
+// A click on the activity segment: that activity. "All" also leaves a sidebar item's filter, so it shows all the
+// projects and is shown pressed (else the click would leave nothing pressed); the other values narrow the list.
+function withActivity(state, value) {
+  const next = { ...state, activity: value, page: 0 };
+  return value === "all" && segmentPressed(next) === null ? withSideFilter(next, "projects") : next;
+}
+
 // The sidebar is a 56 px rail below a 1,200 px window, while the user folded it, and (from step 7)
 // below 1,600 px while the details panel is open.
 function isRail(width, folded, panelOpen) {
@@ -1197,7 +1211,7 @@ if (typeof module !== "undefined") {
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
     changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
-    parseRoute, routeHash, currentNav, withSideFilter, isRail, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
+    parseRoute, routeHash, currentNav, withSideFilter, segmentPressed, withActivity, isRail, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
   };
 }
 
@@ -2188,7 +2202,12 @@ function startApp() {
     searchBox.addEventListener("focusout", (ev) => { if (!searchBox.contains(ev.relatedTarget)) searchBox.classList.remove("expanded"); });
     const segment = h("div", { class: "seg", role: "group", "aria-label": "Activity" },
       ...ACTIVITY_SEGMENT.map(([v, label]) => h("button", { type: "button", "data-activity": v, "aria-pressed": "false",
-        onclick: () => { state = { ...state, activity: v, page: 0 }; syncToolbar(); reload(); } },
+        onclick: () => {
+          const live = state.live;
+          state = withActivity(state, v);
+          if (state.live !== live) { navigate({ page: "projects", live: state.live }); return; } // the route shows it
+          syncToolbar(); reload();
+        } },
       h("span", { text: label }), h("span", { class: "n" }))));
 
     // Filters: checkboxes that stay open for more than one choice; the live filters (one at a time,
@@ -2239,7 +2258,7 @@ function startApp() {
     const t = ui.tools;
     for (const b of t.segment.querySelectorAll("[data-activity]")) {
       const [, , key] = ACTIVITY_SEGMENT.find(([v]) => v === b.dataset.activity);
-      b.setAttribute("aria-pressed", state.activity === b.dataset.activity ? "true" : "false");
+      b.setAttribute("aria-pressed", segmentPressed(state) === b.dataset.activity ? "true" : "false");
       b.querySelector(".n").textContent = stats && typeof stats[key] === "number" ? String(stats[key]) : "";
     }
     for (const b of t.filtersMenu.querySelectorAll("[data-filter]")) b.setAttribute("aria-checked", filterOn(state, b.dataset.filter) ? "true" : "false");
