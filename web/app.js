@@ -2083,6 +2083,7 @@ function startApp() {
   let tipTimer = 0;
 
   function showTip(el) {
+    if (el.hasAttribute("data-tip-cut") && el.scrollWidth <= el.clientWidth + 1) return; // a name that fits: no tooltip
     clearTimeout(tipTimer);
     tipFor = el;
     tipEl.textContent = el.dataset.tip;
@@ -2271,7 +2272,7 @@ function startApp() {
     const copy = copyResumeControl(p);
     return h("li", { class: `card${p.missing_since ? " missing" : ""}` },
       h("div", { class: "head" },
-        h("h3", { class: "cell-text", "data-fit": "", "data-tip": p.name, text: p.name }),
+        nameText("", p.name, "h3"),
         ...activityBadge(p, "small muted activity", "c", lastActivityCell(p.activity, p.sessions, now()).text)),
       live ? h("p", { class: "line live-line" }, live) : null,
       pathEl(p),
@@ -2312,10 +2313,14 @@ function startApp() {
   // A cell's text that may end in "…": the whole text (or a richer one) in the shared tooltip, and
   // focusable while it is cut short (`fitFocus`), so the keyboard reaches the tooltip too.
   const fitText = (cls, text, tip) => h("span", { class: `cell-text ${cls}`, "data-fit": "", "data-tip": tip || text, text });
+  // A project's name: cut with "…" when too long, and only then focusable and with its whole text in the tooltip
+  // (`data-tip-cut`, round 3: a name that fits shows no tooltip). `fit` false: never focusable (inside a button).
+  const nameText = (cls, name, tag = "span", fit = true) => h(tag, { class: `cell-text ${cls}`, "data-fit": fit ? "" : null, "data-tip": name,
+    "data-tip-cut": "", text: name });
 
   const CELL = {
     name: (p) => h("td", { class: "c-name" }, h("div", { class: "nm" },
-      h("span", { class: "nm-1" }, fitText("nm-text", p.name), ...stateTags(p).map((t) => h("span", { class: "tag", text: t }))),
+      h("span", { class: "nm-1" }, nameText("nm-text", p.name), ...stateTags(p).map((t) => h("span", { class: "tag", text: t }))),
       pathEl(p, "span", "nm-2 path"))),
     live: (p) => h("td", { class: "c-live" }, liveEl(p.live) || h("span", { class: "faint", "aria-label": "No open session", text: "—" })),
     when: (p) => {
@@ -3034,7 +3039,7 @@ function startApp() {
     // Three columns shared by every row (a subgrid): the name over the title, which takes the free width; the state
     // over "since"; the actions. State, time and actions sit together, never spread across the row.
     return h("div", { class: `attn-row ${urgent ? "urgent" : "waiting"}` },
-      h("span", { class: "who" }, h("span", { class: "cell-text name", "data-fit": "", "data-tip": p.name, text: p.name }),
+      h("span", { class: "who" }, nameText("name", p.name),
         // The title only when the latest recorded session is the open one in this state (B2), as a quotation.
         title ? h("span", { class: "cell-text session-title small", "data-fit": "", "data-tip": `${SESSION_TITLE_LABEL}: ${quotedTitle(title)}`, text: quotedTitle(title) }) : null),
       h("span", { class: "attn-state" }, liveEl(p.live, focus),
@@ -3064,7 +3069,7 @@ function startApp() {
     const s = latestSessionCell(p.sessions, now());
     const f = sessionFacts(p.sessions, now());
     return h("li", { class: "cont-row" },
-      h("div", { class: "who" }, h("span", { class: "cell-text name", "data-fit": "", "data-tip": p.name, text: p.name }), pathEl(p, "span", "path cell-path")),
+      h("div", { class: "who" }, nameText("name", p.name), pathEl(p, "span", "path cell-path")),
       h("div", { class: "story" }, h("span", { class: `cell-text ${s.title ? "session-title" : "faint"}`, "data-fit": "", "data-tip": s.tip, text: s.text }),
         h("span", { class: "when", "data-tip": RECORDED_TIP, text: `Last session ${f.when} · ${p.sessions.count} recorded` })),
       gitBrief(p.git),
@@ -3077,7 +3082,7 @@ function startApp() {
     const a = lastActivityCell(p.activity, p.sessions, now());
     return actionButton("details", p, { class: "dirty-tile", "aria-label": `${p.name}: uncommitted changes. Details` },
       // One line: only the name gives way ("…", the whole name in the tooltip); the time and the tag never wrap.
-      h("span", { class: "tile-1" }, h("b", { class: "cell-text", "data-tip": p.name, text: p.name }), h("span", { class: "faint", text: `· ${a.text}` }),
+      h("span", { class: "tile-1" }, nameText("", p.name, "b", false), h("span", { class: "faint", text: `· ${a.text}` }),
         p.activity && p.activity.status === "dormant" ? h("span", { class: "tag", text: "dormant" }) : null),
       gitBrief(p.git));
   }

@@ -976,15 +976,15 @@ test("Working (background task) counts minutes, then whole hours, from the earli
     `${label} · 1 h`, "what the counter computes from the element's data");
 });
 
-test("a long live label ends in an ellipsis in the table cell and on cards, the tooltip holding the whole state", () => {
+test("a long live label wraps (never cut, round 3) in the table cell, on cards and Waiting rows; the tooltip holds the whole state", () => {
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   // v0.4: the table fits at 1,280 px with the panel closed (the Playwright script checks it at every stop).
   assert.match(css, /^\.pt \.w-name \{ width: 22%; \} \.pt \.w-live \{ width: 15rem; \}/m);
-  assert.match(css, /^\.live-line \.live \{ max-width: 100%; \}/m, "the indicator never runs past its card");
-  assert.match(css, /^td > \.live \{ max-width: 100%; \}/m, "nor its cell");
-  for (const sel of ["\\.live-line \\.live-label", "td > \\.live \\.live-label"]) {
-    assert.match(css, new RegExp(`^${sel} \\{ min-width: 0; overflow: hidden; text-overflow: ellipsis; \\}`, "m"), "the label shrinks with an ellipsis");
-  }
+  assert.match(css, /^\.live-line \.live, td > \.live, \.attn-row \.live \{ max-width: 100%; min-width: 0; \}/m, "the indicator never runs past its card, cell or row");
+  assert.match(css, /^\.live-line \.live-label, td > \.live \.live-label, \.attn-row \.live-label \{ min-width: 0; white-space: normal; \}/m, "it wraps instead");
+  assert.match(css, /^\.live-line \{ white-space: normal; overflow: visible; \}/m, "the card's live line may take two lines");
+  assert.doesNotMatch(css, /live-label[^{]*\{[^}]*text-overflow: ellipsis/, "no live label ends in an ellipsis");
+  assert.match(css, /^\.live-dot \{[^}]*margin-top: calc\(\(1lh - 0\.6rem\) \/ 2\);/m, "the dot beside the first line");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /h\("p", \{ class: "line live-line" \}, live\)/, "the card's live line has the class");
   assert.match(js, /h\("td", \{ class: "c-live" \}, liveEl\(p\.live\) \|\|/, "the table's indicator is a direct child of its cell");
@@ -1577,7 +1577,7 @@ test("an Uncommitted tile keeps name, date and the dormant tag on one line; only
   assert.match(css, /^\.dirty-tile \.tile-1 > b \{ flex: 0 1 auto; min-width: 0; \}/m, "the name shrinks");
   assert.match(css, /^\.dirty-tile \.tile-1 > :not\(b\) \{ flex: none; \}/m, "the date and the tag do not");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  assert.match(js, /h\("b", \{ class: "cell-text", "data-tip": p\.name, text: p\.name \}\)/, "a cut name has its whole text in the tooltip");
+  assert.match(js, /nameText\("", p\.name, "b", false\)/, "a cut name has its whole text in the tooltip (round 3: only when cut; not focusable inside the tile's button)");
 });
 
 test("Waiting rows: state, time and actions side by side (a subgrid); the title only for the session in the row's state", () => {
@@ -1808,4 +1808,14 @@ test("Git: the counts per kind, or \"N changed\" where they do not fit — cards
   assert.match(css, /^\[data-git-alt\]:not\(\.short\) > \.alt-short, \[data-git-alt\]\.short > \.alt-full \{ display: none; \}/m);
   assert.match(css, /^\.pt \.git\.wrap \{ flex-wrap: wrap;/m, "the table cell wraps rather than clip");
   assert.match(css, /^\.card p\.line\.wrap \{ white-space: normal; \}/m, "so does the card line");
+});
+
+test("names: cut with an ellipsis, and only then a tooltip and a tab stop (round 3)", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /const nameText = \(cls, name, tag = "span", fit = true\) => h\(tag, \{ class: `cell-text \$\{cls\}`, "data-fit": fit \? "" : null, "data-tip": name,\s*"data-tip-cut": "", text: name \}\);/);
+  assert.match(js, /if \(el\.hasAttribute\("data-tip-cut"\) && el\.scrollWidth <= el\.clientWidth \+ 1\) return; \/\/ a name that fits: no tooltip/);
+  for (const use of ['nameText("nm-text", p.name)', 'nameText("", p.name, "h3")', 'nameText("name", p.name)', 'nameText("", p.name, "b", false)']) {
+    assert.ok(js.includes(use), use);
+  }
+  assert.doesNotMatch(js, /"data-tip": p\.name, text: p\.name/, "every name goes through nameText");
 });
