@@ -237,7 +237,6 @@ button[aria-disabled="true"], button[aria-disabled="true"]:hover {
 /* A session's title is Claude Code's text, not ccwm's: shown as a quotation (app.js adds the
    quotation marks), so a title worded like a status is not read as the project's state. */
 .session-title { font-style: italic; }
-time[tabindex] { border-bottom: 1px dotted var(--muted); }
 
 /* ---- Projects: the table (§23.4). Never wider than its box: no min-width, a fixed layout, every cell ends
    in "…"; the renderer chooses the columns (app.js `columnSet`), CSS only sizes them. Not a scroll container
@@ -264,8 +263,7 @@ table.pt { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 .pt .nm-2 { display: block; font-size: var(--t-xs); }
 .tag { flex: none; padding: 0 6px; border-radius: var(--r-pill); background: var(--warn-bg); color: var(--warn-fg); font-size: var(--t-xs); }
 .pt .when { display: inline-grid; line-height: 1.25; }
-.pt .when.has-tip { border-bottom: none; } /* the time itself is underlined, not "estimated" */
-.pt .when-1 { border-bottom: 1px dotted var(--muted); justify-self: start; }
+.pt .when-1 { justify-self: start; }
 .pt .when-2 { font-size: var(--t-xs); }
 .pt .git { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
 .pt .git .branch { flex: 0 1 auto; min-width: 2.5rem; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: var(--t-xs); }
@@ -312,11 +310,12 @@ button.more:hover, button.more[aria-expanded="true"] { border-color: var(--line)
 .menu .menu-item[role="menuitemradio"], .menu .menu-item[role="menuitemcheckbox"] { position: relative; padding-left: 1.6rem; }
 .menu .menu-item[aria-checked="true"]::before { content: "✓"; position: absolute; left: 0.55rem; }
 
-/* The activity badge ("Today"): focusable, underlined like the other times with details; its
-   tooltip is one shared popover in the top layer (app.js places it), so no card or table clips it. */
-.has-tip { border-bottom: 1px dotted var(--muted); cursor: help; }
+/* A relative time with details (the activity badge, the table's Last activity): focusable, not underlined (polish
+   round, 2026-12-04); its tooltip is one shared popover in the top layer (app.js places it), shown on hover and on
+   keyboard focus, so no card or table clips it. */
+.has-tip { cursor: help; }
 /* As a button it keeps the text's look: no box, the colour and size of its classes (.muted, .small). */
-button.has-tip { background: none; border-width: 0 0 1px; border-radius: 0; padding: 0; line-height: inherit; }
+button.has-tip { background: none; border: none; border-radius: 0; padding: 0; line-height: inherit; }
 .tip { position: fixed; inset: auto; margin: 0; max-width: 24rem; padding: 0.35rem 0.6rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r-ctl); box-shadow: var(--shadow); font-size: var(--t-sm); white-space: pre-line; overflow: visible; }
 
 /* ---- The command palette and the keys sheet (§23.7): modal dialogs near the top, no animation ---- */

@@ -836,8 +836,10 @@ test("the activity badge: an underlined button, its tooltip on hover, keyboard f
   // v0.4: the table's Last activity cell carries the same tooltip, focusable (§23.4).
   assert.match(js, /h\("span", \{ class: "when has-tip", tabindex: "0", "data-tip": c\.tip \}/, "in the table");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
-  assert.match(css, /\.has-tip \{ border-bottom: 1px dotted var\(--muted\);/, "dotted underline");
-  assert.match(css, /button\.has-tip \{ background: none; border-width: 0 0 1px;/, "the button keeps the text's look");
+  // No dotted underline on relative times (polish round, 2026-12-04); the tooltip stays on hover and focus.
+  assert.doesNotMatch(css, /dotted var\(--muted\)/, "no dotted underline");
+  assert.match(css, /^\.has-tip \{ cursor: help; \}/m);
+  assert.match(css, /button\.has-tip \{ background: none; border: none;/, "the button keeps the text's look");
   assert.match(css, /\.tip \{[^}]*white-space: pre-line/, "two lines");
 });
 
