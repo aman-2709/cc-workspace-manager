@@ -1006,6 +1006,9 @@ function shortcutFor(key, mods, typing, enabled, pending) {
 // The palette's entries from the loaded, privacy-aware projects (§23.7): pages, filters, and per project
 // "Open details", "Copy resume command" (with a session, not in privacy mode) and "Copy path" (not in privacy
 // mode). It navigates, filters, opens details or copies — nothing else.
+// The theme choices of this browser (Settings and the palette; polish round 2): value and label.
+const THEMES = [["dark", "Dark"], ["light", "Light"], ["system", "System"]];
+
 function paletteItems(projects, o) {
   const items = [
     { id: "go:overview", label: "Go to Overview", kind: "Page" }, { id: "go:projects", label: "Go to Projects", kind: "Page" },
@@ -1015,6 +1018,7 @@ function paletteItems(projects, o) {
     ...ACTIVITY_SEGMENT.filter(([v]) => v !== "all").map(([v, l]) => ({ id: `activity:${v}`, label: `Show ${l === "Today" ? "active today" : l.toLowerCase()}`, kind: "Filter" })),
     ...FILTER_ITEMS.map(([k, l]) => ({ id: `filter:${k}`, label: l, kind: "Filter" })),
     ...(o.liveAvailable ? LIVE_FILTERS.map(([v, l]) => ({ id: `live:${v}`, label: `Show ${l === "Open" ? "open sessions" : l.toLowerCase()}`, kind: "Filter" })) : []),
+    ...THEMES.map(([v, l]) => ({ id: `theme:${v}`, label: `Theme: ${l}`, kind: "Theme" })),
   ].filter(Boolean);
   for (const p of projects) {
     items.push({ id: `details:${p.id}`, label: `${p.name}`, kind: "Open details" });
@@ -1201,7 +1205,7 @@ if (typeof module !== "undefined") {
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
     copyResumeBlocked, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
-    KEYS, shortcutFor, paletteItems, paletteMatch,
+    KEYS, shortcutFor, paletteItems, paletteMatch, THEMES,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
     plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
@@ -1241,9 +1245,6 @@ const ICON_PATHS = {
   gear: ["M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"],
   eye: ["M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
   refresh: ["M20 11a8 8 0 1 0-2.3 5.7", "M20 4v7h-7"],
-  sun: ["M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z", "M12 1v2", "M12 21v2", "M4.2 4.2l1.4 1.4", "M18.4 18.4l1.4 1.4", "M1 12h2", "M21 12h2", "M4.2 19.8l1.4-1.4", "M18.4 5.6l1.4-1.4"],
-  moon: ["M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"],
-  monitor: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4"],
   out: ["M9 4H5v16h4", "M14 8l4 4-4 4", "M18 12H9"],
   fold: ["M4 4h16v16H4z", "M9 4v16"],
   terminal: ["M4 5h16v14H4z", "M7 9l3 3-3 3", "M12 15h5"],
@@ -1335,7 +1336,6 @@ function startApp() {
   // ---- the sidebar (REQUIREMENTS.md §23.2) --------------------------------------------------------
   // Built once and updated in place, so an open theme menu, a focused item or an open "Why?"
   // survives every update.
-  const THEMES = [["dark", "Dark", "moon"], ["light", "Light", "sun"], ["system", "System", "monitor"]];
   const side = buildSide();
 
   function buildSide() {
@@ -1353,9 +1353,6 @@ function startApp() {
       nav[key] = { li: h("li", {}, a), a, count, note, label };
       return nav[key].li;
     };
-    // The sidebar's tools: a compact row of icon buttons, named and with the shared tooltip (stop 4 review).
-    const tool = (id, ico, label, onclick) => h("button", { type: "button", id, class: "tool icon-btn", "aria-label": label, "data-tip": label, onclick },
-      icon(ico));
     const row = (mark, ...rest) => h("div", { class: "row" }, mark, ...rest);
     const mark = () => h("span", { class: "mark", "aria-hidden": "true" });
 
@@ -1375,10 +1372,6 @@ function startApp() {
       why.setAttribute("aria-expanded", open ? "true" : "false");
     });
     const version = h("span", { class: "txt faint" });
-    const [theme, themeMenu] = themeControl();
-    const privacy = tool("privacy", "eye", "Privacy: off", () => { prefs = { ...prefs, privacy: !priv() }; savePrefs(); privacyChanged(); });
-    const scan = tool("refresh", "refresh", "Scan now", scanNow);
-    const signout = tool("signout", "out", "Sign out", signOut);
 
     // "Jump to… Ctrl K" (§23.2): the command palette, by pointer too.
     const jump = h("button", { type: "button", class: "nav-link jump", "aria-keyshortcuts": "Control+K", title: "Jump to… (Ctrl K)",
@@ -1402,46 +1395,40 @@ function startApp() {
         sandbox,
         row(liveMark, live, why),
         whyNote,
-        row(null, version),
-        h("div", { class: "tools" }, theme, themeMenu, privacy, scan, signout)));
-    return { nav, fold, serviceMark, service, discovery, sandbox, liveMark, live, why, whyNote, version, theme, themeMenu, privacy, scan, whyKey: "" };
+        row(null, version)));
+    return { nav, fold, serviceMark, service, discovery, sandbox, liveMark, live, why, whyNote, version, whyKey: "" };
   }
 
-  // The theme: a three-way menu (Dark, Light, System) of this browser's choice.
-  function themeControl() {
-    const btn = h("button", { type: "button", id: "theme", class: "tool icon-btn", popovertarget: "theme-menu", "aria-haspopup": "menu",
-      "aria-expanded": "false", "aria-controls": "theme-menu" });
-    const menu = h("div", { id: "theme-menu", class: "menu", role: "menu", popover: "auto", "aria-label": "Theme" },
-      ...THEMES.map(([value, label]) => h("button", { type: "button", role: "menuitemradio", tabindex: "-1", class: "menu-item",
-        "data-value": value, "aria-checked": "false", text: label,
-        onclick: () => {
-          menu.hidePopover();
-          prefs = { ...prefs, theme: value };
-          savePrefs();
-          applyTheme();
-          btn.focus();
-        } })));
-    menuKeys(btn, menu, "left");
-    return [btn, menu];
+  // ---- the heading row's tools (polish round 2): Scan now and the privacy toggle, at the right end of every
+  // page's heading row, beside the notice slot (no top bar). The theme is in Settings and the palette; Sign out in
+  // Settings.
+  const headTools = {
+    scan: h("button", { type: "button", id: "refresh", class: "btn", "data-tip": "Scan for projects now", onclick: () => scanNow() },
+      icon("refresh"), h("span", { text: "Scan now" })),
+    privacy: h("button", { type: "button", id: "privacy", class: "btn privacy-toggle", "aria-pressed": "false",
+      onclick: () => { prefs = { ...prefs, privacy: !priv() }; savePrefs(); privacyChanged(); } },
+    icon("eye"), h("span", { class: "btn-label" })),
+  };
+  headEl.parentElement.append(h("div", { class: "head-tools" }, headTools.scan, headTools.privacy));
+
+  // This browser's theme (Dark, Light, System): from Settings or the palette.
+  function setTheme(value) {
+    prefs = { ...prefs, theme: value };
+    savePrefs();
+    applyTheme();
   }
 
   function applyTheme() {
     if (prefs.theme === "system") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", prefs.theme);
-    const [, label, ico] = THEMES.find(([v]) => v === prefs.theme) || THEMES[0];
-    side.theme.replaceChildren(icon(ico));
-    side.theme.setAttribute("aria-label", `Theme: ${label}`);
-    side.theme.dataset.tip = `Theme: ${label}`;
-    for (const el of side.themeMenu.querySelectorAll("[data-value]")) {
-      el.setAttribute("aria-checked", el.dataset.value === prefs.theme ? "true" : "false");
-    }
+    for (const el of document.querySelectorAll('input[name="theme"]')) el.checked = el.value === prefs.theme; // Settings, when shown
   }
 
+  // The privacy toggle says its state in words ("Privacy on", "Privacy off"); on, it takes the warning colours.
   function applyPrivacy() {
-    const text = priv() ? "Privacy: on" : "Privacy: off";
-    side.privacy.setAttribute("aria-pressed", priv() ? "true" : "false");
-    side.privacy.setAttribute("aria-label", text);
-    side.privacy.dataset.tip = `${text}. Hides paths, user names, remote URLs, session titles, prompts and resume commands`;
+    headTools.privacy.setAttribute("aria-pressed", priv() ? "true" : "false");
+    headTools.privacy.querySelector(".btn-label").textContent = priv() ? "Privacy on" : "Privacy off";
+    headTools.privacy.dataset.tip = `${priv() ? "On" : "Off"}: privacy mode hides paths, user names, remote URLs, session titles, prompts and resume commands`;
     const q = document.getElementById("q");
     if (q) q.placeholder = priv() ? "Search name or branch" : "Search name, path or branch";
   }
@@ -2258,9 +2245,9 @@ function startApp() {
 
   // Scan now (the sidebar's status block): one request, then the button rests for 2 s.
   async function scanNow() {
-    side.scan.disabled = true;
+    headTools.scan.disabled = true;
     try { await api("/refresh", { method: "POST" }); } catch (_) { /* the discovery line reports problems */ }
-    setTimeout(() => { side.scan.disabled = false; }, 2000);
+    setTimeout(() => { headTools.scan.disabled = false; }, 2000);
   }
 
   // Bring the toolbar in line with `state`, the counts and live availability.
@@ -3307,6 +3294,7 @@ function startApp() {
       case "activity": state = { ...state, activity: arg, page: 0 }; ui = null; toProjects(); break;
       case "filter": state = withFilter(state, arg, true); ui = null; toProjects(); break;
       case "live": navigate({ page: "projects", live: arg }); break;
+      case "theme": setTheme(arg); announce(`Theme: ${(THEMES.find(([v]) => v === arg) || THEMES[0])[1]}`); break;
       case "details": if (p) openDetail(p, document.activeElement); break;
       case "copy": if (p) { const said = await copyResumeOf(p); if (said) announce(said === "Copied" ? `Resume command of ${p.name} copied` : said); } break;
       case "path":
@@ -3456,11 +3444,19 @@ function startApp() {
     const keys = h("input", { type: "checkbox", id: "shortcuts" });
     keys.checked = prefs.shortcuts;
     keys.addEventListener("change", () => setShortcuts(keys.checked));
+    const theme = h("fieldset", { class: "theme-choice" }, h("legend", { text: "Theme" }),
+      ...THEMES.map(([v, l]) => {
+        const radio = h("input", { type: "radio", name: "theme", id: `theme-${v}`, value: v });
+        radio.checked = prefs.theme === v;
+        radio.addEventListener("change", () => { if (radio.checked) setTheme(v); });
+        return h("label", { class: "inline", for: `theme-${v}` }, radio, l);
+      }));
     const browser = h("section", {}, h("h2", { class: "settings-h", text: "This browser" }),
       h("p", { class: "small muted", text: "The theme, privacy mode, view, the folded sidebar and the keyboard shortcuts are remembered in this browser; the defaults above apply until it chooses." }),
+      theme,
       h("p", {}, h("label", { class: "inline", for: "shortcuts" }, keys, "Keyboard shortcuts"),
         h("span", { class: "small muted", text: " — / search, g o / g p / g u, ?, and j k c in the list. Ctrl K (the palette) and the arrow keys always work." })),
-      h("button", { type: "button", text: "Sign out", onclick: signOut }));
+      h("button", { type: "button", id: "signout", class: "btn", onclick: signOut }, icon("out"), h("span", { text: "Sign out" })));
     return h("section", { class: "settings-page", "aria-label": "Settings" },
       h("p", { class: "small muted", text: "Saved to config.toml (comments there are not kept). Changes marked \"requires restart\" take effect after ccwm restarts." }),
       form, ignored, browser);

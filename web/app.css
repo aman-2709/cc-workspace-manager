@@ -68,7 +68,10 @@ main { flex: 1; padding: var(--s5) var(--s5) var(--s6); width: 100%; }
 main:focus { outline: none; }
 /* The heading row: the page heading, and the notice slot in the same row (stop 4 review). The slot's column is
    there whether or not a notice shows, so a notice appearing moves nothing; an opened one drops over the page. */
-.head-row { display: grid; grid-template-columns: minmax(0, auto) minmax(14rem, 1fr); align-items: start; gap: var(--s2) var(--s4); margin-bottom: var(--s4); }
+.head-row { display: grid; grid-template-columns: minmax(0, auto) minmax(14rem, 1fr) auto; align-items: start; gap: var(--s2) var(--s4); margin-bottom: var(--s4); }
+/* Scan now and the privacy toggle at the right end of the heading row (polish round 2): no top bar. */
+.head-tools { display: flex; align-items: center; gap: var(--s2); }
+.app.signed-out .head-tools { visibility: hidden; }
 .page-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s1) var(--s3); min-height: 2rem; }
 .page-head h1 { margin: 0; font-size: var(--t-lg); font-weight: 650; }
 .page-head .sub { margin: 0; color: var(--muted); font-size: var(--t-sm); }
@@ -104,12 +107,11 @@ main:focus { outline: none; }
 .why-note { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: var(--s2); color: var(--fg); }
 .why-note p { margin: 0 0 var(--s1); }
 .why-note p:last-child { margin: 0; }
-.tools { display: flex; gap: var(--s1); margin-top: var(--s1); }
-.tool { min-width: 32px; min-height: 30px; }
 .svc .mark[tabindex] { cursor: help; }
 button.nav-link { width: 100%; border: none; background: none; font-size: var(--t-base); text-align: left; }
 button.nav-link:hover { background: var(--hover); }
-#privacy[aria-pressed="true"] { background: var(--warn-bg); color: var(--warn-fg); }
+/* The privacy toggle: its state in words, and on, the warning colours with a matching border. */
+#privacy[aria-pressed="true"], #privacy[aria-pressed="true"]:hover { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-fg); }
 
 /* "Jump to… Ctrl K": the command palette by pointer (§23.2). */
 .jump { border: 1px solid var(--line); background: var(--bg); color: var(--muted); }
@@ -123,7 +125,6 @@ button.nav-link:hover { background: var(--hover); }
 .app.rail .brand .full { display: none; }
 .app.rail .brand .short { display: inline; font-size: var(--t-sm); }
 .app.rail .nav-link { justify-content: center; padding: 0; }
-.app.rail .tools { flex-direction: column; align-items: center; }
 .app.rail .nav-link .label, .app.rail .nav-link .count, .app.rail .svc .txt {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }

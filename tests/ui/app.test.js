@@ -1162,7 +1162,7 @@ test("the notice slot keeps its height and an opened notice drops over the page"
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   assert.match(css, /^\.notice-slot \{ position: relative; height: 2rem; \}/m, "a fixed height, never :empty-collapsed");
   // Stop 4 review: in the heading row (no band of its own), its column there with or without a notice.
-  assert.match(css, /^\.head-row \{ display: grid; grid-template-columns: minmax\(0, auto\) minmax\(14rem, 1fr\);/m);
+  assert.match(css, /^\.head-row \{ display: grid; grid-template-columns: minmax\(0, auto\) minmax\(14rem, 1fr\) auto;/m, "heading, notice slot, tools (polish round 2)");
   const html = fs.readFileSync(path.join(__dirname, "../../web/index.html"), "utf8");
   assert.match(html, /<div class="head-row">\s*<header id="page-head" class="page-head"><\/header>\s*<div id="banners" class="notice-slot"/);
   assert.doesNotMatch(css, /\.notice-slot:empty/);
@@ -1660,4 +1660,26 @@ test("paths are re-fitted when their list changes width (the panel opening), on 
   assert.strictEqual((js.match(/new ResizeObserver/g) || []).length, 1, "one place observes");
   const css = polishCss();
   assert.match(css, /^\.cell-path \{ position: relative; display: block; overflow: hidden; white-space: nowrap;/m, "never wraps meanwhile");
+});
+
+// ---- polish round 2 (the maintainer's real-data use, 2026-12-04) -------------------------------------------
+test("tools leave the sidebar: Scan now and a labelled privacy toggle in the heading row; theme in Settings and the palette; Sign out in Settings", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  const side = js.match(/  function buildSide\(\) \{[\s\S]*?\n  \}\n/)[0];
+  assert.doesNotMatch(side, /privacy|scanNow|signOut|theme/i, "the sidebar keeps status lines only");
+  assert.doesNotMatch(js, /theme-menu|themeControl/, "no theme menu");
+  assert.match(js, /headEl\.parentElement\.append\(h\("div", \{ class: "head-tools" \}, headTools\.scan, headTools\.privacy\)\);/, "in the heading row, beside the notice slot");
+  assert.match(js, /icon\("refresh"\), h\("span", \{ text: "Scan now" \}\)/, "Scan now: icon and label");
+  assert.match(js, /textContent = priv\(\) \? "Privacy on" : "Privacy off";/, "the state in words");
+  assert.match(js, /id: "privacy", class: "btn privacy-toggle", "aria-pressed": "false"/, "a toggle button");
+  assert.match(js, /h\("input", \{ type: "radio", name: "theme", id: `theme-\$\{v\}`, value: v \}\)/, "Settings: the theme radios");
+  assert.match(js, /id: "signout", class: "btn", onclick: signOut/, "Settings: Sign out");
+  assert.strictEqual((js.match(/onclick: signOut/g) || []).length, 1, "Sign out only there");
+  const css = polishCss();
+  assert.match(css, /^#privacy\[aria-pressed="true"\], #privacy\[aria-pressed="true"\]:hover \{ background: var\(--warn-bg\); color: var\(--warn-fg\); border-color: var\(--warn-fg\); \}/m, "on is unmistakable");
+  assert.doesNotMatch(css, /^\.tools? \{/m, "no sidebar tool rules left");
+  const { paletteItems: items, THEMES: themes } = require("../../web/app.js");
+  const ids = items([], { privacy: true, liveAvailable: false, missing: 0 }).map((i) => i.id);
+  for (const [v] of themes) assert.ok(ids.includes(`theme:${v}`), `the palette sets the theme: ${v}`);
+  assert.match(js, /case "theme": setTheme\(arg\);/);
 });
