@@ -388,26 +388,41 @@ address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and For
 others are behind its **Details**. While the pointer or keyboard focus is in the page, a new monitoring or Git
 notice waits until they leave.
 
-**Find a project.** Type in the search box (name, path or branch). Sort by last activity (the default),
-last file change, latest commit, latest session or name. "All activity" narrows the list to projects active
-today or this week, inactive, dormant or missing ones.
+**Find a project.** Projects opens as a table. Type in the search box (name, path or branch). The row of
+buttons **All · Today · This week · Inactive · Dormant**, each with its count, narrows the list by last
+activity. **Filters** shows only projects with uncommitted changes or with sessions, brings back missing or
+hidden ones (**Show missing**, **Show hidden**), and has **Missing only**, **Unknown activity** and, while ccwm has
+live states, **Waiting for me**, **Working** and **Open**. Each applied filter appears as a chip under the
+toolbar; its **×** removes it and **Clear filters** removes them all. **Sort** offers last activity (the
+default), last file change, name, latest commit and latest session; the arrow beside it reverses the order. The
+**Project**, **Last activity** and **Latest session** headers sort too.
 
-**Last activity.** A project's badge (Today, Recent, Inactive, Dormant), the default sort, the activity filter
-and the counts at the top use its *last activity*: its latest file change or its latest Claude Code session,
-whichever is newer (a project without sessions uses its file time). Point at the badge, or tab to it, to see
-both: "Last activity: 3 h ago", then "Files: about 2 days ago · Claude: 3 h ago". The Files section of a card
-still shows the file change. The checkboxes show only projects with uncommitted changes or with sessions, and
-bring back missing or hidden ones (**Show missing**, **Show hidden**).
+**The table.** One row per project: the name over its path; **Claude**, the state of an open session (only
+while ccwm has live states); **Last activity**; **Git**, the branch and "clean" or "N changed" (on a window of
+1,600 px or more, "1 staged", "4 modified", "2 untracked"), with ↑ ahead and ↓ behind; **Latest session**, its
+title as a quotation. Text that does not fit ends in "…": point at it, or tab to it, for the whole text. **Copy
+resume** and **⋯** show when you point at a row or tab into it. Click a row (or press Enter on it) for its
+details; ↑ and ↓ (or j and k) move between rows and **c** copies the row's resume command. On a narrower window
+the table drops Latest session rather than scroll sideways.
+
+**Last activity.** The Last activity column, the activity buttons, the default sort and the counts use a
+project's *last activity*: its latest file change or its latest Claude Code session, whichever is newer (a
+project without sessions uses its file time). A time estimated from file times at a scan, not seen live, has
+"estimated" under it. Point at it, or tab to it, for the exact time, the activity (Today, Recent, Inactive,
+Dormant), the last changed file and both times: "Files: about 2 days ago · Claude: 3 h ago".
 
 **Recorded or open?** "24 recorded sessions" counts the Claude Code conversations whose transcripts are on disk
 (Claude Code deletes them after 30 days without activity by default), while only the live line under a
 project's name ("Working", or "Working · 2 open" with several) says that a session is open right now.
 
-**See what needs you.** Projects with an open session come first: needs approval or your answer, then
-working, then waiting. The toolbar filters **Waiting for me**, **Working** and **Open** show only
-those. Settings → "Show live sessions first" turns the ordering off.
+**See what needs you.** Projects with an open session come first, under "Open sessions · N": needs approval
+or your answer, then working, then waiting; the rest follow under "Everything else". **Waiting for me**,
+**Working** and **Open** in **Filters** show only those. Settings → "Show live sessions first" turns the ordering
+off. While you point at the list or work in it, a new order waits: "Order updated · Apply" offers it, and it
+applies once you leave the list.
 
-**Cards or table.** Switch with **Cards** / **Table**. A card shows the project's name, its activity
+**Cards or table.** Switch with the two buttons at the right of the toolbar (Table, Cards); your choice is
+remembered in this browser, and Settings → "Default view" sets it for the others. A card shows the project's name, its activity
 ("Today", "Recent"…), the state of an open Claude Code session on its own line (only while one is open), the
 path, and three labeled sections:
 
@@ -422,8 +437,7 @@ path, and three labeled sections:
   ("24 recorded sessions"); "No Claude Code sessions yet" otherwise.
 
 At the bottom: **Copy resume** (when there is a session to resume), **Details**, and **⋯** with more actions.
-How a project was found and whether it is fully watched are in **Details** ("Found from", "Watching"). The
-table is denser and has a "Claude" column.
+How a project was found and whether it is fully watched are in **Details** ("Found from", "Watching").
 
 **Resume a session.** Open **Details** on a project: it shows the latest session's title, its last prompt
 (read from the session file when you open the panel, redacted, not stored), and the resume command:
@@ -432,7 +446,8 @@ table is denser and has a "Claude" column.
 cd -- '/home/you/dev/my-project' && claude --resume <session-id>
 ```
 
-**Copy** it (or **Copy resume** on the card or table row) and paste it into a terminal. ccwm never runs it.
+**Copy** it (or **Copy resume** on the card or table row, or **c** on a row) and paste it into a terminal. ccwm
+never runs it.
 
 **Theme.** The dashboard is dark by default. **Theme** at the foot of the sidebar is a menu: Dark, Light or System
 (follows your desktop); your choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not

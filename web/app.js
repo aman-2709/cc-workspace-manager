@@ -113,8 +113,8 @@ function preferStored(current, stored) {
 
 // `privacy` is null until this browser chose (then the Settings default applies). The theme is dark
 // until the browser (or the Settings default) chooses another (v0.2.2).
-// `folded` is the sidebar folded to its rail (v0.4, §23.2).
-const DEFAULT_PREFS = { view: "cards", theme: "dark", privacy: null, folded: false };
+// v0.4: the table is the default view (§23.4); `folded` is the sidebar folded to its rail (§23.2).
+const DEFAULT_PREFS = { view: "table", theme: "dark", privacy: null, folded: false };
 
 function readPrefs(storage) {
   try {
@@ -497,6 +497,10 @@ function activityTip(activity, sessions, now) {
   return [`Last activity: ${last}`, `Files: ${file ? file.text : "unknown"} · Claude: ${claude}`];
 }
 
+// The Git states `gitParts` words itself (no file counts to show).
+const GIT_SPECIAL_STATES = new Set(["not_git", "git_missing", "unsafe_repository", "status_disabled_old_git", "status_disabled_local_filters",
+  "status_disabled_attributes_file", "partial_clone_no_lazy_fetch", "status_disabled_unsafe_config", "partial_clone", "timeout", "error"]);
+
 // A project's Git state in two parts: the branch (null when there is none to name) and its status.
 function gitParts(git) {
   if (!git) return { branch: null, status: "Git not checked yet" };
@@ -851,8 +855,144 @@ function staleLiveLabel(live, asOf) {
   return `${liveLabel(live, asOf)} · as of ${clockHM(asOf)}`;
 }
 
+// ---- v0.4: the Projects table and its toolbar (REQUIREMENTS.md §23.4) ----------------------------
+
+// The table's columns for the window width, the details panel and whether live states are available.
+// The renderer builds only these (and gives the group rows their number as `colspan`); CSS never hides
+// cells. Panel closed: everything from 1,100 px, without Latest session below. Panel open beside the
+// list (1,200 px and up): without Latest session and the actions (both are in the panel). Below
+// 1,200 px the panel overlays the list, which keeps its closed set.
+const COLUMNS = ["name", "live", "when", "git", "session", "acts"];
+function columnSet(width, panelOpen, liveAvailable) {
+  const beside = Boolean(panelOpen) && width >= 1200;
+  return COLUMNS.filter((c) => {
+    if (c === "live") return Boolean(liveAvailable);
+    if (c === "session") return !beside && width >= 1100;
+    if (c === "acts") return !beside;
+    return true;
+  });
+}
+
+// The Git column shows the counts per kind from a 1,600 px window with the panel closed; else
+// "N changed".
+function gitWide(width, panelOpen) {
+  return width >= 1600 && !panelOpen;
+}
+
+// A project's Git cell: the branch (null when there is none to name), the tokens after it (text and
+// a class: dirty, clean, muted) and the tooltip (the counts per kind, ahead/behind in words, the
+// latest commit's subject). Ahead/behind (↑N ↓M) are never mixed with file counts.
+function gitCell(git, wide) {
+  const { branch, status } = gitParts(git);
+  const commit = git && git.commit && git.commit.subject;
+  const tipOf = (lines) => [...lines, commit ? `Latest commit: ${commit}` : null].filter(Boolean).join("\n");
+  if (!git || GIT_SPECIAL_STATES.has(git.state)) return { branch, tokens: [{ text: status, cls: "muted" }], tip: tipOf([branch ? `${branch}: ${status}` : status]) };
+  const kinds = [["staged", git.staged], ["modified", git.modified], ["untracked", git.untracked]].filter(([, n]) => n > 0);
+  const changed = kinds.reduce((a, [, n]) => a + n, 0);
+  const tokens = [];
+  if (changed === 0) tokens.push({ text: "clean", cls: "clean" });
+  else if (wide) for (const [k, n] of kinds) tokens.push({ text: `${n} ${k}`, cls: "dirty" });
+  else tokens.push({ text: `${changed} changed`, cls: "dirty" });
+  if (git.ahead) tokens.push({ text: `↑${git.ahead}`, cls: "muted", label: `${git.ahead} ahead` });
+  if (git.behind) tokens.push({ text: `↓${git.behind}`, cls: "muted", label: `${git.behind} behind` });
+  const counts = changed ? kinds.map(([k, n]) => `${n} ${k}`).join(", ") : "clean";
+  const track = [git.ahead ? `${git.ahead} ahead` : null, git.behind ? `${git.behind} behind` : null].filter(Boolean).join(", ");
+  return { branch, tokens, tip: tipOf([`${branch}: ${counts}${track ? `; ${track}` : ""}`]) };
+}
+
+// The Last activity cell: the newer of the file change and the latest session. Estimated only when
+// that is a file time inferred from a scan; then the cell shows the phrase and a faint "estimated" on
+// a second line (§9's wording). The tooltip: the exact time, the estimated note, the activity bucket,
+// the last changed file and the file time, and the latest session's time.
+function lastActivityCell(activity, sessions, now) {
+  const a = activity || {};
+  const at = typeof a.last_at === "number" ? a.last_at : a.at;
+  if (typeof at !== "number") return { text: "Unknown", estimated: false, tip: "Last activity unknown" };
+  const estimated = a.kind === "inferred" && at === a.at;
+  const text = relativeTime(at, now, typeof a.last_at === "number" ? a.last_days_ago : a.days_ago);
+  const [, both] = activityTip(a, sessions, now);
+  const tip = [new Date(at * 1000).toLocaleString(), estimated ? ESTIMATED_NOTE : null, `Activity: ${STATUS_LABEL[a.status] || "Unknown"}`,
+    a.path ? `Last changed file: ${a.path}` : null, both].filter(Boolean).join("\n");
+  return { text, estimated, tip };
+}
+
+// The Latest session cell: the title (a quotation), "Untitled session" or "No sessions"; the tooltip
+// holds the time and the recorded count.
+function latestSessionCell(sessions, now) {
+  const f = sessionFacts(sessions, now);
+  if (!f) return { title: null, text: "No sessions", tip: "No Claude Code session recorded" };
+  const tip = `Latest session ${f.when} · ${f.count}`;
+  if (f.title) return { title: f.title, text: quotedTitle(f.title), tip: `${SESSION_TITLE_LABEL}: ${quotedTitle(f.title)}\n${tip}` };
+  return { title: null, text: f.hidden ? "Title hidden" : "Untitled session", tip };
+}
+
+// The table's rows with the two group rows of "Show live sessions first" (§21.8): "Open sessions · N"
+// before the page's first project with an open session and "Everything else · N" before its first
+// other one, N over the whole list. Only while the list really leads with its open sessions.
+function withGroups(pageRows, allRows, liveFirst) {
+  const open = allRows.filter((p) => p.live).length;
+  const leads = allRows.every((p, i) => i === 0 || !p.live || allRows[i - 1].live);
+  if (!liveFirst || open === 0 || !leads) return pageRows.map((p) => ({ project: p }));
+  const out = [];
+  let last = null;
+  for (const p of pageRows) {
+    const g = p.live ? "open" : "rest";
+    if (g !== last) out.push({ group: g, label: g === "open" ? `Open sessions · ${open}` : `Everything else · ${allRows.length - open}` });
+    out.push({ project: p });
+    last = g;
+  }
+  return out;
+}
+
+// The toolbar (§23.4): the activity segment (the value, its label and its `/stats` count), the
+// Filters menu's checkboxes, the sorts.
+const ACTIVITY_SEGMENT = [["all", "All", "total_projects"], ["today", "Today", "modified_today"], ["week", "This week", "modified_this_week"],
+  ["inactive", "Inactive", "inactive"], ["dormant", "Dormant", "dormant"]];
+const FILTER_ITEMS = [
+  ["dirty", "Uncommitted changes"], ["sessions", "Has sessions"], ["missing", "Show missing"], ["missing_only", "Missing only"],
+  ["unknown", "Unknown activity"], ["ignored", "Show hidden"],
+];
+const SORTS = [["activity", "Last activity"], ["file", "Last file change"], ["name", "Name"], ["commit", "Latest commit"], ["session", "Latest session"]];
+
+// Whether a Filters item is on; and the state with it switched. "Missing only" and "Unknown activity"
+// are activity values (one activity at a time, the segment's included).
+function filterOn(state, key) {
+  if (key === "missing_only") return state.activity === "missing";
+  if (key === "unknown") return state.activity === "unknown";
+  return Boolean(state[key]);
+}
+function withFilter(state, key, on) {
+  if (key === "missing_only" || key === "unknown") {
+    const value = key === "missing_only" ? "missing" : "unknown";
+    return { ...state, activity: on ? value : (state.activity === value ? "all" : state.activity), page: 0 };
+  }
+  return { ...state, [key]: Boolean(on), page: 0 };
+}
+
+// The chips of the applied filters (the segment's own values show in the segment): { key, label }.
+function filterChips(state) {
+  const chips = FILTER_ITEMS.filter(([k]) => filterOn(state, k)).map(([key, label]) => ({ key, label }));
+  const live = LIVE_FILTERS.find(([v]) => v === state.live);
+  if (live) chips.push({ key: "live", label: live[1] });
+  return chips;
+}
+function withoutChip(state, key) {
+  return key === "live" ? { ...state, live: "", page: 0 } : withFilter(state, key, false);
+}
+// "Clear filters": every filter and the activity; search, sort and view stay.
+function clearFilters(state) {
+  return { ...state, activity: "all", dirty: false, missing: false, ignored: false, sessions: false, live: "", page: 0 };
+}
+
+// The result count: "25 projects · live sessions first".
+function resultCount(n, liveFirst, liveAvailable) {
+  return `${plural(n, "project")}${liveFirst && liveAvailable ? " · live sessions first" : ""}`;
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
+    columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
+    filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, staleLiveLabel,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
@@ -898,6 +1038,13 @@ const ICON_PATHS = {
   monitor: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4"],
   out: ["M9 4H5v16h4", "M14 8l4 4-4 4", "M18 12H9"],
   fold: ["M4 4h16v16H4z", "M9 4v16"],
+  copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
+  search: ["M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z", "M21 21l-5-5"],
+  table: ["M4 6h16", "M4 12h16", "M4 18h16"],
+  cards: ["M4 4h7v7H4z", "M13 4h7v7h-7z", "M4 13h7v7H4z", "M13 13h7v7h-7z"],
+  up: ["M12 19V5", "M6 11l6-6 6 6"],
+  down: ["M12 5v14", "M6 13l6 6 6-6"],
+  branch: ["M6 3v12", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a9 9 0 0 1-9 9"],
 };
 
 function icon(name) {
@@ -934,6 +1081,15 @@ function startApp() {
   let order = [];
   let pendingOrder = null;
   let liveAsOf = null; // when live data last arrived (the disconnected labels' "as of HH:MM")
+  let liveFirst = true; // the server's "Show live sessions first" (indicator.live_first), from Settings
+  let selectedId = null; // the project whose details are open (the selected row)
+  let rowFocusKey = null; // the table row that takes Tab (roving tabindex)
+  // Whether the details panel is open beside or over the list (§23.5; the panel arrives in step 7).
+  const panelOpen = () => false;
+  // Whether live states are available (§23.2): the registry is read or hooks have reported. Until the
+  // service status is known, a listed open session says so.
+  const liveAvailable = () => (svc ? liveSource(registryStatus, svc.hooks, configDirAccess, stats && stats.live && stats.live.open).available
+    : [...store.values()].some((p) => p.live));
   const listed = () => order.map((id) => store.get(id)).filter(Boolean);
   let stats = null;
   let status = null;
@@ -1246,14 +1402,34 @@ function startApp() {
 
   // A path on one line, fitted to the element's width by `fitPaths` (cut at a "/"); `full` in the
   // tooltip.
+  // The visible text is cut to fit (`fitPaths`); the whole path is in the tooltip and, as text, for
+  // screen readers.
   function pathLine(shown, full, tag = "p", cls = "line path") {
-    return h(tag, { class: cls, title: full, "data-path": shown }, h("bdi", { text: shown }));
+    return h(tag, { class: cls, "data-tip": full, "data-path": shown, "data-fit": "" },
+      h("bdi", { "aria-hidden": "true", text: shown }), h("span", { class: "sr-only", text: shown }));
   }
 
-  function pathEl(p, tag = "p") {
+  function pathEl(p, tag = "p", cls = "line path") {
     const shown = p.display_path || p.path;
-    if (!shown) return h(tag, { class: "line path", text: "Path hidden (privacy mode)" });
-    return pathLine(shown, p.path, tag);
+    if (!shown) return h(tag, { class: cls, text: "Path hidden (privacy mode)" });
+    return pathLine(shown, p.path, tag, cls);
+  }
+
+  // Text cut short (a path shortened by `fitPaths`, a cell ending in "…") takes keyboard focus, so its
+  // tooltip is reachable without a pointer (§23.4); text that fits does not add a tab stop.
+  function fitFocus(root) {
+    for (const el of root.querySelectorAll("[data-fit]")) {
+      const cut = el.dataset.path ? el.firstChild.textContent !== el.dataset.path : el.scrollWidth > el.clientWidth + 1;
+      if (cut) el.setAttribute("tabindex", "0"); else el.removeAttribute("tabindex");
+    }
+  }
+
+  // One polite status region for outcomes that have no visible text of their own ("Copied").
+  const statusEl = h("div", { class: "sr-only", role: "status", "aria-live": "polite" });
+  document.body.append(statusEl);
+  function announce(text) {
+    statusEl.textContent = "";
+    setTimeout(() => { statusEl.textContent = text; }, 50);
   }
 
   // ---- actions on a project (§23.6) -------------------------------------------------------------
@@ -1269,17 +1445,33 @@ function startApp() {
   }
 
   async function copyResume(btn, p) {
+    let said = "Copied";
     try {
       const s = await api(`/projects/${encodeURIComponent(p.id)}/sessions?limit=1`);
       const cmd = s.items[0] && s.items[0].resume && s.items[0].resume.command;
-      if (!cmd) { btn.textContent = "No command"; return; }
-      await navigator.clipboard.writeText(cmd);
-      btn.textContent = "Copied";
+      if (!cmd) said = "No command";
+      else await navigator.clipboard.writeText(cmd);
     } catch (e) {
       if (e.message === "unauthenticated") return;
-      btn.textContent = "Open details to copy";
+      said = "Open details to copy";
     }
-    setTimeout(() => { btn.textContent = "Copy resume"; }, 2000);
+    copyFeedback(btn, said);
+  }
+
+  // "Copied" (or why not) for 2 s (§23.7): in a text button its text; in an icon button its tooltip.
+  // Both also in the status region.
+  function copyFeedback(btn, said) {
+    announce(said);
+    if (btn.classList.contains("icon-btn")) {
+      const tip = btn.dataset.tip;
+      btn.dataset.tip = said;
+      showTip(btn);
+      setTimeout(() => { btn.dataset.tip = tip; if (tipFor === btn) hideTip(0); }, 2000);
+      return;
+    }
+    const text = btn.textContent;
+    btn.textContent = said;
+    setTimeout(() => { btn.textContent = text; }, 2000);
   }
 
   function detailsButton(p) {
@@ -1306,6 +1498,7 @@ function startApp() {
   // one character width (measured once) gives the number of characters that fit.
   function fitPaths(root) {
     const els = root.querySelectorAll("[data-path]");
+    // (the first child is the visible text)
     if (els.length === 0) return;
     const probe = h("span", { class: "path probe", text: "0".repeat(32) });
     root.append(probe);
@@ -1597,43 +1790,116 @@ function startApp() {
       h("div", { class: "foot" }, stateTagsEl(p), copyResumeButton(p), detailsButton(p), ...moreMenu(p, "c")));
   }
 
-  function sortHeader(label, sort, cls) {
+  // ---- the Projects table (§23.4) ----------------------------------------------------------------
+  // The renderer chooses the columns (`columnSet`); each column has its header, its width class and
+  // its cell. Rows are keyed (§23.6): one row per project, and the two group rows of "Show live
+  // sessions first", whose `colspan` is the number of columns shown.
+  const COLUMN_HEAD = {
+    name: () => sortHeader("Project", "name"),
+    live: () => h("th", { scope: "col", text: "Claude" }),
+    when: () => sortHeader("Last activity", "activity"),
+    git: () => h("th", { scope: "col", text: "Git" }),
+    session: () => sortHeader("Latest session", "session"),
+    acts: () => h("th", { scope: "col" }, h("span", { class: "sr-only", text: "Actions" })),
+  };
+
+  function sortHeader(label, sort) {
     const current = state.sort === sort;
-    const arrow = current ? (state.order === "asc" ? " ▲" : " ▼") : "";
-    return h("th", { class: cls, scope: "col", "aria-sort": current ? (state.order === "asc" ? "ascending" : "descending") : "none" },
-      h("button", { type: "button", "aria-current": current ? "true" : false, text: label + arrow,
-        onclick: () => { state = withSort(state, sort); syncToolbar(); reload(); } }));
+    const dir = state.order === "asc" ? "ascending" : "descending";
+    return h("th", { scope: "col", "aria-sort": current ? dir : "none" },
+      h("button", { type: "button", class: "th-sort", text: label,
+        onclick: () => { state = withSort(state, sort); syncToolbar(); reload(); } },
+        current ? h("span", { class: "arrow", "aria-hidden": "true", text: state.order === "asc" ? " ↑" : " ↓" }) : null));
   }
 
-  function row(p) {
-    return h("tr", {},
-      h("td", {}, h("span", { class: "line", title: p.name, text: p.name })),
-      h("td", {}, liveEl(p.live)),
-      h("td", {}, pathEl(p, "span")),
-      h("td", {}, h("span", { class: "line" }, timeEl(p.activity))),
-      h("td", {}, h("span", { class: "line" }, h("span", { class: "dot", "data-status": p.activity.status }),
-        ...activityBadge(p, "activity", "t"))),
-      h("td", {}, h("span", { class: `line${p.git && p.git.dirty ? " dirty" : ""}`, title: gitSummary(p.git), text: gitSummary(p.git) })),
-      h("td", {}, h("span", { class: "line", title: (p.git && p.git.commit && p.git.commit.subject) || "No commit recorded",
-        text: commitText(p.git) })),
-      h("td", {}, sessionLine(p, "span", "line")),
-      h("td", { class: "col-act" }, h("span", { class: "actions" }, stateTagsEl(p), detailsButton(p), copyResumeButton(p), ...moreMenu(p, "t"))));
+  // A cell's text that may end in "…": the whole text (or a richer one) in the shared tooltip, and
+  // focusable while it is cut short (`fitFocus`), so the keyboard reaches the tooltip too.
+  const fitText = (cls, text, tip) => h("span", { class: `cell-text ${cls}`, "data-fit": "", "data-tip": tip || text, text });
+
+  const CELL = {
+    name: (p) => h("td", { class: "c-name" }, h("div", { class: "nm" },
+      h("span", { class: "nm-1" }, fitText("nm-text", p.name), ...stateTags(p).map((t) => h("span", { class: "tag", text: t }))),
+      pathEl(p, "span", "nm-2 path"))),
+    live: (p) => h("td", { class: "c-live" }, liveEl(p.live) || h("span", { class: "faint", "aria-label": "No open session", text: "—" })),
+    when: (p) => {
+      const c = lastActivityCell(p.activity, p.sessions, now());
+      return h("td", { class: "c-when" }, h("span", { class: "when has-tip", tabindex: "0", "data-tip": c.tip },
+        h("span", { class: "when-1", text: c.text }), c.estimated ? h("span", { class: "when-2 faint", text: "estimated" }) : null));
+    },
+    git: (p) => {
+      const c = gitCell(p.git, gitWide(window.innerWidth, panelOpen()));
+      return h("td", { class: "c-git" }, h("span", { class: "git", "data-tip": c.tip },
+        c.branch ? h("span", { class: "branch", text: c.branch }) : null,
+        ...c.tokens.map((t) => h("span", { class: `tok ${t.cls}`, text: t.text, "aria-label": t.label || null }))));
+    },
+    session: (p) => {
+      const c = latestSessionCell(p.sessions, now());
+      return h("td", { class: "c-sess" }, fitText(c.title ? "session-title" : "faint", c.text, c.tip));
+    },
+    acts: (p) => h("td", { class: "c-acts" }, h("span", { class: "reveal" }, copyResumeIcon(p), ...moreMenu(p, "t"))),
+  };
+
+  // The row's copy action as an icon button; its outcome shows in the tooltip and the status region.
+  function copyResumeIcon(p) {
+    if (priv() || !p.sessions || !p.sessions.count) return null;
+    return actionButton("copy-resume", p, { class: "icon-btn", "aria-label": `Copy the resume command of ${p.name}`,
+      "data-tip": "Copy the resume command" }, icon("copy"));
   }
 
-  function table() {
+  function row(p, cols, focusKey) {
+    return h("tr", { tabindex: p.id === focusKey ? "0" : "-1", "aria-selected": selectedId === p.id ? "true" : null,
+      "data-missing": p.missing_since ? "true" : null }, ...cols.map((c) => CELL[c](p)));
+  }
+
+  // The header row; morphed on every render, so the sort shown follows the state (its buttons read
+  // the state when clicked).
+  const headRow = (cols) => h("tr", {}, ...cols.map((c) => COLUMN_HEAD[c]()));
+
+  function groupRow(g, span) {
+    return h("tr", { class: "group" }, h("th", { scope: "colgroup", colspan: String(span), text: g.label }));
+  }
+
+  function table(cols) {
+    const tbody = h("tbody", {});
+    // A click on a row (not on one of its controls) opens its details; Up and Down (j, k) move between
+    // rows, Enter opens, c copies the resume command — only while a row has focus (§23.7).
+    tbody.addEventListener("click", (ev) => {
+      if (ev.target.closest("button, a, input, [data-act], .menu")) return;
+      const tr = ev.target.closest("tr[data-key]:not(.group)");
+      if (tr && store.has(tr.dataset.key)) openDetail(store.get(tr.dataset.key), tr);
+    });
+    tbody.addEventListener("focusin", (ev) => {
+      const tr = ev.target.closest("tr[data-key]");
+      if (!tr || tr.classList.contains("group")) return;
+      rowFocusKey = tr.dataset.key;
+      for (const r of tbody.querySelectorAll('tr[tabindex="0"]')) if (r !== tr) r.setAttribute("tabindex", "-1");
+      tr.setAttribute("tabindex", "0");
+    });
+    tbody.addEventListener("keydown", (ev) => {
+      const tr = ev.target;
+      if (!(tr instanceof HTMLTableRowElement) || !tr.dataset.key || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const rows = [...tbody.querySelectorAll("tr[data-key]:not(.group)")];
+      const i = rows.indexOf(tr);
+      const go = (j) => { ev.preventDefault(); if (rows[j]) rows[j].focus(); };
+      switch (ev.key) {
+        case "ArrowDown": case "j": go(i + 1); break;
+        case "ArrowUp": case "k": go(i - 1); break;
+        case "Home": go(0); break;
+        case "End": go(rows.length - 1); break;
+        case "Enter": ev.preventDefault(); openDetail(store.get(tr.dataset.key), tr); break;
+        case "c": {
+          const btn = tr.querySelector('[data-act="copy-resume"]');
+          if (btn) copyResume(btn, store.get(tr.dataset.key)); else announce(priv() ? "Hidden in privacy mode" : "No command");
+          break;
+        }
+        default: break;
+      }
+    });
     return h("div", { class: "table-wrap" },
-      h("table", {},
-        h("thead", {}, h("tr", {},
-          sortHeader("Name", "name", "col-name"),
-          h("th", { class: "col-live", scope: "col", text: "Claude" }),
-          h("th", { class: "col-path", scope: "col", text: "Path" }),
-          sortHeader("Last change", "file", "col-mod"), // the file change: what the column shows
-          h("th", { class: "col-status", scope: "col", text: "Activity" }),
-          h("th", { class: "col-git", scope: "col", text: "Git" }),
-          sortHeader("Latest commit", "commit", "col-commit"),
-          sortHeader("Latest session", "session", "col-session"),
-          h("th", { class: "col-act", scope: "col" }, h("span", { class: "sr-only", text: "Actions" })))),
-        h("tbody", {})));
+      h("table", { class: `pt${cols.includes("session") ? "" : " no-session"}` },
+        h("colgroup", {}, ...cols.map((c) => h("col", { class: `w-${c}` }))),
+        h("thead", {}, headRow(cols)),
+        tbody));
   }
 
   function statsList() {
@@ -1652,48 +1918,61 @@ function startApp() {
       stats.missing ? item(stats.missing, "missing") : null);
   }
 
+  // ---- the toolbar (§23.4): search, the activity segment, Filters and Sort menus, the view toggle;
+  // below it the result count, the chips of the applied filters and "Clear filters" ----------------
+  function menuButton(id, label, menu) {
+    const btn = h("button", { type: "button", class: "tb-btn", id, popovertarget: menu.id, "aria-haspopup": "menu", "aria-expanded": "false",
+      "aria-controls": menu.id }, label, h("span", { class: "caret", "aria-hidden": "true", text: " ▾" }));
+    menuKeys(btn, menu, "left");
+    return btn;
+  }
+
   function buildToolbar() {
-    const search = h("input", { type: "search", id: "q", placeholder: priv() ? "Search name or branch" : "Search name, path or branch", "aria-label": "Search projects", value: state.q });
+    const search = h("input", { type: "search", id: "q", placeholder: priv() ? "Search name or branch" : "Search name, path or branch",
+      "aria-label": "Search projects", value: state.q });
     let searchTimer = null;
     search.addEventListener("input", () => {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => { state = { ...state, q: search.value, page: 0 }; reload(); }, SEARCH_DEBOUNCE_MS);
     });
-    const sort = h("select", { id: "sort", "aria-label": "Sort" },
-      ...SORT_OPTIONS.map(([v, t]) => h("option", { value: v, text: t })));
-    sort.addEventListener("change", () => {
-      const [s, o] = sort.value.split(":");
-      state = { ...state, sort: s, order: o, page: 0 };
-      reload();
-    });
-    const activity = h("select", { id: "activity", "aria-label": "Activity" },
-      ...ACTIVITY_FILTERS.map(([v, t]) => h("option", { value: v, text: t })));
-    activity.addEventListener("change", () => { state = { ...state, activity: activity.value, page: 0 }; reload(); });
-    const check = (id, label, key) => {
-      const box = h("input", { type: "checkbox", id });
-      box.checked = state[key];
-      box.addEventListener("change", () => { state = { ...state, [key]: box.checked, page: 0 }; reload(); });
-      return h("label", { class: "inline small", for: id }, box, label);
-    };
-    const viewBtn = (v, label) => h("button", { type: "button", "aria-pressed": state.view === v ? "true" : "false", "data-view": v, text: label,
-      onclick: () => {
+    const segment = h("div", { class: "seg", role: "group", "aria-label": "Activity" },
+      ...ACTIVITY_SEGMENT.map(([v, label]) => h("button", { type: "button", "data-activity": v, "aria-pressed": "false",
+        onclick: () => { state = { ...state, activity: v, page: 0 }; syncToolbar(); reload(); } },
+      h("span", { text: label }), h("span", { class: "n" }))));
+
+    // Filters: checkboxes that stay open for more than one choice; the live filters (one at a time,
+    // part of the route) only while live states are available.
+    const filtersMenu = h("div", { id: "filters-menu", class: "menu", role: "menu", popover: "auto", "aria-label": "Filters" },
+      ...FILTER_ITEMS.map(([k, label]) => h("button", { type: "button", role: "menuitemcheckbox", tabindex: "-1", class: "menu-item", "data-filter": k,
+        "aria-checked": "false", text: label, onclick: () => { state = withFilter(state, k, !filterOn(state, k)); syncToolbar(); reload(); } })),
+      h("div", { class: "menu-sep", role: "separator", "data-live-only": "" }),
+      ...LIVE_FILTERS.map(([v]) => h("button", { type: "button", role: "menuitemradio", tabindex: "-1", class: "menu-item", "data-live": v,
+        "data-live-only": "", "aria-checked": "false", onclick: () => navigate({ page: "projects", live: state.live === v ? "" : v }) })));
+    const sortMenu = h("div", { id: "sort-menu", class: "menu", role: "menu", popover: "auto", "aria-label": "Sort" },
+      ...SORTS.map(([v, label]) => h("button", { type: "button", role: "menuitemradio", tabindex: "-1", class: "menu-item", "data-sort": v,
+        "aria-checked": "false", text: label,
+        onclick: () => { state = { ...state, sort: v, order: v === "name" ? "asc" : "desc", page: 0 }; sortMenu.hidePopover(); syncToolbar(); reload(); } })));
+    const order = h("button", { type: "button", class: "tb-btn icon-btn", id: "order",
+      onclick: () => { state = { ...state, order: state.order === "asc" ? "desc" : "asc", page: 0 }; syncToolbar(); reload(); } });
+    const viewBtn = (v, label, glyph) => h("button", { type: "button", "aria-pressed": "false", "data-view": v, "aria-label": `${label} view`,
+      "data-tip": `${label} view`, onclick: () => {
         state = withView(state, v);
         prefs = { ...prefs, view: state.view }; savePrefs();
         syncToolbar(); renderContent();
-      } });
-    // The activity indicator's filters: at most one at a time; pressing the active one clears it.
-    // The live filter is part of the route (§23.2), so Back and Forward step through it.
-    const liveBtn = (v) => h("button", { type: "button", "data-live": v, "aria-pressed": state.live === v ? "true" : "false",
-      text: liveFilterLabel(v, stats),
-      onclick: () => navigate({ page: "projects", live: state.live === v ? "" : v }) });
-    return h("div", { class: "toolbar", role: "search" },
-      search, sort, activity,
-      check("dirty", "Uncommitted changes", "dirty"),
-      check("sessions", "Has sessions", "sessions"),
-      check("missing", "Show missing", "missing"),
-      check("ignored", "Show hidden", "ignored"),
-      h("span", { class: "group", role: "group", "aria-label": "Claude Code sessions" }, ...LIVE_FILTERS.map(([v]) => liveBtn(v))),
-      h("span", { class: "group", role: "group", "aria-label": "View" }, viewBtn("cards", "Cards"), viewBtn("table", "Table")));
+      } }, icon(glyph), h("span", { class: "sr-only", text: label }));
+    const bar = h("div", { class: "tb", role: "search" },
+      h("label", { class: "search", for: "q" }, icon("search"), search),
+      segment,
+      menuButton("filters", "Filters", filtersMenu), filtersMenu,
+      h("span", { class: "sort-group" }, menuButton("sort", "Sort: ", sortMenu), order), sortMenu,
+      h("span", { class: "spacer" }),
+      h("div", { class: "seg", role: "group", "aria-label": "View" }, viewBtn("table", "Table", "table"), viewBtn("cards", "Cards", "cards")));
+    const count = h("span", { class: "count-line" });
+    const chips = h("ul", { class: "chips-list", "aria-label": "Applied filters" });
+    const clear = h("button", { type: "button", class: "link small", text: "Clear filters",
+      onclick: () => { state = clearFilters(state); navigate({ page: "projects", live: "" }); syncToolbar(); reload(); } });
+    const meta = h("div", { class: "meta" }, count, chips, clear);
+    return { bar, meta, count, chips, clear, search, segment, filtersMenu, sortMenu, order };
   }
 
   // Scan now (the sidebar's status block): one request, then the button rests for 2 s.
@@ -1703,34 +1982,61 @@ function startApp() {
     setTimeout(() => { side.scan.disabled = false; }, 2000);
   }
 
+  // Bring the toolbar in line with `state`, the counts and live availability.
   function syncToolbar() {
     if (!ui) return;
-    const sort = ui.toolbar.querySelector("#sort");
-    const key = `${state.sort}:${state.order}`;
-    if ([...sort.options].some((o) => o.value === key)) sort.value = key;
-    ui.toolbar.querySelector("#activity").value = state.activity;
-    for (const b of ui.toolbar.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", b.dataset.view === state.view ? "true" : "false");
-    syncLiveFilters();
-  }
-
-  function syncLiveFilters() {
-    if (!ui) return;
-    for (const b of ui.toolbar.querySelectorAll("[data-live]")) {
-      b.setAttribute("aria-pressed", b.dataset.live === state.live ? "true" : "false");
+    const t = ui.tools;
+    for (const b of t.segment.querySelectorAll("[data-activity]")) {
+      const [, , key] = ACTIVITY_SEGMENT.find(([v]) => v === b.dataset.activity);
+      b.setAttribute("aria-pressed", state.activity === b.dataset.activity ? "true" : "false");
+      b.querySelector(".n").textContent = stats && typeof stats[key] === "number" ? String(stats[key]) : "";
+    }
+    for (const b of t.filtersMenu.querySelectorAll("[data-filter]")) b.setAttribute("aria-checked", filterOn(state, b.dataset.filter) ? "true" : "false");
+    const live = liveAvailable();
+    for (const el of t.filtersMenu.querySelectorAll("[data-live-only]")) el.hidden = !live && !state.live;
+    for (const b of t.filtersMenu.querySelectorAll("[data-live]")) {
+      b.setAttribute("aria-checked", state.live === b.dataset.live ? "true" : "false");
       b.textContent = liveFilterLabel(b.dataset.live, stats);
     }
+    for (const b of t.sortMenu.querySelectorAll("[data-sort]")) b.setAttribute("aria-checked", state.sort === b.dataset.sort ? "true" : "false");
+    const sortLabel = (SORTS.find(([v]) => v === state.sort) || SORTS[0])[1];
+    document.getElementById("sort").firstChild.textContent = `Sort: ${sortLabel}`;
+    const asc = state.order === "asc";
+    const words = state.sort === "name" ? (asc ? "A to Z" : "Z to A") : (asc ? "Oldest first" : "Newest first");
+    t.order.replaceChildren(icon(asc ? "up" : "down"), h("span", { class: "sr-only", text: words }));
+    t.order.dataset.tip = `${words} (click to reverse)`;
+    for (const b of t.bar.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", b.dataset.view === state.view ? "true" : "false");
+    const chips = filterChips(state);
+    reconcile(t.chips, chips.map((c) => ({ key: c.key, build: () => h("li", { class: "fchip" }, c.label,
+      h("button", { type: "button", "aria-label": `Remove the filter ${c.label}`, text: "×", onclick: () => {
+        state = withoutChip(state, c.key);
+        if (c.key === "live") navigate({ page: "projects", live: "" }); else { syncToolbar(); reload(); }
+      } })) })));
+    t.clear.hidden = chips.length === 0 && state.activity === "all";
+    syncCount();
+  }
+
+  // "25 projects · live sessions first", and while a new order waits, "Order updated · Apply" (§23.6).
+  function syncCount() {
+    if (!ui) return;
+    const n = listed().length;
+    const parts = [{ key: "n", build: () => h("span", { text: resultCount(n, liveFirst, liveAvailable()) }) }];
+    if (pendingOrder) {
+      parts.push({ key: "order", build: () => h("span", { class: "order-note" }, " · Order updated · ",
+        h("button", { type: "button", class: "link small", text: "Apply", onclick: () => applyPending(true) })) });
+    }
+    reconcile(ui.tools.count, parts);
   }
 
   function ensureLayout() {
     if (ui) return;
-    const toolbar = buildToolbar();
-    const summary = h("div", {});
+    const tools = buildToolbar();
     const content = h("div", { id: "content" });
     // A waiting order shows once the pointer and focus have left the list (§23.6).
     content.addEventListener("mouseleave", () => applyPending());
     content.addEventListener("focusout", () => setTimeout(() => applyPending(), 0)); // after focus has moved
-    pageEl.replaceChildren(summary, toolbar, content);
-    ui = { toolbar, summary, content };
+    pageEl.replaceChildren(tools.bar, tools.meta, content);
+    ui = { tools, content, frame: null };
     if (typeof ResizeObserver === "function") {
       let frame = 0;
       new ResizeObserver(() => {
@@ -1742,8 +2048,7 @@ function startApp() {
   }
 
   function renderStats() {
-    if (ui) ui.summary.replaceChildren(statsList());
-    syncLiveFilters();
+    syncToolbar();
     if (page === "overview") renderOverview();
     updateSide();
   }
@@ -1789,8 +2094,10 @@ function startApp() {
       a.replaceWith(b);
       return b;
     }
-    for (const { name } of [...a.attributes]) if (!b.hasAttribute(name) && !OWN_ATTRS.has(name)) a.removeAttribute(name);
-    for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value && !OWN_ATTRS.has(name)) a.setAttribute(name, value);
+    // `fitFocus` owns the tabindex of text that may be cut short.
+    const own = (name) => OWN_ATTRS.has(name) || (name === "tabindex" && b.hasAttribute("data-fit"));
+    for (const { name } of [...a.attributes]) if (!b.hasAttribute(name) && !own(name)) a.removeAttribute(name);
+    for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value && !own(name)) a.setAttribute(name, value);
     const ac = [...a.childNodes];
     const bc = [...b.childNodes];
     if (ac.length !== bc.length) a.replaceChildren(...bc);
@@ -1820,33 +2127,26 @@ function startApp() {
     }
   }
 
-  // The list's frame for the current view (count, the table or the card grid, the pager), built once
-  // per view and kept, so its rows can be reconciled.
-  function listFrame() {
+  // The list's frame for the current view and column set (the table or the card grid, the pager),
+  // built once and kept while they stay, so its rows can be reconciled.
+  function listFrame(cols) {
     const kind = state.view === "table" ? "table" : "cards";
-    if (ui.frame && ui.frame.kind === kind && ui.frame.root.parentNode === ui.content) return ui.frame;
-    const count = h("p", { class: "muted small count-line" });
-    const body = kind === "table" ? table() : h("ul", { class: "cards" });
+    const key = kind === "table" ? `table:${cols.join(",")}` : kind;
+    if (ui.frame && ui.frame.key === key && ui.frame.root.parentNode === ui.content) return ui.frame;
+    const body = kind === "table" ? table(cols) : h("ul", { class: "cards" });
     const pager = h("nav", { class: "pager", "aria-label": "Pages" });
-    const root = h("div", { class: "list" }, count, body, pager);
+    const root = h("div", { class: "list" }, body, pager);
     ui.content.replaceChildren(root);
-    ui.frame = { kind, root, count, pager, rows: kind === "table" ? body.querySelector("tbody") : body };
+    ui.frame = { key, kind, root, pager, cols, rows: kind === "table" ? body.querySelector("tbody") : body,
+      head: kind === "table" ? body.querySelector("thead tr") : null };
     return ui.frame;
-  }
-
-  // The project count, and while a new order waits, "Order updated · Apply" (§23.6).
-  function countLine(frame, n) {
-    const parts = [h("span", { text: plural(n, "project") })];
-    if (pendingOrder) {
-      parts.push(" · ", h("span", { class: "order-note" }, "Order updated · ",
-        h("button", { type: "button", class: "link small", text: "Apply", onclick: () => applyPending(true) })));
-    }
-    reconcile(frame.count, parts.map((el, i) => ({ key: String(i), build: () => (typeof el === "string" ? h("span", { text: el }) : el) })));
   }
 
   function renderContent() {
     if (page !== "projects") return;
-    if (openMenu && pageEl.contains(openMenu)) { renderPending = true; return; } // after the menu closes
+    // A live update waits while a menu in the list is open (it would close it); the toolbar's
+    // menus change the list on purpose.
+    if (openMenu && ui && ui.content.contains(openMenu)) { renderPending = true; return; }
     ensureLayout();
     renderStats();
     const list = listed();
@@ -1855,24 +2155,33 @@ function startApp() {
       ui.content.replaceChildren(emptyState());
       return;
     }
-    const frame = listFrame();
-    countLine(frame, list.length);
-    let shown = list;
+    const cols = columnSet(window.innerWidth, panelOpen(), liveAvailable());
+    const frame = listFrame(cols);
     if (frame.kind === "table") {
       const pg = paginate(list, state.page, TABLE_PAGE);
       state = { ...state, page: pg.page };
-      shown = pg.rows;
       frame.pager.hidden = pg.pages < 2;
       frame.pager.replaceChildren(...(pg.pages < 2 ? [] : [
         h("button", { type: "button", text: "Previous", disabled: pg.page === 0, onclick: () => { state = { ...state, page: pg.page - 1 }; renderContent(); } }),
         h("span", { class: "small", text: `Page ${pg.page + 1} of ${pg.pages}` }),
         h("button", { type: "button", text: "Next", disabled: pg.page >= pg.pages - 1, onclick: () => { state = { ...state, page: pg.page + 1 }; renderContent(); } })]));
+      morph(frame.head, headRow(cols));
+      const focusKey = pg.rows.some((p) => p.id === rowFocusKey) ? rowFocusKey : pg.rows[0].id;
+      reconcile(frame.rows, withGroups(pg.rows, list, liveFirst && liveAvailable()).map((r) => (r.group
+        ? { key: `g:${r.group}`, build: () => groupRow(r, cols.length) }
+        : { key: r.project.id, build: () => row(r.project, cols, focusKey) })));
     } else {
       frame.pager.hidden = true;
+      reconcile(frame.rows, list.map((p) => ({ key: p.id, build: () => card(p) })));
     }
-    reconcile(frame.rows, shown.map((p) => ({ key: p.id, build: () => (frame.kind === "table" ? row(p) : card(p)) })));
     fitPaths(ui.content);
+    fitFocus(ui.content);
     if (tipFor && !document.contains(tipFor)) hideTip(0);
+  }
+
+  // Re-render when the window crosses a width that changes the column set or the Git column.
+  for (const w of [1100, 1200, 1600]) {
+    window.matchMedia(`(min-width: ${w}px)`).addEventListener("change", () => { if (page === "projects" && ui) renderContent(); });
   }
 
   // Whether a new order may show now (§23.6): not while the pointer is over the list, focus is in it
@@ -2003,7 +2312,8 @@ function startApp() {
       configDirAccess = (svc.sandbox && svc.sandbox.config_dir) || null;
       updateSide();
       renderBanners();
-      if (page === "projects" && ui && order.length === 0 && noOpenSessionsShown()) renderContent(); // its hint
+      // Live availability decides the Claude column, the live filters and the empty state's hint.
+      if (page === "projects" && ui) renderContent();
     } catch (_) { /* the socket or the next reload reports problems */ }
   }
 
@@ -2083,20 +2393,31 @@ function startApp() {
 
   // Settings defaults (view, theme, privacy) for choices this browser has not made yet. Fetched
   // in privacy mode, so nothing hidden is requested before the privacy default is known.
+  // Also reads "Show live sessions first" (the table's group rows and its count line).
   async function applyServerDefaults() {
     let stored = {};
     try { stored = JSON.parse(window.localStorage.getItem(PREFS_KEY) || "{}") || {}; } catch (_) { stored = {}; }
-    if (stored.view !== undefined && stored.theme !== undefined && typeof stored.privacy === "boolean") return;
+    let st = null;
     try {
-      const st = await api("/settings?privacy=1");
-      prefs = withServerDefaults(prefs, st.config && st.config.ui, stored);
-      state = { ...state, view: prefs.view };
+      st = await api("/settings?privacy=1");
     } catch (e) {
       if (e.message === "unauthenticated") throw e;
-      if (prefs.privacy === null) prefs = { ...prefs, privacy: true }; // unknown default: hide
+    }
+    if (st) applyIndicatorSettings(st.config);
+    if (!(stored.view !== undefined && stored.theme !== undefined && typeof stored.privacy === "boolean")) {
+      if (st) {
+        prefs = withServerDefaults(prefs, st.config && st.config.ui, stored);
+        state = { ...state, view: prefs.view };
+      } else if (prefs.privacy === null) {
+        prefs = { ...prefs, privacy: true }; // unknown default: hide
+      }
     }
     applyTheme();
     applyPrivacy();
+  }
+
+  function applyIndicatorSettings(config) {
+    liveFirst = !(config && config.indicator && config.indicator.live_first === false);
   }
 
   async function start() {
@@ -2399,6 +2720,7 @@ function startApp() {
       try {
         const r = await rawSettingsPut(patch);
         Object.assign(st, r);
+        applyIndicatorSettings(st.config);
         msg.textContent = restartNote(r.restart_required, RESTART_LABELS) || "Saved.";
       } catch (e) {
         if (e.message !== "unauthenticated") msg.textContent = `Not saved: ${e.message}`;

@@ -1630,7 +1630,7 @@ mod sockets {
             );
         }
         // Control: the same request with its body is served.
-        let body = r#"{"ui":{"default_view":"table"}}"#;
+        let body = r#"{"ui":{"default_view":"cards"}}"#;
         let mut s = TcpStream::connect(srv.addr).await.unwrap();
         let request = format!("{}{body}", head("PUT", "/api/v1/settings", body.len()));
         s.write_all(request.as_bytes()).await.unwrap();

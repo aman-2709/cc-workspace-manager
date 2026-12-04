@@ -63,14 +63,14 @@ const {
 const storage = (v) => ({ getItem: (k) => (k === PREFS_KEY ? v : null) });
 
 test("view and theme preferences are read defensively", () => {
-  // v0.2.2: dark until this browser chooses; an explicit "system" (or light) is kept. v0.4: the sidebar
-  // unfolded until this browser folds it.
-  const d = { view: "cards", theme: "dark", privacy: null, folded: false };
+  // v0.2.2: dark until this browser chooses; an explicit "system" (or light) is kept. v0.4: the table
+  // until this browser chooses (an explicit "cards" is kept); the sidebar unfolded.
+  const d = { view: "table", theme: "dark", privacy: null, folded: false };
   assert.deepStrictEqual(readPrefs(storage(null)), d);
   assert.deepStrictEqual(readPrefs(storage('{"theme":"system"}')), { ...d, theme: "system" });
   assert.deepStrictEqual(readPrefs(storage('{"theme":"light"}')), { ...d, theme: "light" });
-  assert.deepStrictEqual(readPrefs(storage('{"view":"table","theme":"dark","privacy":true}')), { ...d, view: "table", privacy: true });
-  assert.deepStrictEqual(readPrefs(storage('{"view":"cards","folded":true}')), { ...d, folded: true });
+  assert.deepStrictEqual(readPrefs(storage('{"view":"cards","theme":"dark","privacy":true}')), { ...d, view: "cards", privacy: true });
+  assert.deepStrictEqual(readPrefs(storage('{"view":"table","folded":true}')), { ...d, folded: true });
   assert.deepStrictEqual(readPrefs(storage('{"view":"<img>","theme":"neon","privacy":"yes","folded":"yes"}')), d);
   assert.deepStrictEqual(readPrefs(storage("{")), d);
 });
@@ -94,7 +94,7 @@ test("switching views preserves search, sort and filters (same query for both vi
   assert.strictEqual(t.page, 0);
   assert.strictEqual(buildQuery(t, 200), buildQuery(s, 200));
   assert.strictEqual(withView(t, "cards").view, "cards");
-  assert.strictEqual(withView(t, "bogus").view, "cards", "the default view");
+  assert.strictEqual(withView(t, "bogus").view, "table", "the default view (v0.4)");
 });
 
 test("column sorting starts in the natural order and flips on the second click", () => {
@@ -560,7 +560,7 @@ test("the stylesheet pulses only `working`, stops it under reduced motion, and t
   assert.doesNotMatch(css.replace(/\.live--working \.live-dot \{[^}]*\}/, ""), /live-pulse 2s/, "nothing else pulses");
   assert.doesNotMatch(css.match(/\.live--working-background \.live-dot \{[^}]*\}/)[0], /animation/, "a background task is steady");
   assert.match(css, /\.live--unknown \.live-dot \{[^}]*border: 2px solid/, "unknown is a hollow ring");
-  assert.match(css, /\.col-live \{ width: [0-9.]+rem;/, "the Claude column has a width in rem");
+  assert.match(css, /\.pt \.w-live \{ width: [0-9.]+rem; \}/, "the Claude column has a width in rem");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /h\("span", \{ class: "live-dot", "aria-hidden": "true" \}\)/);
 });
@@ -702,7 +702,7 @@ test("the card markup: labeled sections, no source or monitoring tags, the ⋯ m
   assert.match(js, /role: "menu", popover: "auto"/);
   assert.match(js, /role: "menuitem", tabindex: "-1"/);
   for (const key of ["ArrowDown", "ArrowUp", "Home", "End", "Escape", "Tab"]) assert.match(js, new RegExp(`case "${key}"`), key);
-  assert.match(js, /check\("ignored", "Show hidden", "ignored"\)/, "the toolbar says Show hidden (the query keeps include_ignored)");
+  assert.match(js, /\["ignored", "Show hidden"\]/, "the Filters menu says Show hidden (the query keeps include_ignored)");
   assert.doesNotMatch(js, /Show ignored|Un-ignore|"Ignore"/, "no Ignore wording left in the page");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   assert.match(css, /\.card \.sec \{[^}]*grid-template-rows: auto repeat\(2, 1\.5em\)/, "room for two lines in every section");
@@ -757,7 +757,7 @@ test("session counts say \"recorded\", never \"open\", with the tooltip explaini
   assert.match(js, /title: RECORDED_TIP, text: s\.count/, "the card's second line has the tooltip");
   assert.doesNotMatch(js, /"sessions in projects"|field\("Sessions", /, "the old wording is gone");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
-  assert.match(css, /\.col-live \{ width: 15rem;/, "the Claude column holds \"Needs approval · 3 min · 2 open\"; longer labels end in an ellipsis");
+  assert.match(css, /\.pt \.w-live \{ width: 15rem; \}/, "the Claude column holds \"Needs approval · 3 min · 2 open\"; longer labels end in an ellipsis");
 });
 
 // ---- v0.2.1: last activity (REQUIREMENTS.md §5.3/§5.4) ------------------------------------------
@@ -802,7 +802,8 @@ test("sorts: last activity is the default, the file change its own option; the f
   assert.strictEqual(new URLSearchParams(buildQuery({ ...DEFAULT_QUERY, sort: "file" }, 10)).get("sort"), "file");
   assert.deepStrictEqual(ACTIVITY_FILTERS.find(([v]) => v === "today"), ["today", "Active today"]);
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  assert.match(js, /sortHeader\("Last change", "file", "col-mod"\)/, "the table's Last change column sorts by the file change it shows");
+  // v0.4: the column shows the last activity and sorts by it; the file change alone is in the Sort menu.
+  assert.match(js, /sortHeader\("Last activity", "activity"\)/, "the table's Last activity column sorts by what it shows");
   assert.match(js, /item\(stats\.modified_today, "active today"\)/);
   assert.doesNotMatch(js, /"changed today"|"Changed today"|Last change, newest/);
 });
@@ -819,7 +820,8 @@ test("the activity badge: an underlined button, its tooltip on hover, keyboard f
   assert.match(js, /class: "tip", popover: "manual", "aria-hidden": "true"/, "the visible tooltip is not read twice");
   assert.match(js, /ev\.key === "Escape" && tipFor/, "Escape hides it");
   assert.match(js, /\.\.\.activityBadge\(p, "small muted activity", "c"\)/, "on cards");
-  assert.match(js, /\.\.\.activityBadge\(p, "activity", "t"\)/, "in the table");
+  // v0.4: the table's Last activity cell carries the same tooltip, focusable (§23.4).
+  assert.match(js, /h\("span", \{ class: "when has-tip", tabindex: "0", "data-tip": c\.tip \}/, "in the table");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   assert.match(css, /\.has-tip \{ border-bottom: 1px dotted var\(--muted\);/, "dotted underline");
   assert.match(css, /button\.has-tip \{ background: none; border-width: 0 0 1px;/, "the button keeps the text's look");
@@ -917,18 +919,19 @@ test("noOpenSessionsHint: none open with the registry read, else why not and the
 // ---- v0.3.0: table headers never run into each other ------------------------------------------------
 test("table headers wrap within their column instead of overflowing into the next", () => {
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
-  const th = css.match(/^th \{([^}]*)\}/m);
-  assert.ok(th, "a rule for th");
+  const th = css.match(/^\.pt thead th \{([^}]*)\}/m);
+  assert.ok(th, "a rule for the header cells");
   assert.doesNotMatch(th[1], /white-space: nowrap/, "a long header wraps");
   assert.match(th[1], /overflow-wrap: break-word/, "even a single long word stays in its column");
   assert.match(th[1], /vertical-align: bottom/, "one- and two-line headers share their last line");
-  assert.match(css, /^th button \{[^}]*text-align: left;/m, "a wrapped sort header stays left-aligned (buttons center)");
-  assert.match(css, /^th, td \{[^}]*\}/m);
-  assert.doesNotMatch(css.match(/^th, td \{([^}]*)\}/m)[1], /nowrap/, "nor through the shared rule");
-  // Below a width, the table scrolls in its wrapper instead of squeezing the data columns.
-  assert.match(css, /^table \{[^}]*min-width: 76\.5rem;[^}]*table-layout: fixed;/m);
-  assert.match(css, /^\.table-wrap \{[^}]*overflow-x: auto;/m, "the wrapper scrolls");
+  assert.match(css, /^\.pt \.th-sort \{[^}]*text-align: left;/m, "a wrapped sort header stays left-aligned (buttons center)");
+  // v0.4 (§23.4): the table never scrolls sideways: no min-width, a fixed layout, a clipping box.
+  const table = css.match(/^table\.pt \{([^}]*)\}/m)[1];
+  assert.match(table, /table-layout: fixed;/);
+  assert.doesNotMatch(css, /min-width: 76\.5rem/);
+  assert.match(css, /^\.table-wrap \{[^}]*overflow: clip;/m, "the wrapper never scrolls (and the header sticks to the window)");
 });
+
 
 const LIVE_WORDS_RE = { needs_approval: "needs approval", needs_input: "needs your answer", working_background: "working on a background task" };
 
@@ -960,15 +963,16 @@ test("Working (background task) counts minutes, then whole hours, from the earli
 
 test("a long live label ends in an ellipsis in the table cell and on cards, the tooltip holding the whole state", () => {
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
-  // The table fits at 1,280 px again (checked in headless Chromium, ARCHITECTURE.md §13q).
-  assert.match(css, /^table \{[^}]*min-width: 76\.5rem;/m);
-  assert.match(css, /^\.col-live \{ width: 15rem;/m);
-  assert.match(css, /^\.live-line \.live, td > \.live \{ max-width: 100%; \}/m, "the indicator never runs past its card or cell");
-  assert.match(css, /^\.live-line \.live-label, td > \.live \.live-label \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; \}/m,
-    "the label shrinks with an ellipsis");
+  // v0.4: the table fits at 1,280 px with the panel closed (the Playwright script checks it at every stop).
+  assert.match(css, /^\.pt \.w-name \{ width: 22%; \} \.pt \.w-live \{ width: 15rem; \}/m);
+  assert.match(css, /^\.live-line \.live \{ max-width: 100%; \}/m, "the indicator never runs past its card");
+  assert.match(css, /^td > \.live \{ max-width: 100%; \}/m, "nor its cell");
+  for (const sel of ["\\.live-line \\.live-label", "td > \\.live \\.live-label"]) {
+    assert.match(css, new RegExp(`^${sel} \\{ min-width: 0; overflow: hidden; text-overflow: ellipsis; \\}`, "m"), "the label shrinks with an ellipsis");
+  }
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /h\("p", \{ class: "line live-line" \}, live\)/, "the card's live line has the class");
-  assert.match(js, /h\("td", \{\}, liveEl\(p\.live\)\)/, "the table's indicator is a direct child of its cell");
+  assert.match(js, /h\("td", \{ class: "c-live" \}, liveEl\(p\.live\) \|\|/, "the table's indicator is a direct child of its cell");
   assert.match(js, /const el = h\("span", \{ class: d\.cls, title: d\.title \}/, "the tooltip is on the indicator");
   // Whatever the label says, the tooltip says too: the state, the count, and when a timed state began.
   for (const [state, key] of [["needs_approval", "needs_approval_since"], ["needs_input", "needs_input_since"], ["working_background", "working_background_since"]]) {
@@ -1221,4 +1225,106 @@ test("a live label while disconnected stops at the last message and says so", ()
   assert.doesNotMatch(fresh.cls, /stale/);
   assert.strictEqual(fresh.label, "Needs approval · 1 h");
   assert.strictEqual(describeLive(null, 0, asOf), null);
+});
+
+// ---- v0.4 step 6: the Projects table --------------------------------------------------------------
+const {
+  columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, filterOn, withFilter, filterChips, withoutChip,
+  clearFilters, resultCount, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS, buildQuery: query6, DEFAULT_QUERY: Q0,
+} = require("../../web/app.js");
+
+test("the column set: chosen in code for the width, the panel and live availability", () => {
+  const all = ["name", "live", "when", "git", "session", "acts"];
+  assert.deepStrictEqual(columnSet(1280, false, true), all, "1,280 px, panel closed: everything");
+  assert.deepStrictEqual(columnSet(1100, false, true), all);
+  assert.deepStrictEqual(columnSet(1099, false, true), ["name", "live", "when", "git", "acts"], "below 1,100: no Latest session");
+  assert.deepStrictEqual(columnSet(1200, true, true), ["name", "live", "when", "git"], "panel beside: no session, no actions");
+  assert.deepStrictEqual(columnSet(3440, true, true), ["name", "live", "when", "git"]);
+  assert.deepStrictEqual(columnSet(1199, true, true), all, "below 1,200 the panel overlays: the closed set");
+  assert.deepStrictEqual(columnSet(1000, true, true), ["name", "live", "when", "git", "acts"]);
+  assert.deepStrictEqual(columnSet(1280, false, false), ["name", "when", "git", "session", "acts"], "no live states: no Claude column");
+  assert.strictEqual(gitWide(1600, false), true);
+  assert.strictEqual(gitWide(1599, false), false);
+  assert.strictEqual(gitWide(2560, true), false, "never with the panel open");
+});
+
+test("the Git cell: the branch, then clean / N changed / counts per kind, ahead and behind apart", () => {
+  const git = { state: "ok", branch: "main", staged: 1, modified: 4, untracked: 2, ahead: 3, behind: 1, commit: { subject: "Fix it" } };
+  const narrow = gitCell(git, false);
+  assert.strictEqual(narrow.branch, "main");
+  assert.deepStrictEqual(narrow.tokens.map((t) => t.text), ["7 changed", "↑3", "↓1"]);
+  assert.deepStrictEqual(narrow.tokens.map((t) => t.cls), ["dirty", "muted", "muted"]);
+  assert.strictEqual(narrow.tokens[1].label, "3 ahead");
+  assert.deepStrictEqual(gitCell(git, true).tokens.map((t) => t.text), ["1 staged", "4 modified", "2 untracked", "↑3", "↓1"]);
+  assert.strictEqual(narrow.tip, "main: 1 staged, 4 modified, 2 untracked; 3 ahead, 1 behind\nLatest commit: Fix it");
+  const clean = gitCell({ state: "ok", branch: "dev", staged: 0, modified: 0, untracked: 0 }, true);
+  assert.deepStrictEqual(clean.tokens, [{ text: "clean", cls: "clean" }]);
+  assert.strictEqual(clean.tip, "dev: clean");
+  assert.deepStrictEqual(gitCell({ state: "not_git" }, true), { branch: null, tokens: [{ text: "Not a Git repository", cls: "muted" }], tip: "Not a Git repository" });
+  const off = gitCell({ state: "status_disabled_old_git", branch: "main" }, true);
+  assert.deepStrictEqual([off.branch, off.tokens[0].text], ["main", "status unavailable"]);
+  assert.strictEqual(gitCell(null, false).tokens[0].text, "Git not checked yet");
+  assert.strictEqual(gitCell({ state: "ok", detached: true, staged: 0, modified: 1, untracked: 0 }, false).branch, "detached HEAD");
+});
+
+test("the Last activity cell: estimated only for an inferred file time, with everything in the tooltip", () => {
+  const now = 1_700_000_000;
+  const est = lastActivityCell({ at: now - 7200, last_at: now - 7200, kind: "inferred", status: "today", path: "src/a.rs", days_ago: 0, last_days_ago: 0 }, null, now);
+  assert.deepStrictEqual([est.text, est.estimated], ["2 h ago", true]);
+  assert.match(est.tip, /Estimated from file times — not seen live\nActivity: Today\nLast changed file: src\/a\.rs\nFiles: about 2 h ago · Claude: no sessions$/);
+  const sess = lastActivityCell({ at: now - 7200, last_at: now - 60, kind: "inferred", status: "today", days_ago: 0, last_days_ago: 0 },
+    { count: 1, latest: { last_activity_at: now - 60 } }, now);
+  assert.deepStrictEqual([sess.text, sess.estimated], ["1 min ago", false], "a session is newer: observed");
+  assert.deepStrictEqual(lastActivityCell({}, null, now), { text: "Unknown", estimated: false, tip: "Last activity unknown" });
+  assert.strictEqual(lastActivityCell({ at: now - 30, kind: "observed", status: "today", days_ago: 0 }, null, now).estimated, false);
+});
+
+test("the Latest session cell", () => {
+  const now = 1_700_000_000;
+  const t = latestSessionCell({ count: 3, latest: { title: "Fix CI", last_activity_at: now - 120 } }, now);
+  assert.deepStrictEqual([t.title, t.text], ["Fix CI", "“Fix CI”"]);
+  assert.strictEqual(t.tip, "Session title: “Fix CI”\nLatest session 2 min ago · 3 recorded sessions");
+  assert.strictEqual(latestSessionCell({ count: 1, latest: { last_activity_at: now } }, now).text, "Untitled session");
+  assert.strictEqual(latestSessionCell({ count: 1, latest: { title_source: "ai_title", last_activity_at: now } }, now).text, "Title hidden");
+  assert.strictEqual(latestSessionCell({ count: 0 }, now).text, "No sessions");
+});
+
+test("group rows: only while the list leads with its open sessions, counts over the whole list", () => {
+  const L = (id) => ({ id, live: { state: "working" } });
+  const N = (id) => ({ id, live: null });
+  const all = [L("a"), L("b"), N("c"), N("d"), N("e")];
+  const shape = (rows) => rows.map((r) => r.group ? `[${r.label}]` : r.project.id).join(" ");
+  assert.strictEqual(shape(withGroups(all, all, true)), "[Open sessions · 2] a b [Everything else · 3] c d e");
+  assert.strictEqual(shape(withGroups(all.slice(3), all, true)), "[Everything else · 3] d e", "a later page");
+  assert.strictEqual(shape(withGroups(all, all, false)), "a b c d e", "setting off");
+  const mixed = [N("c"), L("a"), N("d")];
+  assert.strictEqual(shape(withGroups(mixed, mixed, true)), "c a d", "not led by open sessions: no groups");
+  const none = [N("c"), N("d")];
+  assert.strictEqual(shape(withGroups(none, none, true)), "c d");
+});
+
+test("the toolbar's query mapping: filters, chips, clearing", () => {
+  assert.deepStrictEqual(ACTIVITY_SEGMENT.map(([v]) => v), ["all", "today", "week", "inactive", "dormant"], "Today kept (stop 2)");
+  assert.deepStrictEqual(SORTS.map(([v]) => v), ["activity", "file", "name", "commit", "session"]);
+  let s = { ...Q0 };
+  s = withFilter(s, "dirty", true);
+  s = withFilter(s, "missing_only", true);
+  assert.strictEqual(s.activity, "missing");
+  assert.strictEqual(filterOn(s, "missing_only"), true);
+  s = withFilter(s, "unknown", true);
+  assert.strictEqual(s.activity, "unknown", "one activity at a time");
+  assert.strictEqual(filterOn(s, "missing_only"), false);
+  s = { ...s, live: "waiting" };
+  assert.deepStrictEqual(filterChips(s), [{ key: "dirty", label: "Uncommitted changes" }, { key: "unknown", label: "Unknown activity" }, { key: "live", label: "Waiting for me" }]);
+  const q = new URLSearchParams(query6(s, 200, null, false));
+  assert.deepStrictEqual([q.get("dirty"), q.get("activity"), q.get("live")], ["1", "unknown", "waiting"]);
+  assert.strictEqual(withoutChip(s, "live").live, "");
+  assert.strictEqual(withoutChip(s, "unknown").activity, "all");
+  assert.strictEqual(withFilter({ ...Q0, activity: "today" }, "unknown", false).activity, "today", "switching off an activity filter that is not on keeps the segment");
+  const cleared = clearFilters({ ...s, q: "api", sort: "name", order: "asc", view: "table" });
+  assert.deepStrictEqual(filterChips(cleared), []);
+  assert.deepStrictEqual([cleared.q, cleared.sort, cleared.order, cleared.view, cleared.activity], ["api", "name", "asc", "table", "all"]);
+  assert.strictEqual(FILTER_ITEMS.length, 6);
+  assert.strictEqual(resultCount(25, true, true), "25 projects · live sessions first");
+  assert.strictEqual(resultCount(1, true, false), "1 project");
 });

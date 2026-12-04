@@ -36,7 +36,7 @@ be widened afterwards.
 | `git.allow_unhardened_status` | `false` | bool: with Git older than 2.41, run Git status in every repository (safe mode's refusals off; below 2.26, at all); see [SECURITY.md](../SECURITY.md) | no (file only) | restart |
 | `sessions.dir` | unset = `$CLAUDE_CONFIG_DIR`, else `~/.claude` | absolute; not `/`, not an ancestor of home | yes | restart |
 | `sessions.store_prompt_text` | `false` | bool; off deletes the cached prompts | yes | live |
-| `ui.default_view` | `cards` | `cards`, `table` | yes | live |
+| `ui.default_view` | `table` (v0.4; `cards` before) | `cards`, `table` | yes | live |
 | `ui.theme` | `dark` (v0.2.2; was `system`) | `system`, `light`, `dark`: the theme of a browser that has not chosen one in the sidebar | yes | live |
 | `ui.privacy` | `false` | bool (privacy-mode default for new browsers) | yes | live |
 | `indicator.show_noninteractive` | `false` | bool: show `claude -p` and SDK sessions in the [live sessions](live-sessions.md) | yes | live |

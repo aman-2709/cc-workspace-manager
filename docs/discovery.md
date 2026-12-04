@@ -84,10 +84,11 @@ The *latest meaningful change* is the newest change to a file that is not exclud
 project, not under `.git/` and (for Git projects) not gitignored. It is computed in-process with the
 `ignore` crate's matcher, which approximates Git (the user's global `core.excludesFile` is not applied in
 v0.1). Hidden files count; creating or removing a folder counts as activity. The first value comes from a
-walk at discovery and is *inferred*: the page says so in words ("about 2 days ago", with the tooltip
-"Estimated from file times — not seen live"). Values seen live are *observed*.
+walk at discovery and is *inferred*: the page says so in words ("estimated" under the time in the table, "about
+2 days ago" on cards, with the tooltip "Estimated from file times — not seen live"). Values seen live are *observed*.
 
-The activity badge, the default sort, the activity filter and the summary counts use the **last activity**:
+The Last activity column (the activity badge on cards), the default sort, the activity buttons and their counts
+use the **last activity**:
 the latest meaningful change or the latest Claude Code session activity (from its session file), whichever is
 newer; a project without a session uses its file time. Buckets use local calendar days: **Today** (0),
 **Recent** (1–6), **Inactive** (7–29), **Dormant** (30+), **Unknown**. "This week" is Today + Recent. The

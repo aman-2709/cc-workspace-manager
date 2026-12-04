@@ -1027,7 +1027,7 @@ async fn a_stale_settings_form_cannot_re_enable_prompt_storage_or_revert_other_f
     for (i, body) in [
         r#"{"activity":{"inactive_after_days":8}}"#,
         r#"{"discovery":{"missing_retention_days":45}}"#,
-        r#"{"ui":{"default_view":"table"}}"#,
+        r#"{"ui":{"default_view":"cards"}}"#, // not the default (v0.4: table)
         r#"{"discovery":{"full_scan":true}}"#,
     ]
     .into_iter()
@@ -1053,7 +1053,7 @@ async fn a_stale_settings_form_cannot_re_enable_prompt_storage_or_revert_other_f
     .unwrap();
     assert_eq!(saved.activity.inactive_after_days, 8);
     assert_eq!(saved.discovery.missing_retention_days, 45);
-    assert_eq!(saved.ui.default_view, "table");
+    assert_eq!(saved.ui.default_view, "cards");
     assert!(saved.discovery.full_scan);
     assert_eq!(saved.ui.theme, "dark");
 }
@@ -1434,7 +1434,7 @@ async fn privacy_mode_hides_sandbox_notes_and_the_path_in_a_failed_settings_save
     blocked.push(".tmp");
     std::fs::create_dir(&blocked).unwrap();
     let dir = e.config_path.parent().unwrap().to_str().unwrap();
-    let body = r#"{"ui":{"default_view":"table"}}"#;
+    let body = r#"{"ui":{"default_view":"cards"}}"#;
     let (s, private) = put_settings(&e, &token, "?privacy=1", body).await;
     assert_eq!(s, 400, "{private}");
     assert!(

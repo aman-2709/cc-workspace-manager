@@ -2485,3 +2485,51 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   the list, a reorder under the pointer offers "Order updated · Apply" (2.7 s after the file change) and applies
   when the pointer leaves, disconnected labels are `live--stale` with "· as of", in the muted colour, opacity 1.
   Replacing rows instead of morphing them fails the focus check; never waiting fails the order checks.
+
+### Step 6 as built (2026-12-03): the Projects table
+- **Columns in code.** `columnSet(width, panelOpen, liveAvailable)` (`COLUMNS`: name, live, when, git, session, acts)
+  decides; `listFrame` keys the frame by the set, so a new set builds a new `<table class="pt">` (a `colgroup` with
+  `w-<col>` widths, the header row), and `reconcile` fills its `tbody`. The group rows ("Open sessions · N",
+  "Everything else · N", `withGroups`: only while the list really leads with its open sessions, N over the whole
+  list) take `colspan` = the number of columns built. Three `matchMedia` listeners (1,100, 1,200, 1,600 px)
+  re-render. `panelOpen()` is `false` until step 7. `liveAvailable()` is `liveSource(…).available` (before the
+  service status: any listed open session).
+- **Widths.** `table-layout: fixed`, no `min-width`; name 22 % (25 % without Latest session), Claude 15rem, Last
+  activity 8.5rem, Git 19 % (`auto` without Latest session: `.pt.no-session`), actions 4.5rem, Latest session the
+  rest. The wrapper is `overflow: clip` (not a scroll container: the header row is `position: sticky` to the
+  window; `html { scroll-padding-top: 3rem }` keeps a focused row out from under it).
+- **Cells.** `gitCell(git, wide)` (`GIT_SPECIAL_STATES` worded by `gitParts`; tokens clean / N changed / per kind
+  from 1,600 px with the panel closed; ↑N ↓M apart, with "N ahead"/"N behind" as accessible names),
+  `lastActivityCell` (the newer of file and session; "estimated" on a second line only for an inferred file time;
+  the tooltip: exact time, the note, the bucket, the last changed file, both times), `latestSessionCell` (the title
+  as a quotation, "Untitled session", "Title hidden" in privacy mode, "No sessions"). Text that may be cut short
+  (`data-fit`: the name, the session title, paths) carries its whole text in the shared tooltip and is focusable
+  only while cut short (`fitFocus`; `morph` leaves their `tabindex` to it); paths keep the whole path as screen-reader
+  text beside the visible, shortened one. The actions (Copy resume as an icon button, ⋯) are `clip-path`-hidden
+  until the row is hovered, focused or selected, so Tab still reaches them. Copy feedback in an icon button is its
+  tooltip ("Copied", "No command", "Open details to copy"); every outcome also goes to one polite status region.
+- **Rows.** A click on a row outside its controls, or Enter on it, opens the details; ↑/↓ (j/k), Home and End move
+  between rows and `c` copies the row's resume command — handled on the `tbody` only when the event's target is a
+  row (§23.7: only while focus is in the list). One row has `tabindex="0"` (`rowFocusKey`, roving). The header
+  row is morphed on every render so `aria-sort` follows the sort; sortable: Project, Last activity, Latest session.
+- **Toolbar.** Search; the activity segment (All, Today, This week, Inactive, Dormant with their `/stats` counts);
+  **Filters** (`menuitemcheckbox` items that stay open: Uncommitted changes, Has sessions, Show missing, Missing only,
+  Unknown activity, Show hidden; then the live filters as `menuitemradio`, hidden without live states, part of
+  the route); **Sort** (`menuitemradio`, closes on choice) and a direction button; the view toggle. Below: the
+  count ("· live sessions first" with `indicator.live_first`, read from `GET /settings?privacy=1` at every start
+  and after a save), the chips (`filterChips`, `withoutChip`) and "Clear filters" (`clearFilters`: filters and
+  activity; search, sort and view stay). A live update waits only for a menu inside the list, not the toolbar's.
+  The summary statistics row is gone from Projects (its counts are in the segment, the sidebar and the Overview).
+- **Default view.** `ui.default_view` defaults to `table` (moved here from step 3 at the stop 2 review):
+  `config.rs`, `config.example.toml`, `DEFAULT_PREFS`, docs/configuration.md; three settings tests save `cards`.
+- **Not changed:** the dated run records of earlier versions (§13, §15, §16: the v0.3.0 table's `min-width`, its
+  `.col-*` widths) describe what was checked then.
+- **Checked:** node — `columnSet` at 1,099/1,100/1,199/1,200/1,280/3,440 px open and closed, with and without live
+  states; `gitWide`; `gitCell` (narrow, wide, clean, not Git, unavailable, unchecked, detached; the tooltip);
+  `lastActivityCell`; `latestSessionCell`; `withGroups` (pages, setting off, a list not led by open sessions);
+  the query mapping (one activity at a time, chips, `buildQuery`, Clear filters keeps search, sort and view); the
+  pinning tests of the v0.3.0 table now pin the v0.4 rules. Playwright: `table` (three registry sessions:
+  "Open sessions · 3", `colspan` = headers = cells per row at 1,280, 1,099 and 900 px, 6/5/5 columns, neither the
+  page nor the table wider than its box; `aria-sort`; Down, roving `tabindex`, `c` copies, Enter opens; Filters →
+  chip → × ; the segment); every scenario now fails on a table that scrolls; without live states no Claude column
+  and no live filters.

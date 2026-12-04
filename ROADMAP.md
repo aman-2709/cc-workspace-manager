@@ -511,7 +511,7 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   file; the v0.3.0 details dialog asks `prompts=1` until step 7. B2 and B3 each their own commit, only if approved.
 - [x] **Step 5 — keyed rendering:** the store by id, in-place patches, reconciliation, deferred reordering
   ("Order updated · Apply"), delegated actions and tooltips, the disconnected labels ("as of HH:MM", muted).
-- [ ] **Step 6 — Projects table:** toolbar, Filters and Sort menus, chips, column sets, row keyboard, widths;
+- [x] **Step 6 — Projects table:** toolbar, Filters and Sort menus, chips, column sets, row keyboard, widths;
   `ui.default_view` default `table` (from step 3, stop 2 review).
 - [ ] **Step 7 — details panel** (B3 decided first).
 - [ ] **Step 8 — Overview.**

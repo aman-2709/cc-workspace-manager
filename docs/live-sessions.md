@@ -18,13 +18,19 @@ magenta is kept well apart from the orange of uncommitted changes. On cards the 
 under the project name. With several sessions in one project the most urgent state is shown with the number of
 open sessions ("Working · 2 open"; "2 sessions open" while their state is unknown), and the tooltip counts them
 ("2 open sessions: 1 needs approval, 1 working"). The tooltip also says where the state comes from (below). The
-toolbar has three filters, each with its count: **Waiting for me** (needs approval, needs your answer, or
-waiting for input), **Working** (with or without a background task), **Open** (any state). The table has a
-"Claude" column; the detail panel lists the open sessions.
+toolbar's **Filters** menu has three live filters, each with its count: **Waiting for me** (needs approval, needs
+your answer, or waiting for input), **Working** (with or without a background task), **Open** (any state). The
+table has a "Claude" column; the detail panel lists the open sessions. While ccwm has no live states (the
+sidebar's foot says "Live states unavailable"), the Claude column and these filters are not shown.
+
+**Disconnected.** While the page has lost its connection to the daemon, every state is muted, stops counting
+and reads "as of HH:MM" (the time of the last update): it is not live. After the page reconnects, the states come
+from the daemon again.
 
 **Live sessions first** (on by default): projects with an open session come first — needs approval or your
 answer, then working, then waiting, then open — and within each group, and after them, your chosen sort
-applies. Settings → "Show live sessions first" (`[indicator] live_first`) turns it off; it applies at once.
+applies. The table heads them "Open sessions · N" and the others "Everything else · N". A new order waits while
+the pointer or keyboard focus is in the list ("Order updated · Apply"). Settings → "Show live sessions first" (`[indicator] live_first`) turns it off; it applies at once.
 
 ## Where the state comes from
 

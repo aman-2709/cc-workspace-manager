@@ -50,7 +50,7 @@
 :root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
-html { font-family: var(--font); line-height: 1.5; }
+html { font-family: var(--font); line-height: 1.5; scroll-padding-top: 3rem; /* focus is never hidden under the sticky table header */ }
 body { margin: 0; background: var(--bg); color: var(--fg); font-size: var(--t-base); }
 .spacer { flex: 1; }
 
@@ -152,19 +152,33 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .stats li { display: flex; align-items: baseline; gap: 0.35rem; }
 .stats strong { font-size: var(--t-lg); font-variant-numeric: tabular-nums; }
 
-/* Toolbar */
-.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 1rem; }
-.toolbar input[type="search"] { min-width: 16rem; flex: 1 1 16rem; }
-.toolbar .group { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; }
-.toolbar .group button { border: none; border-radius: 0; }
-.toolbar .group button[aria-pressed="true"] { background: var(--badge-bg); color: var(--badge-fg); }
+/* ---- Projects: the toolbar (§23.4): search, the activity segment, Filters and Sort menus, the view
+   toggle; below it the count, the chips of the applied filters and "Clear filters" ---- */
+.tb { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s2); }
+.search { display: flex; align-items: center; gap: var(--s2); flex: 1 1 11rem; max-width: 30rem; min-height: 32px; padding: 0 var(--s2); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--muted); }
+.search input { flex: 1; min-width: 0; border: none; background: none; padding: 0; outline: none; }
+.search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; }
+.seg button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; border: none; border-radius: 0; background: var(--panel); color: var(--muted); padding: 0 10px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--sel); color: var(--fg); }
+.seg .n { font-variant-numeric: tabular-nums; font-size: var(--t-xs); }
+.seg .n:empty { display: none; }
+.tb-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; }
+.sort-group { display: inline-flex; gap: 2px; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0 4px; }
+.menu-sep { height: 1px; margin: 4px 2px; background: var(--line); }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); min-height: 28px; margin-bottom: var(--s3); color: var(--muted); font-size: var(--t-sm); }
+.chips-list { list-style: none; display: flex; flex-wrap: wrap; gap: var(--s1); margin: 0; padding: 0; }
+.fchip { display: inline-flex; align-items: center; gap: 2px; min-height: 24px; padding: 0 0 0 9px; border-radius: var(--r-pill); background: var(--sel); color: var(--fg); font-size: var(--t-xs); font-weight: 550; }
+.fchip button { border: none; background: none; padding: 0 8px; min-height: 24px; color: var(--muted); }
 
 /* One line, ellipsized: everything on a card stays on its row, so all cards have the same height. */
 .line { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 0; }
 /* A long live label in a card's live line or the table's Claude cell ends in "…" instead of running
    out of it; the tooltip holds the whole state (liveDescriptor). */
-.live-line .live, td > .live { max-width: 100%; }
-.live-line .live-label, td > .live .live-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.live-line .live { max-width: 100%; }
+.live-line .live-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Paths lose their *beginning* when too long, at a "/" ("…/deep/project"): app.js fits the text
    to the width (monospace makes characters countable); the full path is in the tooltip. */
 .path { font-family: var(--mono); font-size: var(--t-sm); color: var(--muted); }
@@ -200,44 +214,47 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .session-title { font-style: italic; }
 time[tabindex] { border-bottom: 1px dotted var(--muted); }
 
-/* Table */
-/* `position: relative`: the scroll box contains the cells' absolutely positioned screen-reader text, which
-   otherwise widened the document wherever the table scrolled. */
-.table-wrap { position: relative; overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
-/* min-width: the fixed-width columns take about 50rem; below 76.5rem the data columns would shrink until
-   not even a word of their headers fits (26 px at a 1000 px window): the table scrolls instead. */
-table { border-collapse: collapse; width: 100%; min-width: 76.5rem; font-size: var(--t-base); table-layout: fixed; }
-th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
-/* A header longer than its column ("Latest commit" in a narrow window) wraps instead of running
-   into the next header; headers align on their last line. Columns that must stay on one line say so
-   with their own class (their rem widths hold their headers). */
-th { background: var(--raised); font-weight: 600; vertical-align: bottom; overflow-wrap: break-word; }
-th button { background: none; border: none; padding: 0; font-weight: 600; text-align: left; }
-th button[aria-current="true"] { color: var(--accent); }
-tbody tr:last-child td { border-bottom: none; }
-td .line { max-width: 100%; }
-/* The data columns share what the fixed-width columns leave (their percentages sum to less than
-   100 %, so a fixed table spreads the rest over them). */
-.col-name { width: 10%; } .col-path { width: 14%; }
-/* Last change: a fixed width that holds "yesterday (estimated)" (an estimated time is said in words). */
-.col-mod { width: 11rem; }
-.col-git { width: 10%; } .col-commit { width: 9%; } .col-session { width: 8.5%; }
-/* Activity: a fixed width that holds the dot and the longest label ("Inactive") at any table
-   width; as a percentage it shrank to "Ina…" in a narrow window. */
-.col-status { width: 6.5rem; white-space: nowrap; }
-/* Actions: a fixed width that holds a state tag ("Missing", "Hidden"), "Details", "Copy resume"
-   and the "⋯" button on one line, whatever the table width. */
-.col-act { width: 17rem; white-space: nowrap; }
-td .actions { display: inline-flex; gap: 0.6rem; white-space: nowrap; }
-td .actions button { flex: none; }
-.dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--unknown); margin-right: 0.35rem; }
-.dot[data-status="today"] { background: var(--today); } .dot[data-status="recent"] { background: var(--recent); }
-.dot[data-status="inactive"] { background: var(--inactive); } .dot[data-status="dormant"] { background: var(--dormant); }
-.count-line { margin: 0 0 var(--s2); }
+/* ---- Projects: the table (§23.4). Never wider than its box: no min-width, a fixed layout, every cell ends
+   in "…"; the renderer chooses the columns (app.js `columnSet`), CSS only sizes them. Not a scroll container
+   (overflow: clip), so the header sticks to the top of the window. ---- */
+.table-wrap { position: relative; overflow: clip; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
+table.pt { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: var(--t-sm); }
+.pt thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left; font-weight: 600; color: var(--muted); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line); vertical-align: bottom; overflow-wrap: break-word; }
+.pt .th-sort { background: none; border: none; padding: 0; font-weight: 600; color: inherit; text-align: left; }
+.pt th[aria-sort="ascending"] .th-sort, .pt th[aria-sort="descending"] .th-sort { color: var(--fg); }
+.pt td { height: 48px; padding: 0 var(--s3); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.pt tbody tr:last-child td { border-bottom: none; }
+.pt tbody tr[data-key]:not(.group) { cursor: pointer; }
+.pt tbody tr:hover td { background: var(--hover); }
+.pt tbody tr[aria-selected="true"] td { background: var(--sel); }
+.pt tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.pt tbody tr:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.pt tr.group th { height: 30px; padding: 0 var(--s3); background: var(--bg); color: var(--muted); font-size: var(--t-xs); font-weight: 600; text-align: left; border-bottom: 1px solid var(--line); }
+.cell-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt .nm { display: grid; gap: 1px; min-width: 0; }
+.pt .nm-1 { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.pt .nm-text { font-weight: 600; color: var(--fg); }
+.pt .nm-2 { display: block; font-size: var(--t-xs); }
+.tag { flex: none; padding: 0 6px; border-radius: var(--r-pill); background: var(--warn-bg); color: var(--warn-fg); font-size: var(--t-xs); }
+.pt .when { display: inline-grid; line-height: 1.25; }
+.pt .when.has-tip { border-bottom: none; } /* the time itself is underlined, not "estimated" */
+.pt .when-1 { border-bottom: 1px dotted var(--muted); justify-self: start; }
+.pt .when-2 { font-size: var(--t-xs); }
+.pt .git { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
+.pt .git .branch { flex: 0 1 auto; min-width: 2.5rem; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: var(--t-xs); }
+.pt .git .tok { flex: none; }
+.clean { color: var(--clean); }
+.pt td.c-acts { text-align: right; overflow: visible; padding-right: var(--s2); }
+.pt .reveal { display: inline-flex; gap: 2px; align-items: center; }
+/* The row's actions show on hover, focus and selection; clipped (not hidden) otherwise, so Tab still
+   reaches them (and then shows them). */
+.pt tr:not(:hover):not(:focus-within):not([aria-selected="true"]) .reveal { clip-path: inset(50%); }
+.pt .w-name { width: 22%; } .pt .w-live { width: 15rem; } .pt .w-when { width: 8.5rem; } .pt .w-git { width: 19%; } .pt .w-acts { width: 4.5rem; }
+/* Without Latest session, Git takes the rest of the width. */
+.pt.no-session .w-git { width: auto; } .pt.no-session .w-name { width: 25%; }
+td > .live { max-width: 100%; }
+td > .live .live-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pager { display: flex; gap: 0.75rem; align-items: center; justify-content: flex-end; margin-top: 0.75rem; }
-/* The Claude column holds "Needs approval · 3 min · 2 open"; a longer label ("Working (background
-   task) · 59 min · 2 open") ends in "…" (below), the tooltip holding the whole state. */
-.col-live { width: 15rem; white-space: nowrap; }
 
 /* The session activity indicator (REQUIREMENTS.md §21.8): the dot is decorative (aria-hidden),
    the label carries the meaning; colour and motion only repeat it. */
@@ -265,7 +282,7 @@ button.more:hover, button.more[aria-expanded="true"] { border-color: var(--line)
 .menu { position: fixed; inset: auto; margin: 0; padding: 0.25rem; min-width: 9rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r-ctl); box-shadow: var(--shadow); }
 .menu .menu-item { display: block; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; padding: 0.3rem 0.6rem; font-size: var(--t-base); color: var(--fg); }
 .menu .menu-item:hover, .menu .menu-item:focus-visible { background: var(--hover); border-color: var(--line); }
-.menu .menu-item[role="menuitemradio"] { position: relative; padding-left: 1.6rem; }
+.menu .menu-item[role="menuitemradio"], .menu .menu-item[role="menuitemcheckbox"] { position: relative; padding-left: 1.6rem; }
 .menu .menu-item[aria-checked="true"]::before { content: "✓"; position: absolute; left: 0.55rem; }
 
 /* The activity badge ("Today"): focusable, underlined like the other times with details; its
