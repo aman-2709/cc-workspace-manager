@@ -13,7 +13,8 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
 
 ### Added
 - **The Overview** is the start page: **Waiting for me** (needs approval, needs your answer, then waiting for input,
-  each with "since HH:MM", Details and Copy resume), **Working** and **Also open** as chips, **Continue where you
+  each with its state and "since HH:MM" beside Details and Copy resume, and the session's title when that session
+  is the one waiting), **Working** and **Also open** as chips, **Continue where you
   left off** (up to six projects with their latest session's title), **Uncommitted changes** (up to four, "Show all
   N"). The live sections show only while ccwm has live states.
 - **A sidebar** with Overview, Projects, Waiting for me, Uncommitted, Missing and Settings and their counts, folding
@@ -40,8 +41,9 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
   wide window), Latest session. Open sessions come first under "Open sessions · N".
 - **The toolbar**: search; All · Today · This week · Inactive · Dormant with their counts; **Filters** and **Sort**
   menus; applied filters as removable chips with "Clear filters".
-- **Cards** are flat: name and last activity, the session's state, the path, the Git line, the session line, and
-  Details first while a session is open.
+- **Cards** are flat: name and last activity, the session's state, the path, the Git line (the latest commit in its
+  tooltip), the session line, and Details first while a session is open. They fill the width up to the details
+  panel, in as many columns as fit.
 - **Prompts are read only on request.** `GET /projects/{id}/sessions` takes `prompts=0|1`, **default `0`**:
   without `prompts=1` no session file is opened and nothing is cached; `last_prompt` (and `first_prompt`) say
   `not_requested`. Copying a resume command reads no session file any more.
@@ -52,8 +54,9 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
   that keeps its height; "disconnected" shows at once, the others wait while you work in the list.
 - Tooltips (times, live states, cut-off text) use one shared tooltip that keyboard focus shows too; text cut with
   "…" can be focused for it.
-- **Larger text:** the body is 15 px, nothing is smaller than 13 px.
-- **Copy resume** stays in place everywhere; with nothing to copy, or in privacy mode, it is disabled and says why.
+- **Larger text:** the body is 16 px, nothing is smaller than 13 px.
+- **Copy resume** stays in place everywhere; with nothing to copy, or in privacy mode, it is disabled (greyed, with
+  a dashed border) and says why.
 - One timestamp format everywhere ("Dec 4, 2026, 2:43 AM"), without seconds.
 
 ### API

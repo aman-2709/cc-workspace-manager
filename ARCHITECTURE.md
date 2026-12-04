@@ -2764,3 +2764,39 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   neutral remote URLs; `shots.js` `SKIP_BEFORE=1` for this build alone.
 - **Checked:** 676 Rust tests, 94 node tests, 34 Playwright scenarios (new: `privacy-race`; the Overview's mixed
   project with the sidebar count; Open sessions in `table`).
+
+### Polish round (2026-12-04, the maintainer's real-data review of `4fb04b8`)
+New commits on the pushed `v0.4-ui` (no rewrite), one per item:
+- **Width** (`09960b3`): `main` has no `max-width` (the 80rem cap and `main:has(.table-wrap)` are gone), so the table
+  and the cards reach the details panel; `.cards` is `auto-fill` over 19rem, 5 columns at 1,844 px, 7 at 2,560 px (3 and
+  6 with the panel). `.ov` is 100rem, `max-width: none` with the panel open; `.cont-row` shares its width 1:2:1.
+- **Disabled Copy resume** (`7579dfa`): one rule `button[aria-disabled="true"]` (and `:hover`): `--faint`, transparent,
+  dashed `--line` border, `not-allowed`. The old `.btn[aria-disabled]` rule missed the table's `.icon-btn`.
+- **Uncommitted tiles** (`427382f`): `.tile-1` is `nowrap`; the name `flex: 0 1 auto`, the time and the tag `flex: none`.
+- **Waiting rows** (`1cf51d5`): `.attn` holds the columns (`minmax(0, 1fr) minmax(0, auto) auto`), each `.attn-row` is a
+  `subgrid`: `.who` (name over title), `.attn-state` (the label over "since", `.what`), `.acts` (right-aligned).
+  `waitingTitle(p, focus)` also requires `sessions.latest.live.state === focus`, so with one session waiting and the
+  latest working the row has no title. (Not `.state`: that class is the empty-state box.)
+- **Times** (`5906c07`): no `border-bottom: dotted` on `.has-tip`, `time[tabindex]` or `.when-1`; `cursor: help`, the tab
+  stop and the shared tooltip stay.
+- **Segment** (`76f6fe4`): `segmentPressed(state)` is `null` while `currentNav` names a sidebar item; `withActivity(state,
+  "all")` then applies `withSideFilter(…, "projects")` (and the route drops `live`), so All is pressed after its click.
+- **Panel** (`b79f3c5`): `.psec h3` is `--t-md` in `--fg`; `leadSection` adds `.lead` (raised block) to Right now and
+  Resume; the other sections have a top rule.
+- **Cards** (`a864d91`): no commit line; the Git line's tooltip is `gitCell(git, true).tip` (the subject included).
+- **Type** (`d00bee3`): 13/14/16/18/22 px, the body 16 px; `.brand` 14 px bold (at 16 px "CC Workspace Manager" did not
+  fit 216 px). At 1,200 and 1,280 px: no page or table scroll, the toolbar on one line with the panel open and closed.
+- **Overflow** (`3749b04`, found on the way): a card's cut path keeps its whole text in an `.sr-only` copy, absolutely
+  positioned; with the page as its containing block `.line`'s `overflow: hidden` did not clip it and the page scrolled
+  11 px at 1,200 px with a long name (4fb04b8 too). `.line` is `position: relative`.
+- **Re-fit** (`04ced7e`, found in the after shots): with the Continue rows in `1fr` columns, opening the panel narrowed
+  the name column after its path was fitted, and the path wrapped. `refitOnResize(root)` (the Projects list's
+  `ResizeObserver`, now shared) re-runs `fitPaths` and `fitFocus` for `#content` and `.ov`; `.cell-path` is one clipped,
+  positioned line.
+- **Demo dataset:** a long-named dormant project with changes (`customer-billing-reconciliation-service`, 34 days), so the
+  tile and the cut names show; heron-ml has no changes now, so the dormant one is among the four tiles.
+- **Checked:** 676 Rust tests (`CCWM_REQUIRE_*`), 104 node tests, fmt and clippy; the 34 Playwright scenarios of
+  `e2e.js` on the final build; `polish.js` before (`4fb04b8`) and after on the demo dataset — Overview, table, cards ×
+  panel closed/open × privacy off/on × 1,280/1,440/1,844/1,920/2,560 px: no horizontal scroll, no console error; the band
+  beside the open panel 0 everywhere (was up to 744 px); 5/7 card columns at 1,844/2,560 px (was 3); the Waiting rows'
+  state-to-actions gap 24 px (was 390); "All" unpressed under Waiting for me, Open sessions, Uncommitted, Missing.

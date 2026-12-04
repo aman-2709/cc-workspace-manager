@@ -531,6 +531,11 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   token rotation tested. Real-data review (2026-12-04): larger type, Open sessions in the sidebar, every waiting
   project on the Overview (with "since"), Copy resume never copies in privacy mode, images in a neutral home → the
   maintainer pushes `v0.4-ui` and opens the PR.
+- [x] **Polish round** (2026-12-04, the maintainer's real-data review of `4fb04b8`; new commits on the pushed branch):
+  the width up to the details panel and cards in more columns, a disabled-looking Copy resume, one-line Uncommitted
+  tiles, compact Waiting rows (the title only for the session in the row's state), no underline on relative times,
+  no activity value selected under a sidebar filter, the panel's hierarchy, no commit line on cards, a 16 px body;
+  a page overflow from a cut path's screen-reader copy fixed; images re-shot.
 
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 

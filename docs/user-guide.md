@@ -388,9 +388,9 @@ address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and For
 
 **The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
 projects with a session that needs approval or your answer, then those with one waiting for input — whatever their
-other sessions do ("Waiting for input · 1 of 2 open") — each with its state ("Needs approval · 4 min"), "since
-16:00" where it is known, **Details** and **Copy resume**. When the open session is the project's latest recorded one, the row shows its
-title and Copy resume warns that resuming it starts a second copy.
+other sessions do ("Waiting for input · 1 of 2 open") — each with its state ("Needs approval · 4 min") and "since
+16:00" under it where it is known, beside **Details** and **Copy resume**. When the session that waits is the project's latest recorded
+one, the row shows its title, and Copy resume warns that resuming it starts a second copy.
 **Working** and **Also open** are one line of chips each ("background task · 3 h"); a chip opens the details.
 These live sections show only while ccwm has live states and something is in them. **Continue where you left
 off** lists up to six other projects with a recorded session, the most recent first: the session's title (never a
@@ -406,7 +406,8 @@ notice waits until they leave.
 
 **Find a project.** Projects opens as a table. Type in the search box (name, path or branch). The row of
 buttons **All · Today · This week · Inactive · Dormant**, each with its count, narrows the list by last
-activity. **Filters** shows only projects with uncommitted changes or with sessions, brings back missing or
+activity. Under a sidebar item's filter (Waiting for me, Open sessions, Uncommitted, Missing) none of them is
+selected; **All** then shows every project again. **Filters** shows only projects with uncommitted changes or with sessions, brings back missing or
 hidden ones (**Show missing**, **Show hidden**), and has **Missing only**, **Unknown activity** and, while ccwm has
 live states, **Waiting for me**, **Working** and **Open**. Each applied filter appears as a chip under the
 toolbar; its **×** removes it and **Clear filters** removes them all. While a project's details are open beside the
@@ -443,8 +444,8 @@ remembered in this browser, and Settings → "Default view" sets it for the othe
 and its last activity (point at it for the activity, Today, Recent…, and both times), the state of an open Claude
 Code session on its own line (only while one is open), the path, then:
 
-- the Git line: branch · status (for example `main · 2 modified`), then the latest commit's subject; "Not a Git
-  repository" otherwise. "status unavailable" means ccwm did not run Git status for this project (with Git older
+- the Git line: branch · status (for example `main · 2 modified`; point at it for the counts per kind and the
+  latest commit's subject); "Not a Git repository" otherwise. "status unavailable" means ccwm did not run Git status for this project (with Git older
   than 2.41, see [Requirements](#1-requirements)); **Details** says why. While any project's status is
   unavailable, the "with uncommitted changes" count shows "—" (point at it for how many);
 - the session line: the latest session's title, when it was last active and the number of recorded sessions ("24
