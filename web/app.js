@@ -884,17 +884,52 @@ function startedText(t, now) {
 // sections, newest activity first; `dirtyTotal` all of them, for "Show all N").
 const ATTENTION = { needs_approval: 0, needs_input: 1, waiting: 2 };
 const URGENT = new Set(["needs_approval", "needs_input"]);
-function liveSince(live) {
-  const t = live[TIMED_SINCE[live.state]];
-  return typeof t === "number" ? t : (typeof live.since === "number" ? live.since : null);
+
+// The state a project waits for you in: the most urgent of its sessions that need approval, an answer or
+// input — whatever its other sessions do (one Working and one Waiting session wait for you; 2026-12-04:
+// the Overview must list every project the sidebar's Waiting for me counts). null when none waits.
+function attentionState(live) {
+  return live ? Object.keys(ATTENTION).find((s) => live[s] > 0) || null : null;
 }
+
+// When that state began: the earliest entry for a timed state; for "waiting", the one session's time
+// (the server sends no time for several). null when not known.
+function attentionSince(live) {
+  const st = attentionState(live);
+  if (!st) return null;
+  const t = live[TIMED_SINCE[st]];
+  if (typeof t === "number") return t;
+  return (live.sessions || 1) === 1 && typeof live.since === "number" ? live.since : null;
+}
+
+// A Waiting for me row's label: that state with its time, and how many of the open sessions are in it —
+// "Waiting for input · 1 of 2 open", "Needs approval · 4 min · 2 open" (all of them), or none with one.
+function attentionLabel(live, now) {
+  const st = attentionState(live);
+  if (!st) return null;
+  const since = TIMED_SINCE[st];
+  const base = since ? timedLabel(st, live[since], now) : LIVE_LABEL[st];
+  const n = live.sessions || 1;
+  const k = live[st] || 1;
+  if (n <= 1) return base;
+  return k >= n ? `${base} · ${n} open` : `${base} · ${k} of ${n} open`;
+}
+
+// "since 16:00" on a Waiting for me row (restored after real use, 2026-12-04), or null when not known.
+function sinceText(live) {
+  const t = attentionSince(live);
+  return t === null ? null : `since ${clockHM(t)}`;
+}
+
 function overviewSections(list, liveAvailable) {
   const live = liveAvailable ? list.filter((p) => p.live && LIVE_LABEL[p.live.state]) : [];
-  const since = (p) => { const t = liveSince(p.live); return t === null ? Infinity : t; };
-  const waiting = live.filter((p) => p.live.state in ATTENTION)
-    .sort((a, b) => ATTENTION[a.live.state] - ATTENTION[b.live.state] || since(a) - since(b));
-  const working = live.filter((p) => p.live.state === "working" || p.live.state === "working_background");
-  const open = live.filter((p) => p.live.state === "unknown");
+  const since = (p) => { const t = attentionSince(p.live); return t === null ? Infinity : t; };
+  // Every project with a session that waits for you, by its most urgent such session; the others once each.
+  const waiting = live.filter((p) => attentionState(p.live))
+    .sort((a, b) => ATTENTION[attentionState(a.live)] - ATTENTION[attentionState(b.live)] || since(a) - since(b));
+  const rest = live.filter((p) => !attentionState(p.live));
+  const working = rest.filter((p) => p.live.working > 0 || p.live.working_background > 0);
+  const open = rest.filter((p) => !(p.live.working > 0 || p.live.working_background > 0));
   const shown = new Set(live.map((p) => p.id));
   const sessionAt = (p) => (p.sessions && p.sessions.latest && typeof p.sessions.latest.last_activity_at === "number" ? p.sessions.latest.last_activity_at : -Infinity);
   const cont = list.filter((p) => !shown.has(p.id) && !p.missing_since && p.sessions && p.sessions.count > 0)
@@ -1139,7 +1174,7 @@ if (typeof module !== "undefined") {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
-    overviewSections, chipText, elapsedText, URGENT, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
+    overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
     KEYS, shortcutFor, paletteItems, paletteMatch,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
@@ -1906,10 +1941,14 @@ function startApp() {
   // The activity indicator of a project or a session: a decorative dot, a text label, and the
   // details in the tooltip and (for screen readers) after the label. Nothing without an open
   // session to show.
-  function liveEl(live) {
+  // `focus`: show this state of the project rather than its most urgent one, with attentionLabel's "k of n
+  // open" (a Waiting for me row: one Working and one Waiting session wait for you). The tooltip still gives
+  // every session's state.
+  function liveEl(live, focus = null) {
     const stale = link === "lost" && typeof liveAsOf === "number";
-    const d = liveDescriptor(live, now(), stale ? liveAsOf : null);
+    const d = liveDescriptor(focus ? { ...live, state: focus } : live, now(), stale ? liveAsOf : null);
     if (!d) return null;
+    if (focus) d.label = stale ? `${attentionLabel(live, liveAsOf)} · as of ${clockHM(liveAsOf)}` : attentionLabel(live, now());
     // The whole state in the shared tooltip (hover; keyboard focus while the label is cut short) and,
     // after the label, for screen readers.
     const el = h("span", { class: d.cls, "data-tip": d.title, "data-fit": "" },
@@ -1917,7 +1956,7 @@ function startApp() {
       h("span", { class: "live-label", text: d.label }),
       h("span", { class: "sr-only", text: `. ${d.title}` }));
     const since = TIMED_SINCE[live.state];
-    if (!stale && since && typeof live[since] === "number") {
+    if (!stale && !focus && since && typeof live[since] === "number") { // a focused label is re-rendered with its page
       el.dataset.state = live.state;
       el.dataset.timedSince = String(live[since]);
       el.dataset.open = String(live.sessions || 1);
@@ -2738,7 +2777,8 @@ function startApp() {
   // A button-styled action with an icon; its label is a span, so copy feedback can replace it.
   const iconAction = (act, p, cls, glyph, label, attrs = {}) => actionButton(act, p, { class: cls, ...attrs }, icon(glyph), h("span", { class: "btn-label", text: label }));
   function attentionRow(p) {
-    const urgent = URGENT.has(p.live.state);
+    const focus = attentionState(p.live);
+    const urgent = URGENT.has(focus);
     const note = `second-copy-${p.id}`;
     const copyNote = secondCopyNote(p);
     const title = waitingTitle(p);
@@ -2746,7 +2786,8 @@ function startApp() {
       h("span", { class: "who" }, h("span", { class: "cell-text name", "data-fit": "", "data-tip": p.name, text: p.name }),
         // The title only when the open session is the latest recorded one (B2), as a quotation.
         title ? h("span", { class: "cell-text session-title small", "data-fit": "", "data-tip": `${SESSION_TITLE_LABEL}: ${quotedTitle(title)}`, text: quotedTitle(title) }) : null),
-      liveEl(p.live),
+      liveEl(p.live, focus),
+      h("span", { class: "what faint", text: sinceText(p.live) || "" }),
       h("span", { class: "acts" },
         actionButton("details", p, { class: `btn${urgent ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" }),
         priv() || !p.sessions || !p.sessions.count ? null

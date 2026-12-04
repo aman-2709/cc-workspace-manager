@@ -387,8 +387,9 @@ it says. Each page has its own
 address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and Forward and a reload keep it.
 
 **The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
-projects whose open session needs approval or your answer, then those waiting for input, each with its state ("Needs
-approval · 4 min"; point at it for the time it began), **Details** and **Copy resume**. When the open session is the project's latest recorded one, the row shows its
+projects with a session that needs approval or your answer, then those with one waiting for input — whatever their
+other sessions do ("Waiting for input · 1 of 2 open") — each with its state ("Needs approval · 4 min"), "since
+16:00" where it is known, **Details** and **Copy resume**. When the open session is the project's latest recorded one, the row shows its
 title and Copy resume warns that resuming it starts a second copy.
 **Working** and **Also open** are one line of chips each ("background task · 3 h"); a chip opens the details.
 These live sections show only while ccwm has live states and something is in them. **Continue where you left

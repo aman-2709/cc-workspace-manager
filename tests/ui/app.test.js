@@ -1507,3 +1507,27 @@ test("one timestamp format app-wide, never seconds (stop 4 review)", () => {
   const calls = js.match(/toLocale\w+\(/g) || [];
   assert.strictEqual(calls.length, 2, `only clockHM and dateText format: ${calls}`);
 });
+
+test("Waiting for me lists every project with a session that waits, by that session (2026-12-04)", () => {
+  const { attentionState, attentionLabel, sinceText: since, overviewSections: sections, clockHM: c } = require("../../web/app.js");
+  const T = 1_700_000_000;
+  // One Working and one Waiting session: the aggregate is "working", but the project waits for you.
+  const mixed = { state: "working", sessions: 2, working: 1, waiting: 1, since: null, provenance: "reported" };
+  assert.strictEqual(attentionState(mixed), "waiting");
+  assert.strictEqual(attentionLabel(mixed, T), "Waiting for input · 1 of 2 open");
+  assert.strictEqual(since(mixed), null, "several sessions: the server sends no waiting time");
+  const appr = { state: "needs_approval", sessions: 3, needs_approval: 1, waiting: 1, working: 1, needs_approval_since: T - 240 };
+  assert.strictEqual(attentionLabel(appr, T), "Needs approval · 4 min · 1 of 3 open");
+  assert.strictEqual(since(appr), `since ${c(T - 240)}`);
+  assert.strictEqual(attentionLabel({ state: "waiting", sessions: 2, waiting: 2 }, T), "Waiting for input · 2 open", "all of them");
+  assert.strictEqual(attentionLabel({ state: "waiting", sessions: 1, waiting: 1, since: T - 60 }, T), "Waiting for input");
+  assert.strictEqual(since({ state: "waiting", sessions: 1, waiting: 1, since: T - 60 }), `since ${c(T - 60)}`, "restored");
+  assert.strictEqual(attentionState({ state: "working", sessions: 1, working: 1 }), null);
+  // The Overview counts what the sidebar counts (projects with a waiting session), each project once.
+  const P = (id, live) => ({ id, name: id, activity: {}, sessions: { count: 0 }, live });
+  const list = [P("w", { state: "working", sessions: 1, working: 1 }), P("m", mixed), P("u", { state: "unknown", sessions: 1, unknown: 1 })];
+  const o = sections(list, true);
+  assert.deepStrictEqual(o.waiting.map((p) => p.id), ["m"]);
+  assert.deepStrictEqual(o.working.map((p) => p.id), ["w"], "the mixed project is not in Working too");
+  assert.deepStrictEqual(o.open.map((p) => p.id), ["u"]);
+});
