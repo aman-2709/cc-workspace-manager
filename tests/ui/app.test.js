@@ -1627,3 +1627,13 @@ test("details panel: stronger section headings; Right now and Resume lead as rai
   assert.match(js, /return leadSection\("Resume", \.\.\.parts\);/);
   for (const t of ["Latest session", "Git", "Project"]) assert.match(js, new RegExp(`psection\\("${t}",`), `${t} stays plain`);
 });
+
+test("cards: no commit subject line; the subject is in the Git line's tooltip (and the panel)", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  const card = js.match(/  function card\(p\) \{[\s\S]*?\n  \}\n/)[0];
+  assert.doesNotMatch(card, /commit/, "no commit line on the card");
+  assert.match(card, /"data-tip": gitCell\(git, true\)\.tip, text: gitLine\(git\)/, "the Git line's tooltip is the table's Git tooltip");
+  const { gitCell: cell } = require("../../web/app.js");
+  const tip = cell({ state: "ok", branch: "main", modified: 1, staged: 0, untracked: 0, commit: { subject: "Fix the flaky test" } }, true).tip;
+  assert.match(tip, /Latest commit: Fix the flaky test/);
+});

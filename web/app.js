@@ -2031,12 +2031,11 @@ function startApp() {
 
 
   // A card (§23.4, the secondary view): no nested boxes, no section labels. The head (name, last
-  // activity), the live line under the name, the path, the Git line and the latest commit's subject, the
-  // session line, then the footer — Details first while a session is open — with the state tags and ⋯.
-  // The grid gives every card in a row the same height (§9).
+  // activity), the live line under the name, the path, the Git line (the latest commit's subject only in its
+  // tooltip and the panel: polish round, 2026-12-04), the session line, then the footer — Details first while a
+  // session is open — with the state tags and ⋯. The grid gives every card in a row the same height (§9).
   function card(p) {
     const git = p.git;
-    const commit = git && git.commit && git.commit.subject;
     const live = liveEl(p.live);
     const s = cardSessionLines(p.sessions, now());
     const open = Boolean(live);
@@ -2051,8 +2050,7 @@ function startApp() {
       live ? h("p", { class: "line live-line" }, live) : null,
       pathEl(p),
       h("div", { class: "body" },
-        h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, "data-tip": gitSummary(git), text: gitLine(git) }),
-        git && git.state !== "not_git" ? h("p", { class: "line muted", "data-tip": commit ? `Latest commit: ${commit}` : "No commit recorded", text: commit || "No commit recorded" }) : null,
+        h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, "data-tip": gitCell(git, true).tip, text: gitLine(git) }),
         // The title on a line of its own (it may end in "…"; its tooltip has it whole), then "11 min ago · 14
         // sessions", which is never cut ("recorded" is in the tooltip; stop 4 review).
         s.title ? titledLine("p", "line", `${sessionSummary(p.sessions, now())}\n${RECORDED_TIP}`, s.title, null) : null,
