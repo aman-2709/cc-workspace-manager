@@ -333,7 +333,8 @@ only through processes of your user that started no later than their child, to t
 (by `argv[0]`); `CLAUDE_PID` must name that same process. The sender itself must still be the process that
 connected, before and after that walk (same start time), or the report is refused (`client_gone`). Liveness reads `/proc/<pid>/stat` (pid + start time +
 boot id). The daemon starts no process, opens no socket and gets no new sandbox rule for any of it. The API
-payload of the indicator holds states, counts and times only (no path, pid, id or text), so privacy mode leaves it
+payload of the indicator holds states, counts and times only (no path, pid, id or text; v0.4's
+`sessions.latest.live`, whether a project's latest recorded session is open, is a state too), so privacy mode leaves it
 unchanged. From session files the ingest reads six more top-level fields (`promptId`, `rowSource`,
 `interruptedMessageId`, `toolDenialKind`, `isAbortedMidStream`, `subtype`) to see the ends of a turn no hook
 reports; no message text.

@@ -2625,3 +2625,19 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   daemon starts: the Overview shows "No projects found" with the discovery rules and the folder searched, no
   section, the subtitle "0 projects · 0 with uncommitted changes · 0 recorded sessions in projects", the sidebar's
   0; Projects shows the same state with "0 projects".
+
+### B2 as built (2026-12-03): is the latest recorded session open?
+- **API.** `PROJECT_COLUMNS` gains the latest session's id (the same order as its title; `AFTER_COLUMNS` 30);
+  `SessionSummary::latest_id` stays on the server. `Service::view` sets `LatestSessionView::live` to
+  `Presence::session_live(latest_id)`: `{state, since, provenance}` when that session is open and shown, else `null`
+  — the same in privacy mode; no id in any payload (§21.10). Every project payload (listings, a project, WebSocket
+  `project` messages) carries it, since all go through `view`.
+- **UI.** `latestIsOpen(p)`, `waitingTitle(p)` (the title only then), `secondCopyNote(p)` (`SECOND_COPY`, definite,
+  shared with the panel). A Waiting for me row shows the title under the name; its Copy resume and the table's
+  carry the note in the tooltip and the accessible description.
+- **Checked:** `tests/live_api.rs::the_latest_session_says_whether_it_is_open_by_its_state_only` (two recorded
+  sessions; `null` with nothing open and with only the older one open; the latest's hook state
+  `needs_approval`/`hook`/`since`, the keys exactly those three, equal in privacy mode, the title only outside it;
+  neither session id, a pid, the cwd nor a title in privacy mode in any listing or project payload; `null` after
+  `SessionEnd`); node (`waitingTitle`, `secondCopyNote`, the definite wording); Playwright `overview` (alpha's open
+  session is its latest: title and note; gamma's and delta's are not: neither).

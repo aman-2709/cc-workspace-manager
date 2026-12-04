@@ -484,6 +484,13 @@ impl Service {
             privacy,
         );
         v.live = self.presence.live(&row.id);
+        // B2: whether the latest recorded session is one of the open ones (by its state only).
+        if let (Some(latest), Some(id)) = (
+            v.sessions.latest.as_mut(),
+            row.sessions.latest_id.as_deref(),
+        ) {
+            latest.live = self.presence.session_live(id);
+        }
         v
     }
 

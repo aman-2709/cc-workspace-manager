@@ -49,6 +49,10 @@ pub struct LatestSessionView {
     /// `ai_title`: an AI-generated title recorded by Claude Code; `null` when none is recorded.
     pub title_source: Option<&'static str>,
     pub last_activity_at: Option<i64>,
+    /// v0.4 (B2, REQUIREMENTS.md §23.9): this session's state when it is open and shown, else
+    /// `null` — states and times only, the same in privacy mode (§21.10); never its id. Set by the
+    /// service.
+    pub live: Option<crate::presence::store::SessionLive>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -203,6 +207,7 @@ fn sessions_view(s: &SessionSummary, privacy: Privacy) -> SessionsView {
             title_source: s.latest_title.as_ref().map(|_| TITLE_SOURCE_AI),
             title: privacy.keep(s.latest_title.clone()),
             last_activity_at: s.latest_at,
+            live: None,
         }),
     }
 }
@@ -488,6 +493,7 @@ mod tests {
                 count: u64::from(session.is_some()),
                 latest_at: session,
                 latest_title: None,
+                latest_id: None,
             };
             project_view(&r, &c, now, Path::new("/home/u"), None, Privacy::Off).activity
         };

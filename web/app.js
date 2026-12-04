@@ -894,6 +894,20 @@ function overviewSections(list, liveAvailable) {
   return { waiting, working, open, cont, dirty, dirtyTotal: dirtyAll.length };
 }
 
+// B2 (§23.9): whether the project's latest recorded session is one of its open ones (the server says
+// so by that session's state). Only then does a Waiting for me row show the title, and does the resume
+// command — which resumes that session — start a second copy.
+function latestIsOpen(p) {
+  return Boolean(p && p.sessions && p.sessions.latest && p.sessions.latest.live);
+}
+function waitingTitle(p) {
+  return latestIsOpen(p) && p.sessions.latest.title ? p.sessions.latest.title : null;
+}
+const SECOND_COPY = "This session is open in another terminal; resuming starts a second copy.";
+function secondCopyNote(p) {
+  return latestIsOpen(p) ? SECOND_COPY : null;
+}
+
 // A chip's text after the name (§23.3): only the timed part of the label — "background task · 3 h";
 // plain "Working" and an open session of unknown state have none.
 function chipText(live, now) {
@@ -1059,7 +1073,7 @@ if (typeof module !== "undefined") {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, staleLiveLabel, startedText, moreOpenText,
-    overviewSections, chipText, sinceText, elapsedText, URGENT,
+    overviewSections, chipText, sinceText, elapsedText, URGENT, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
     plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
@@ -1919,8 +1933,9 @@ function startApp() {
   // The row's copy action as an icon button; its outcome shows in the tooltip and the status region.
   function copyResumeIcon(p) {
     if (priv() || !p.sessions || !p.sessions.count) return null;
-    return actionButton("copy-resume", p, { class: "icon-btn", "aria-label": `Copy the resume command of ${p.name}`,
-      "data-tip": "Copy the resume command" }, icon("copy"));
+    const note = secondCopyNote(p);
+    return actionButton("copy-resume", p, { class: "icon-btn", "aria-label": `Copy the resume command of ${p.name}${note ? `. ${note}` : ""}`,
+      "data-tip": note ? `Copy the resume command. ${note}` : "Copy the resume command" }, icon("copy"));
   }
 
   function row(p, cols, focusKey) {
@@ -2593,20 +2608,23 @@ function startApp() {
 
   // A button-styled action with an icon; its label is a span, so copy feedback can replace it.
   const iconAction = (act, p, cls, glyph, label, attrs = {}) => actionButton(act, p, { class: cls, ...attrs }, icon(glyph), h("span", { class: "btn-label", text: label }));
-  const SECOND_COPY = "If this project's open session is its latest one, resuming it starts a second copy.";
-
   function attentionRow(p) {
     const urgent = URGENT.has(p.live.state);
     const note = `second-copy-${p.id}`;
+    const copyNote = secondCopyNote(p);
+    const title = waitingTitle(p);
     return h("div", { class: `attn-row ${urgent ? "urgent" : "waiting"}` },
-      h("span", { class: "cell-text name", "data-fit": "", "data-tip": p.name, text: p.name }),
+      h("span", { class: "who" }, h("span", { class: "cell-text name", "data-fit": "", "data-tip": p.name, text: p.name }),
+        // The title only when the open session is the latest recorded one (B2), as a quotation.
+        title ? h("span", { class: "cell-text session-title small", "data-fit": "", "data-tip": `${SESSION_TITLE_LABEL}: ${quotedTitle(title)}`, text: quotedTitle(title) }) : null),
       liveEl(p.live),
       h("span", { class: "what faint", text: sinceText(p.live) || "" }),
       h("span", { class: "acts" },
         actionButton("details", p, { class: `btn${urgent ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" }),
         priv() || !p.sessions || !p.sessions.count ? null
-          : iconAction("copy-resume", p, "btn", "copy", "Copy resume", { "aria-label": `Copy the resume command of ${p.name}`, "aria-describedby": note, "data-tip": SECOND_COPY }),
-        h("span", { id: note, hidden: true, text: SECOND_COPY })));
+          : iconAction("copy-resume", p, "btn", "copy", "Copy resume", { "aria-label": `Copy the resume command of ${p.name}`,
+            "aria-describedby": copyNote ? note : null, "data-tip": copyNote || "Copy the resume command" }),
+        copyNote ? h("span", { id: note, hidden: true, text: copyNote }) : null));
   }
 
   function chip(p) {
@@ -2784,7 +2802,7 @@ function startApp() {
     if (r.command) {
       parts.push(copyRow(r.command, "Resume command"));
       parts.push(h("p", { class: "note", text: "ccwm shows this command for you to copy; it never runs it." }));
-      if (open) parts.push(h("p", { class: "note warn", text: "This session is open in another terminal; resuming starts a second copy." }));
+      if (open) parts.push(h("p", { class: "note warn", text: SECOND_COPY }));
     } else if (priv()) {
       parts.push(h("p", { class: "muted", text: "Hidden in privacy mode." }));
     } else if (r.cwd) {

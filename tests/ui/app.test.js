@@ -1346,7 +1346,7 @@ test("started HH:MM, with the date when it is not today; never a pid", () => {
   assert.doesNotMatch(panel, /\.pid\b/, "§21.10: no pid in the panel (B3 undecided)");
   assert.match(panel, /sessions\?limit=10\$\{privacySuffix/, "opened without prompts (B1)");
   assert.match(panel, /sessions\?limit=1&prompts=1\$\{privacySuffix/, "Show last prompt: one session, with prompts");
-  assert.match(panel, /This session is open in another terminal; resuming starts a second copy\./);
+  assert.match(panel, /h\("p", \{ class: "note warn", text: SECOND_COPY \}\)/, "the second-copy note (one wording, B2)");
 });
 
 test("open sessions outside the panel's listing are 'more', never 'not recorded' (stop 3 review)", () => {
@@ -1414,4 +1414,21 @@ test("chips carry only the timed part; rows say since when", () => {
 test("an action button keeps its children (the table's copy icon, the Overview's chips)", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /const actionButton = \(act, p, attrs, \.\.\.children\) => h\("button", \{ type: "button", "data-act": act, "data-id": p\.id, \.\.\.attrs \}, \.\.\.children\);/);
+});
+
+test("B2: a Waiting row's title and the second-copy note only when the open session is the latest recorded one", () => {
+  const { latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY } = require("../../web/app.js");
+  const open = { sessions: { count: 2, latest: { title: "Fix CI", live: { state: "waiting", since: 1, provenance: "reported" } } } };
+  const other = { sessions: { count: 2, latest: { title: "Fix CI", live: null } } };
+  const hidden = { sessions: { count: 2, latest: { title_source: "ai_title", live: { state: "waiting" } } } };
+  assert.strictEqual(latestIsOpen(open), true);
+  assert.strictEqual(waitingTitle(open), "Fix CI");
+  assert.strictEqual(waitingTitle(other), null, "another session is the open one: no title (it could mislead)");
+  assert.strictEqual(waitingTitle(hidden), null, "privacy mode: no title to show");
+  assert.strictEqual(secondCopyNote(open), SECOND_COPY);
+  assert.strictEqual(secondCopyNote(other), null, "the command resumes a closed session");
+  assert.strictEqual(SECOND_COPY, "This session is open in another terminal; resuming starts a second copy.", "definite, not conditional");
+  assert.strictEqual(latestIsOpen({ sessions: { count: 0, latest: null } }), false);
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.doesNotMatch(js, /If this project's open session is its latest one/, "the conditional wording is gone");
 });

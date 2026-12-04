@@ -385,7 +385,8 @@ address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and For
 
 **The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
 projects whose open session needs approval or your answer, then those waiting for input, each with "since HH:MM",
-**Details** and **Copy resume** (if that project's open session is its latest one, resuming starts a second copy).
+**Details** and **Copy resume**. When the open session is the project's latest recorded one, the row shows its
+title and Copy resume warns that resuming it starts a second copy.
 **Working** and **Also open** are one line of chips each ("background task · 3 h"); a chip opens the details.
 These live sections show only while ccwm has live states and something is in them. **Continue where you left
 off** lists up to six other projects with a recorded session, the most recent first: the session's title (never a

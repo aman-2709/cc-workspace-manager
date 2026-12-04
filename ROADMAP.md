@@ -519,6 +519,8 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   approved with two fixes: "N more open sessions"; the toolbar stays on one line with the panel open.
 - [x] **Step 8 — Overview:** the default route; Waiting for me, Working and Also open, Continue where you left
   off, Uncommitted changes; the subtitle's tooltips. **→ Review stop 3a** (added at stop 3, 2026-12-03).
+- [x] **B2 — is the latest recorded session open** (approved at stop 3a): `sessions.latest.live` (a state, no id),
+  the title in Waiting for me rows only then, the definite second-copy note; a privacy-mode test.
 - [ ] **Step 9 — cards.** (Steps 9–11 then run to stop 4.)
 - [ ] **Step 10 — palette and shortcuts** (with "Jump to… Ctrl K" and the Keyboard shortcuts switch, moved from step 3).
 - [ ] **Step 11 — validation and docs:** the full Playwright run, timings, `bench.py`, README and user-guide images,
