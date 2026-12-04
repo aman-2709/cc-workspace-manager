@@ -376,7 +376,8 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .cont-row:hover { background: var(--hover); }
 .cont-row .who, .cont-row .story { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 .cont-row .name { font-weight: 600; }
-.cell-path { display: block; font-size: var(--t-xs); }
+/* One line, clipped, positioned (it clips its screen-reader copy): a path never wraps, even before it is re-fitted. */
+.cell-path { position: relative; display: block; overflow: hidden; white-space: nowrap; font-size: var(--t-xs); }
 .cont-row .when { color: var(--muted); font-size: var(--t-xs); }
 .git.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; font-size: var(--t-sm); }
 .git.stack .branch { font-family: var(--mono); font-size: var(--t-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

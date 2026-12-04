@@ -1782,6 +1782,19 @@ function startApp() {
     }
   }
 
+  // Paths are fitted to their width when rendered; re-fit them (and which cut text takes focus) whenever `root`
+  // changes width — a window resize, the details panel opening beside it. The Projects list and the Overview,
+  // whose columns share the free width (polish round, 2026-12-04: a path fitted with the panel closed wrapped once
+  // it opened).
+  function refitOnResize(root) {
+    if (typeof ResizeObserver !== "function") return;
+    let frame = 0;
+    new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => { fitPaths(root); fitFocus(root); });
+    }).observe(root);
+  }
+
   // A missing project can be forgotten (ccwm's database only; its folder is already gone).
   // Two clicks, like "Clear session index": no blocking confirm dialog. `attrs` makes it a menu item.
   function forgetButton(p, attrs = {}) {
@@ -2314,13 +2327,7 @@ function startApp() {
     content.addEventListener("focusout", () => setTimeout(() => applyPending(), 0)); // after focus has moved
     pageEl.replaceChildren(tools.bar, tools.meta, content);
     ui = { tools, content, frame: null };
-    if (typeof ResizeObserver === "function") {
-      let frame = 0;
-      new ResizeObserver(() => {
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(() => fitPaths(content));
-      }).observe(content);
-    }
+    refitOnResize(content);
     syncToolbar();
   }
 
@@ -2791,6 +2798,7 @@ function startApp() {
     ui = null;
     ovEl = h("div", { class: "ov" });
     pageEl.replaceChildren(ovEl);
+    refitOnResize(ovEl);
     setHead("Overview", overviewSubtitle(stats));
     renderOverview();
     updateSide();

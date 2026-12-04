@@ -1651,3 +1651,13 @@ test("a cut path's screen-reader copy never widens the page: the one-line box is
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /function pathEl\(p, tag = "p", cls = "line path"\)/, "card paths are .line boxes");
 });
+
+test("paths are re-fitted when their list changes width (the panel opening), on Projects and the Overview", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /function refitOnResize\(root\) \{[\s\S]*?new ResizeObserver\([\s\S]*?fitPaths\(root\); fitFocus\(root\);[\s\S]*?\.observe\(root\);/);
+  assert.match(js, /refitOnResize\(content\);/, "the Projects list");
+  assert.match(js, /pageEl\.replaceChildren\(ovEl\);\n    refitOnResize\(ovEl\);/, "the Overview");
+  assert.strictEqual((js.match(/new ResizeObserver/g) || []).length, 1, "one place observes");
+  const css = polishCss();
+  assert.match(css, /^\.cell-path \{ position: relative; display: block; overflow: hidden; white-space: nowrap;/m, "never wraps meanwhile");
+});
