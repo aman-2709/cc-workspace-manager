@@ -703,7 +703,8 @@ test("the card markup: no nested boxes or section labels (v0.4), no source or mo
   // Stop 4 review: the same controls in the same places on every card; only emphasis changes.
   assert.match(card, /h\("div", \{ class: "foot" \}, details, copy, h\("span", \{ class: "spacer" \}\), stateTagsEl\(p\), \.\.\.moreMenu\(p, "c"\)\)/, "one footer for every card");
   assert.match(card, /class: `btn\$\{open \? " primary" : ""\}`/, "Details primary while a session is open, never a link");
-  assert.match(card, /"aria-disabled": "true"/, "Copy resume stays in place, disabled with its reason, when there is nothing to copy");
+  assert.match(card, /const copy = copyResumeControl\(p\);/, "Copy resume stays in place, disabled with its reason (copyResumeControl), when there is nothing to copy");
+  assert.match(js, /const attrs = why \? \{ "aria-disabled": "true", "aria-label": `Copy resume: \$\{why\}`, "data-tip": why \}/);
   assert.doesNotMatch(js, /text: "partly watched"|text: "polled"|"badge", text: s\b/, "no monitoring or source tags on cards");
   assert.doesNotMatch(js, /text: "≈"/, "no bare ≈ marker");
   assert.match(js, /"aria-haspopup": "menu", "aria-expanded": "false"/);
@@ -1530,4 +1531,16 @@ test("Waiting for me lists every project with a session that waits, by that sess
   assert.deepStrictEqual(o.waiting.map((p) => p.id), ["m"]);
   assert.deepStrictEqual(o.working.map((p) => p.id), ["w"], "the mixed project is not in Working too");
   assert.deepStrictEqual(o.open.map((p) => p.id), ["u"]);
+});
+
+test("Copy resume: disabled with the reason in privacy mode and without a session; privacy never copies (2026-12-04)", () => {
+  const { copyResumeBlocked } = require("../../web/app.js");
+  const p = { sessions: { count: 2 } };
+  assert.strictEqual(copyResumeBlocked(p, false), null);
+  assert.strictEqual(copyResumeBlocked(p, true), "Hidden in privacy mode");
+  assert.strictEqual(copyResumeBlocked({ sessions: { count: 0 } }, false), "No recorded session to resume");
+  assert.strictEqual(copyResumeBlocked(null, true), "Hidden in privacy mode");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /async function copyResumeOf\(p\) \{\n[^\n]*\n    if \(copyResumeBlocked\(p, priv\(\)\)\) return copyResumeBlocked\(p, priv\(\)\);/, "the copy itself refuses in privacy mode");
+  assert.strictEqual((js.match(/iconAction\("copy-resume"|actionButton\("copy-resume"/g) || []).length, 2, "one control for every list (copyResumeControl)");
 });

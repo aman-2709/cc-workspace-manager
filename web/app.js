@@ -1024,6 +1024,14 @@ function paletteMatch(query, items, limit = 50) {
   return scored.sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, limit).map((x) => x[2]);
 }
 
+// Why a project's Copy resume is disabled (2026-12-04, approved at stop 4: disabled with the reason, not left
+// out): privacy mode — the command would hold the session's folder — or no recorded session. null: it copies.
+function copyResumeBlocked(p, privacy) {
+  if (privacy) return "Hidden in privacy mode";
+  if (!p || !p.sessions || !p.sessions.count) return "No recorded session to resume";
+  return null;
+}
+
 // The open sessions of a project the panel's listing does not hold (stop 3 review): "1 more open session".
 function moreOpenText(n) {
   return `${n} more open ${n === 1 ? "session" : "sessions"}`;
@@ -1174,7 +1182,7 @@ if (typeof module !== "undefined") {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
-    overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
+    copyResumeBlocked, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
     KEYS, shortcutFor, paletteItems, paletteMatch,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
@@ -1518,6 +1526,7 @@ function startApp() {
   // Privacy mode changed (here or in another tab): every payload is refetched in the new mode.
   function privacyChanged() {
     applyPrivacy();
+    renderPage(); // Copy resume and the rest follow at once, before the reload brings the private payloads
     if (ws && wsConnected) ws.send(JSON.stringify({ type: "privacy", on: priv() }));
     if (page === "settings") showSettings();
     else { reload(); }
@@ -1663,16 +1672,23 @@ function startApp() {
   // from the store at click time, so an element kept across live updates never acts on stale data.
   const actionButton = (act, p, attrs, ...children) => h("button", { type: "button", "data-act": act, "data-id": p.id, ...attrs }, ...children);
 
-  // Fetch the latest session's resume command and copy it (absent in privacy mode and for projects
-  // without sessions). No prompt is read (§23.9 B1).
-  function copyResumeButton(p) {
-    if (priv() || !p.sessions || !p.sessions.count) return null;
-    return actionButton("copy-resume", p, { class: "link small", "aria-label": `Copy the resume command of ${p.name}`, text: "Copy resume" });
+  // Copy resume as every list shows it (cards, the table, the Overview): enabled, with the second-copy note when
+  // the session is open; or disabled with the reason (`copyResumeBlocked`) — never a working copy in privacy mode.
+  // `icon`: the table's icon button; else a button with an icon and a label.
+  function copyResumeControl(p, icon_ = false) {
+    const why = copyResumeBlocked(p, priv());
+    const note = secondCopyNote(p);
+    const attrs = why ? { "aria-disabled": "true", "aria-label": `Copy resume: ${why}`, "data-tip": why }
+      : { "aria-label": `Copy the resume command of ${p.name}${note ? `. ${note}` : ""}`, "data-tip": note || "Copy the resume command" };
+    return icon_ ? actionButton("copy-resume", p, { class: "icon-btn", ...attrs }, icon("copy"))
+      : iconAction("copy-resume", p, "btn", "copy", "Copy resume", attrs);
   }
 
   // Copy the latest session's resume command: "Copied", "No command" or "Open details to copy"
   // (null when signed out). No prompt is read (B1).
   async function copyResumeOf(p) {
+    // Whatever a button looks like (a click in the moment before a re-render), privacy mode copies nothing.
+    if (copyResumeBlocked(p, priv())) return copyResumeBlocked(p, priv());
     try {
       const s = await api(`/projects/${encodeURIComponent(p.id)}/sessions?limit=1`);
       const cmd = s.items[0] && s.items[0].resume && s.items[0].resume.command;
@@ -2009,11 +2025,7 @@ function startApp() {
     // The same controls in the same places on every card (stop 4 review): Details (primary while a session is
     // open), Copy resume (disabled, with the reason, when there is nothing to copy), then the tags and ⋯.
     const details = actionButton("details", p, { class: `btn${open ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" });
-    const note = secondCopyNote(p);
-    const why = priv() ? "Hidden in privacy mode" : !p.sessions || !p.sessions.count ? "No recorded session to resume" : null;
-    const copy = iconAction("copy-resume", p, "btn", "copy", "Copy resume", why
-      ? { "aria-disabled": "true", "aria-label": `Copy resume: ${why}`, "data-tip": why }
-      : { "aria-label": `Copy the resume command of ${p.name}${note ? `. ${note}` : ""}`, "data-tip": note || "Copy the resume command" });
+    const copy = copyResumeControl(p);
     return h("li", { class: `card${p.missing_since ? " missing" : ""}` },
       h("div", { class: "head" },
         h("h3", { class: "cell-text", "data-fit": "", "data-tip": p.name, text: p.name }),
@@ -2078,16 +2090,9 @@ function startApp() {
       const c = latestSessionCell(p.sessions, now());
       return h("td", { class: "c-sess" }, fitText(c.title ? "session-title" : "faint", c.text, c.tip));
     },
-    acts: (p) => h("td", { class: "c-acts" }, h("span", { class: "reveal" }, copyResumeIcon(p), ...moreMenu(p, "t"))),
+    acts: (p) => h("td", { class: "c-acts" }, h("span", { class: "reveal" }, copyResumeControl(p, true), ...moreMenu(p, "t"))),
   };
 
-  // The row's copy action as an icon button; its outcome shows in the tooltip and the status region.
-  function copyResumeIcon(p) {
-    if (priv() || !p.sessions || !p.sessions.count) return null;
-    const note = secondCopyNote(p);
-    return actionButton("copy-resume", p, { class: "icon-btn", "aria-label": `Copy the resume command of ${p.name}${note ? `. ${note}` : ""}`,
-      "data-tip": note ? `Copy the resume command. ${note}` : "Copy the resume command" }, icon("copy"));
-  }
 
   // One row is current (roving tabindex): Tab enters the table there and goes through that row's controls,
   // then leaves; ↑/↓ change the current row. The other rows' controls are out of the Tab order (still
@@ -2139,7 +2144,8 @@ function startApp() {
         case "Enter": ev.preventDefault(); openDetail(store.get(tr.dataset.key), tr); break;
         case "c": {
           const btn = tr.querySelector('[data-act="copy-resume"]');
-          if (btn) copyResume(btn, store.get(tr.dataset.key)); else announce(priv() ? "Hidden in privacy mode" : "No command");
+          const why = copyResumeBlocked(store.get(tr.dataset.key), priv());
+          if (btn && !why) copyResume(btn, store.get(tr.dataset.key)); else announce(why || "No command");
           break;
         }
         default: break;
@@ -2779,8 +2785,6 @@ function startApp() {
   function attentionRow(p) {
     const focus = attentionState(p.live);
     const urgent = URGENT.has(focus);
-    const note = `second-copy-${p.id}`;
-    const copyNote = secondCopyNote(p);
     const title = waitingTitle(p);
     return h("div", { class: `attn-row ${urgent ? "urgent" : "waiting"}` },
       h("span", { class: "who" }, h("span", { class: "cell-text name", "data-fit": "", "data-tip": p.name, text: p.name }),
@@ -2790,10 +2794,7 @@ function startApp() {
       h("span", { class: "what faint", text: sinceText(p.live) || "" }),
       h("span", { class: "acts" },
         actionButton("details", p, { class: `btn${urgent ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" }),
-        priv() || !p.sessions || !p.sessions.count ? null
-          : iconAction("copy-resume", p, "btn", "copy", "Copy resume", { "aria-label": `Copy the resume command of ${p.name}`,
-            "aria-describedby": copyNote ? note : null, "data-tip": copyNote || "Copy the resume command" }),
-        copyNote ? h("span", { id: note, hidden: true, text: copyNote }) : null));
+        copyResumeControl(p)));
   }
 
   function chip(p) {
@@ -2821,7 +2822,7 @@ function startApp() {
         h("span", { class: "when", "data-tip": RECORDED_TIP, text: `Last session ${f.when} · ${p.sessions.count} recorded` })),
       gitBrief(p.git),
       h("span", { class: "acts" },
-        priv() ? null : iconAction("copy-resume", p, "btn", "copy", "Copy resume", { "aria-label": `Copy the resume command of ${p.name}` }),
+        copyResumeControl(p),
         actionButton("details", p, { class: "icon-btn", "aria-label": `Details of ${p.name}`, "data-tip": "Details", text: "›" })));
   }
 
