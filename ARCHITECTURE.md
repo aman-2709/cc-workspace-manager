@@ -2741,3 +2741,26 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
 - **Token rotation** (Playwright `rotation`): the stored `rotate_after` set in the past and the tab reloaded — the page
   rotates on its first request, the new token works, the old one works within the 60 s grace, the WebSocket rebinds,
   the dashboard keeps working. (`ROTATE_AFTER_SECS` is a constant; the overdue path is not exercised.)
+
+### Real-data review (2026-12-04)
+- **History:** the stop 4 fix commit was rewritten without the four interim PNGs (approved, unpushed): `b44d3c1`
+  (fixes), `d4f277e` (images), `ccbb4a1` (records); the final tree was unchanged.
+- **Type:** tokens 13/14/15/17/22 px (`--t-xs` … `--t-lg`); the body 15 px, metadata and the sidebar's status block
+  13 px; the type test's floor 13 px. The search box's basis 8rem keeps the toolbar on one line at 1,200 px.
+- **Open sessions:** a sidebar item (`open`, the `terminal` icon) with `live.open` (projects with an open session),
+  shown with live states; `withSideFilter`/`currentNav` know it; it opens `#/projects?live=open`.
+- **Waiting for me:** `attentionState(live)` — the most urgent of needs approval, needs input, waiting among a
+  project's sessions, whatever its aggregate — decides the Overview's rows, so it lists what the sidebar's
+  `live.waiting_for_me` counts (projects with such a session); `attentionLabel` ("Waiting for input · 1 of 2 open");
+  `liveEl(live, focus)` shows that state with the full counts in the tooltip; Working and Also open take only
+  projects with nothing waiting. `sinceText` is back ("since HH:MM" where known: a timed state, or one session — the
+  server sends no waiting time for several).
+- **Copy resume:** `copyResumeBlocked(p, privacy)` and one control, `copyResumeControl`, for cards, the table and the
+  Overview: enabled, or `aria-disabled` with the reason. `copyResumeOf` refuses in privacy mode; `privacyChanged`
+  re-renders at once. Playwright `privacy-race` (privacy switched on and a click in the same task) copied the command
+  with neither safeguard (mutation check) and copies nothing with them; `privacy-1280` forces a click on every Copy
+  resume and presses `c` on a row: the clipboard keeps its sentinel.
+- **Images:** the demo dataset in a neutral home (`/tmp/home`, made only when absent or marked by the script) with
+  neutral remote URLs; `shots.js` `SKIP_BEFORE=1` for this build alone.
+- **Checked:** 676 Rust tests, 94 node tests, 34 Playwright scenarios (new: `privacy-race`; the Overview's mixed
+  project with the sidebar count; Open sessions in `table`).

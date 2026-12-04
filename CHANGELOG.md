@@ -28,6 +28,8 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
   command or path; it searches what the page has loaded and sends nothing. **Keyboard shortcuts**: `/`, `g o`,
   `g p`, `g u`, `?`, and in the table ↑ ↓ (j k), Enter and `c`; a switch (Settings, or the `?` list) turns the
   single-key ones off.
+- **Open sessions** in the sidebar, below Waiting for me: the projects with at least one open session, and the
+  Projects list filtered to them.
 - **API:** `GET /projects/{id}/sessions?prompts=0|1` and `sessions.latest.live` on projects (below).
 
 ### Changed
@@ -50,6 +52,9 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
   that keeps its height; "disconnected" shows at once, the others wait while you work in the list.
 - Tooltips (times, live states, cut-off text) use one shared tooltip that keyboard focus shows too; text cut with
   "…" can be focused for it.
+- **Larger text:** the body is 15 px, nothing is smaller than 13 px.
+- **Copy resume** stays in place everywhere; with nothing to copy, or in privacy mode, it is disabled and says why.
+- One timestamp format everywhere ("Dec 4, 2026, 2:43 AM"), without seconds.
 
 ### API
 - `GET /projects/{id}/sessions`: `prompts=0|1` (default `0`); another value is a 400; privacy mode still hides the
@@ -58,6 +63,10 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
   is open, else `null`; the same in privacy mode; never a session id or pid.
 
 ### Fixed
+- **Privacy mode:** a Copy resume clicked in the moment privacy mode turned on could copy the resume command, with the
+  session's folder, to the clipboard (the lists re-rendered only after the reload, and the copy did not ask for the
+  privacy variant). The copy now refuses in privacy mode and the lists update at once. The same code path exists in
+  0.3.0 (read from its source, not run there).
 - The sign-in opened the WebSocket twice; the browser's icon request got a 404; screen-reader text in the table
   widened the page where the table scrolled.
 

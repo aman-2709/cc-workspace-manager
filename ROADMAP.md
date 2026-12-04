@@ -528,7 +528,9 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   docs, CHANGELOG 0.4.0, version 0.4.0. **→ Review stop 4** (before/after screenshots). Stop 4 (2026-12-04): fixes
   (notice slot in the heading row, expanding search beside the panel, steady card footers, one timestamp format, one
   live-time convention, named rail status dots, icon tools), images from a demo dataset, the archive built locally,
-  token rotation tested → the maintainer's final check.
+  token rotation tested. Real-data review (2026-12-04): larger type, Open sessions in the sidebar, every waiting
+  project on the Overview (with "since"), Copy resume never copies in privacy mode, images in a neutral home → the
+  maintainer pushes `v0.4-ui` and opens the PR.
 
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 
