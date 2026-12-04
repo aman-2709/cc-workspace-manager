@@ -155,8 +155,11 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 /* ---- Projects: the toolbar (§23.4): search, the activity segment, Filters and Sort menus, the view
    toggle; below it the count, the chips of the applied filters and "Clear filters" ---- */
 .tb { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s2); }
-.search { display: flex; align-items: center; gap: var(--s2); flex: 1 1 11rem; max-width: 30rem; min-height: 32px; padding: 0 var(--s2); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--muted); }
-.search input { flex: 1; min-width: 0; border: none; background: none; padding: 0; outline: none; }
+.search { display: flex; align-items: center; gap: var(--s2); flex: 1 1 9rem; max-width: 30rem; min-height: 32px; padding: 0 var(--s2); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--muted); }
+/* width 0: the input's intrinsic width (its size attribute) would otherwise be the box's minimum and make the
+   toolbar wrap instead of the search box shrinking. */
+.search { min-width: 6rem; }
+.search input { flex: 1; width: 0; min-width: 0; border: none; background: none; padding: 0; outline: none; }
 .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; }
 .seg button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; border: none; border-radius: 0; background: var(--panel); color: var(--muted); padding: 0 10px; }
@@ -172,6 +175,16 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .chips-list { list-style: none; display: flex; flex-wrap: wrap; gap: var(--s1); margin: 0; padding: 0; }
 .fchip { display: inline-flex; align-items: center; gap: 2px; min-height: 24px; padding: 0 0 0 9px; border-radius: var(--r-pill); background: var(--sel); color: var(--fg); font-size: var(--t-xs); font-weight: 550; }
 .fchip button { border: none; background: none; padding: 0 8px; min-height: 24px; color: var(--muted); }
+/* With the details panel beside the list (1,200 px and up) the toolbar stays on one line, so opening the panel
+   never moves the list (stop 3 review): the activity counts go (the sidebar and the Overview keep them), search
+   shrinks first, and below 1,280 px the Sort button shows "Sort" alone (its name and tooltip keep the sort). */
+@media (min-width: 1200px) {
+  .app.panel-open .seg .n { display: none; }
+  .app.panel-open .search { flex-basis: 6rem; }
+}
+@media (min-width: 1200px) and (max-width: 1279px) {
+  .app.panel-open .sort-name { display: none; }
+}
 
 /* One line, ellipsized: everything on a card stays on its row, so all cards have the same height. */
 .line { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 0; }

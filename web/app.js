@@ -857,6 +857,11 @@ function startedText(t, now) {
   return `started ${new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" })}, ${clockHM(t)}`;
 }
 
+// The open sessions of a project the panel's listing does not hold (stop 3 review): "1 more open session".
+function moreOpenText(n) {
+  return `${n} more open ${n === 1 ? "session" : "sessions"}`;
+}
+
 // A live label while the page is disconnected (§23.6): the label as it was at the last message
 // (a timed state counted to then, never further) and "as of HH:MM".
 function staleLiveLabel(live, asOf) {
@@ -1001,7 +1006,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
-    keepInPlace, sameOrder, reorderNow, clockHM, staleLiveLabel, startedText,
+    keepInPlace, sameOrder, reorderNow, clockHM, staleLiveLabel, startedText, moreOpenText,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
     plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
@@ -1974,7 +1979,7 @@ function startApp() {
       h("label", { class: "search", for: "q" }, icon("search"), search),
       segment,
       menuButton("filters", "Filters", filtersMenu), filtersMenu,
-      h("span", { class: "sort-group" }, menuButton("sort", "Sort: ", sortMenu), order), sortMenu,
+      h("span", { class: "sort-group" }, menuButton("sort", h("span", {}, "Sort", h("span", { class: "sort-name" })), sortMenu), order), sortMenu,
       h("span", { class: "spacer" }),
       h("div", { class: "seg", role: "group", "aria-label": "View" }, viewBtn("table", "Table", "table"), viewBtn("cards", "Cards", "cards")));
     const count = h("span", { class: "count-line" });
@@ -2010,7 +2015,11 @@ function startApp() {
     }
     for (const b of t.sortMenu.querySelectorAll("[data-sort]")) b.setAttribute("aria-checked", state.sort === b.dataset.sort ? "true" : "false");
     const sortLabel = (SORTS.find(([v]) => v === state.sort) || SORTS[0])[1];
-    document.getElementById("sort").firstChild.textContent = `Sort: ${sortLabel}`;
+    // The visible name may be left out beside the panel (CSS); the button's name and tooltip keep it.
+    t.bar.querySelector(".sort-name").textContent = `: ${sortLabel}`;
+    const sortBtn = document.getElementById("sort");
+    sortBtn.setAttribute("aria-label", `Sort: ${sortLabel}`);
+    sortBtn.dataset.tip = `Sort: ${sortLabel}`;
     const asc = state.order === "asc";
     const words = state.sort === "name" ? (asc ? "A to Z" : "Z to A") : (asc ? "Oldest first" : "Newest first");
     t.order.replaceChildren(icon(asc ? "up" : "down"), h("span", { class: "sr-only", text: words }));
@@ -2629,7 +2638,9 @@ function startApp() {
         x.title ? h("span", { class: "session-title", text: quotedTitle(x.title) }) : null,
         h("span", { class: "note", text: [startedText(x.started_at, now()),
           PROVENANCE[x.live.provenance]].filter(Boolean).join(" · ") })))) : null,
-      unlisted ? h("p", { class: "note", text: `${plural(unlisted, "open session")} not recorded yet` }) : null);
+      // Not among the listed (newest 10) recorded sessions: older, or not recorded yet — "more" is true either way.
+      unlisted ? h("p", { class: "note", "data-tip": "Open sessions that are not among the latest recorded sessions listed here (older ones, or not recorded yet)",
+        text: moreOpenText(unlisted) }) : null);
   }
 
   function latestSection(s) {

@@ -1346,3 +1346,11 @@ test("started HH:MM, with the date when it is not today; never a pid", () => {
   assert.match(panel, /sessions\?limit=1&prompts=1\$\{privacySuffix/, "Show last prompt: one session, with prompts");
   assert.match(panel, /This session is open in another terminal; resuming starts a second copy\./);
 });
+
+test("open sessions outside the panel's listing are 'more', never 'not recorded' (stop 3 review)", () => {
+  const { moreOpenText } = require("../../web/app.js");
+  assert.strictEqual(moreOpenText(1), "1 more open session");
+  assert.strictEqual(moreOpenText(3), "3 more open sessions");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.doesNotMatch(js, /not recorded yet` \}/, "the old wording claimed something the listing cannot know");
+});

@@ -2547,7 +2547,7 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
 - **Sections (§23.5's order).** Header (name, the full path, Copy path — none in privacy mode; the missing
   banner); **Right now** (only with `d.live`: the label, `liveCounts`, the provenance, the hook approval note; one
   line per listed session with `live` — its state, title, `startedText` ("started HH:MM", with the date when not
-  today) and provenance; "N open sessions not recorded yet" for the rest); **Resume** (the command with Copy —
+  today) and provenance; "N more open sessions" for the rest — they may be older than the listing or not recorded yet: fixed at stop 3); **Resume** (the command with Copy —
   "Copied", or the text selected and "Press Ctrl+C" — the never-runs note, every warning and continuation note, and
   "This session is open in another terminal; resuming starts a second copy." when the session the command resumes is
   open); **Latest session** (title and source, started, last activity and duration, version, the cwd note, the
@@ -2567,9 +2567,22 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   registry sessions in alpha, one under alpha's latest recorded session id): Enter on the row opens the panel
   beside the list at 1,280 px with the sidebar a rail, the columns Project/Claude/Last activity/Git, no sideways
   scroll, focus on the heading, alpha selected; the sections in order; "2 open sessions: 1 needs approval, 1
-  working", the matched session's title and start time, "1 open session not recorded yet", no pid, the second-copy
+  working", the matched session's title and start time, the unlisted open session counted, no pid, the second-copy
   warning, the full path; Esc closes with focus back on the row and six columns; at 1,100 px the panel is fixed over
   a list that keeps six columns; a registry change to idle updates the open panel in place with focus kept on its
   Copy button and the shown prompt kept; privacy mode removes the prompt and the path. `prompts-b1`: the panel asks
   without prompts and Show last prompt asks `prompts=1&limit=1`. `stop3-shots`: the Overview, the table at 1,280
   with the panel closed and open, and the panel, in both themes.
+
+### Stop 3 review fixes (2026-12-03)
+- **B3 declined** (REQUIREMENTS.md §23.9): no pid; the panel's "started HH:MM" (with the date when not today) stays.
+- **"N more open sessions".** The panel's listing holds the newest 10 recorded sessions, so an open session outside
+  it may be recorded but older: the count reads `moreOpenText(n)` ("1 more open session"), its tooltip says both
+  cases. ("not recorded yet" claimed what the listing cannot know.)
+- **One toolbar line beside the panel.** With the panel open at 1,200 px and up, the activity counts are hidden,
+  the search box's basis drops to 6rem, and below 1,280 px the Sort button shows "Sort" alone (`aria-label` and
+  tooltip "Sort: <name>"). The search input has `width: 0` and its box `min-width: 6rem`: the input's intrinsic
+  width had been the box's automatic minimum (238 px), so the toolbar wrapped instead of the box shrinking — at
+  1,200 px it wrapped even with the panel closed. Playwright `panel-steady`: at 1,200, 1,280, 1,440, 1,599, 1,600
+  and 1,920 px the toolbar is one line with the panel closed and open, and the table's top does not move (it moved
+  40 px at 1,280, 1,440 and 1,600 before the fix).
