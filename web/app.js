@@ -2265,10 +2265,10 @@ function startApp() {
     const git = p.git;
     const live = liveEl(p.live);
     const s = cardSessionLines(p.sessions, now());
-    const open = Boolean(live);
-    // The same controls in the same places on every card (stop 4 review): Details (primary while a session is
-    // open), Copy resume (disabled, with the reason, when there is nothing to copy), then the tags and ⋯.
-    const details = actionButton("details", p, { class: `btn${open ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" });
+    // The same controls in the same places on every card (stop 4 review): Details — filled only while a session waits
+    // for the user (needs approval, an answer or input; round 3), outlined for Working and the rest — then Copy
+    // resume (`copyResumeControl`), the tags and ⋯.
+    const details = actionButton("details", p, { class: `btn${attentionState(p.live) ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" });
     const copy = copyResumeControl(p);
     return h("li", { class: `card${p.missing_since ? " missing" : ""}` },
       h("div", { class: "head" },
@@ -3045,7 +3045,7 @@ function startApp() {
       h("span", { class: "attn-state" }, liveEl(p.live, focus),
         sinceText(p.live) ? h("span", { class: "what faint", text: sinceText(p.live) }) : null),
       h("span", { class: "acts" },
-        actionButton("details", p, { class: `btn${urgent ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" }),
+        actionButton("details", p, { class: "btn primary", "aria-label": `Details of ${p.name}`, text: "Details" }), // every row here waits for you
         copyResumeControl(p)));
   }
 
