@@ -2684,11 +2684,15 @@ function startApp() {
         secHead("ov-cont", "Continue where you left off", null, sideLink("All projects", "projects")),
         keyedBox("ul", "cont", o.cont, continueRow)) });
     }
-    if (o.dirtyTotal) {
+    if (o.dirty.length) {
       blocks.push({ key: "dirty", build: () => h("section", { class: "ov-sec", "aria-labelledby": "ov-dirty" },
         secHead("ov-dirty", "Uncommitted changes", o.dirtyTotal, sideLink(`Show all ${o.dirtyTotal}`, "uncommitted")),
-        o.dirty.length ? keyedBox("div", "dirty-list", o.dirty, dirtyTile)
-          : h("p", { class: "muted small", text: "Every project with uncommitted changes is shown above." })) });
+        keyedBox("div", "dirty-list", o.dirty, dirtyTile)) });
+    } else if (o.dirtyTotal) {
+      // All of them are in the live sections above: one compact line, no tile area (stop 3a review).
+      blocks.push({ key: "dirty-line", build: () => h("section", { class: "ov-sec ov-line", "aria-labelledby": "ov-dirty" },
+        h("p", {}, h("span", { id: "ov-dirty", class: "ov-line-h", text: "Uncommitted changes" }),
+          ` · All ${o.dirtyTotal} shown above · `, sideLink("Show all", "uncommitted"))) });
     }
     reconcile(ovEl, blocks);
     fitPaths(ovEl);

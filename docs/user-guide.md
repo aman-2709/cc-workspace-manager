@@ -390,8 +390,8 @@ projects whose open session needs approval or your answer, then those waiting fo
 These live sections show only while ccwm has live states and something is in them. **Continue where you left
 off** lists up to six other projects with a recorded session, the most recent first: the session's title (never a
 prompt), when it was last active, the Git state and **Copy resume**. **Uncommitted changes** shows up to four
-projects with changes that are not already above, marked *dormant* when they are; **Show all** opens Projects
-filtered to them. The line under the heading counts projects, projects with uncommitted changes and recorded
+projects with changes that are not already above, marked *dormant* when they are (one line when all of them are
+above); **Show all** opens Projects filtered to them. The line under the heading counts projects, projects with uncommitted changes and recorded
 sessions (point at the last two for what they count).
 
 **Notices.** At most one notice shows above the page, in a space that keeps its height so nothing below it moves:

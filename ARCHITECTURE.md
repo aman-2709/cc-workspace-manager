@@ -2617,3 +2617,11 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   Uncommitted note when all are above, the subtitle; Copy resume from a row copies, Details opens the panel and Esc
   returns focus to it; "Show all 2" opens Projects with the uncommitted chip; disconnected rows and chips read "as
   of". Every Projects scenario now starts from the Overview (the page opens there).
+
+### Stop 3a review (2026-12-03)
+- **Uncommitted, all shown above:** one compact line (`.ov-line`: "Uncommitted changes · All N shown above · Show
+  all"), no section heading or tile area. Playwright `overview`: the line's text, under 30 px high, no tiles.
+- **First run:** Playwright `empty-home` empties the synthetic home (and Claude Code's projects folder) before the
+  daemon starts: the Overview shows "No projects found" with the discovery rules and the folder searched, no
+  section, the subtitle "0 projects · 0 with uncommitted changes · 0 recorded sessions in projects", the sidebar's
+  0; Projects shows the same state with "0 projects".
