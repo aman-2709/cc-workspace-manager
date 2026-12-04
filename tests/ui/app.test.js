@@ -1656,7 +1656,7 @@ test("paths are re-fitted when their list changes width (the panel opening), on 
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /function refitOnResize\(root, after = \(\) => \{\}\) \{[\s\S]*?new ResizeObserver\([\s\S]*?fitPaths\(root\); fitFocus\(root\);[\s\S]*?\.observe\(root\);/);
   assert.match(js, /refitOnResize\(content, \(\) => \{ sizeColumns\(\); fitGit\(content\); \}\);/, "the Projects list (and its column widths and Git cells, polish rounds 2 and 3)");
-  assert.match(js, /pageEl\.replaceChildren\(ovEl\);\n    refitOnResize\(ovEl\);/, "the Overview");
+  assert.match(js, /pageEl\.replaceChildren\(h\("div", \{ class: "ov-wrap" \}, ovEl\)\);\n    refitOnResize\(ovEl\);/, "the Overview");
   assert.strictEqual((js.match(/new ResizeObserver/g) || []).length, 1, "one place observes");
   const css = polishCss();
   assert.match(css, /^\.cell-path \{ position: relative; display: block; overflow: hidden; white-space: nowrap;/m, "never wraps meanwhile");
@@ -1868,4 +1868,20 @@ test("Continue rows: the › (Details) button is at least a 24 × 24 target (rou
 
 test("the product name wraps beside the fold button instead of being cut (round 3)", () => {
   assert.match(polishCss(), /^\.brand \.full \{ flex: 1; min-width: 0; white-space: normal; line-height: 1\.25; \}/m);
+});
+
+test("Overview: two columns where it has room (≥ 1,336 px of its own width), only with both sides filled; one column below (round 3)", () => {
+  const css = polishCss();
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /pageEl\.replaceChildren\(h\("div", \{ class: "ov-wrap" \}, ovEl\)\);/, "a wrapper is the size container");
+  assert.match(css, /^\.ov-wrap \{ container-type: inline-size; \}/m, "only the Overview is contained");
+  assert.strictEqual(1600 - 216 - 48, 1336, "1,336 px: a 1,600 px window, the default sidebar, main's padding, the panel closed");
+  const block = css.match(/@container \(min-width: 1336px\) \{([\s\S]*?)\n\}/)[1];
+  assert.match(block, /\.ov:has\(> \.ov-dirty\):has\(> \.ov-waiting, > \.ov-work\) \{ grid-template-columns: minmax\(0, 3fr\) minmax\(0, 2fr\);/, "both sides filled");
+  assert.match(block, /> \.ov-waiting, [^{]*> \.ov-work \{ grid-column: 1; \}/, "left: Waiting for me and Working");
+  assert.match(block, /> \.ov-dirty \{ grid-column: 2; grid-row: 1; \}/, "right: Uncommitted");
+  assert.match(block, /:has\(> \.ov-waiting\):has\(> \.ov-work\):has\(> \.ov-dirty\) > \.ov-dirty \{ grid-row: 1 \/ span 2; \}/);
+  assert.match(block, /> \.ov-cont \{ grid-column: 1 \/ -1; \}/, "Continue across both, below");
+  assert.match(block, /\.ov-dirty \.dirty-list \{ grid-template-columns: minmax\(0, 1fr\); gap: 0; border: 1px solid var\(--line\);/, "Uncommitted as a list");
+  for (const c of ["ov-waiting", "ov-work", "ov-cont", "ov-dirty"]) assert.ok(js.includes(` ${c}"`), c);
 });

@@ -3033,7 +3033,8 @@ function startApp() {
     page = "overview";
     ui = null;
     ovEl = h("div", { class: "ov" });
-    pageEl.replaceChildren(ovEl);
+    // The wrapper is the size container the two-column layout asks (round 3): only the Overview is contained.
+    pageEl.replaceChildren(h("div", { class: "ov-wrap" }, ovEl));
     refitOnResize(ovEl);
     setHead("Overview", overviewSubtitle(stats));
     renderOverview();
@@ -3126,22 +3127,22 @@ function startApp() {
     const o = overviewSections(list, liveAvailable());
     const blocks = [];
     if (o.waiting.length) {
-      blocks.push({ key: "waiting", build: () => h("section", { class: "ov-sec", "aria-labelledby": "ov-waiting" },
+      blocks.push({ key: "waiting", build: () => h("section", { class: "ov-sec ov-waiting", "aria-labelledby": "ov-waiting" },
         secHead("ov-waiting", "Waiting for me", o.waiting.length),
         keyedBox("div", "attn", o.waiting, attentionRow)) });
     }
     if (o.working.length || o.open.length) {
-      blocks.push({ key: "work", build: () => h("section", { class: "ov-sec work", "aria-label": "Working and other open sessions" },
+      blocks.push({ key: "work", build: () => h("section", { class: "ov-sec work ov-work", "aria-label": "Working and other open sessions" },
         o.working.length ? h("div", { class: "working-line" }, h("span", { class: "lead", text: "Working" }), keyedBox("span", "chips", o.working, chip)) : null,
         o.open.length ? h("div", { class: "working-line" }, h("span", { class: "lead", text: "Also open" }), keyedBox("span", "chips", o.open, chip)) : null) });
     }
     if (o.cont.length) {
-      blocks.push({ key: "cont", build: () => h("section", { class: "ov-sec", "aria-labelledby": "ov-cont" },
+      blocks.push({ key: "cont", build: () => h("section", { class: "ov-sec ov-cont", "aria-labelledby": "ov-cont" },
         secHead("ov-cont", "Continue where you left off", null, sideLink("All projects", "projects")),
         keyedBox("ul", "cont", o.cont, continueRow)) });
     }
     if (o.dirty.length) {
-      blocks.push({ key: "dirty", build: () => h("section", { class: "ov-sec", "aria-labelledby": "ov-dirty" },
+      blocks.push({ key: "dirty", build: () => h("section", { class: "ov-sec ov-dirty", "aria-labelledby": "ov-dirty" },
         secHead("ov-dirty", "Uncommitted changes", o.dirtyTotal, sideLink(`Show all ${o.dirtyTotal}`, "uncommitted")),
         keyedBox("div", "dirty-list", o.dirty, dirtyTile)) });
     } else if (o.dirtyTotal) {

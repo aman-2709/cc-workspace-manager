@@ -415,6 +415,24 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .dirty-tile .tile-1 > b { flex: 0 1 auto; min-width: 0; }
 .dirty-tile .tile-1 > :not(b) { flex: none; }
 .dirty-tile .tag { margin-left: var(--s1); }
+/* Two columns where the Overview has room (round 3): from 1,336 px of its own width — a 1,600 px window with the
+   default sidebar and the panel closed — and only when both sides have something: Waiting for me and Working on the
+   left, Uncommitted changes as a list on the right, Continue where you left off across both below. */
+.ov-wrap { container-type: inline-size; }
+@container (min-width: 1336px) {
+  .ov:has(> .ov-dirty):has(> .ov-waiting, > .ov-work) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+  .ov:has(> .ov-dirty):has(> .ov-waiting, > .ov-work) > .ov-waiting, .ov:has(> .ov-dirty):has(> .ov-waiting, > .ov-work) > .ov-work { grid-column: 1; }
+  .ov:has(> .ov-dirty):has(> .ov-waiting, > .ov-work) > .ov-dirty { grid-column: 2; grid-row: 1; }
+  .ov:has(> .ov-waiting):has(> .ov-work):has(> .ov-dirty) > .ov-dirty { grid-row: 1 / span 2; }
+  .ov:has(> .ov-dirty):has(> .ov-waiting, > .ov-work) > .ov-cont { grid-column: 1 / -1; }
+  /* Uncommitted as a list: one bordered box, a row per project — the name line, the Git state at its end. */
+  .ov:has(> .ov-waiting, > .ov-work) > .ov-dirty .dirty-list { grid-template-columns: minmax(0, 1fr); gap: 0; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); overflow: hidden; }
+  .ov:has(> .ov-waiting, > .ov-work) > .ov-dirty .dirty-tile { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); border: none; border-top: 1px solid var(--line); border-radius: 0; justify-items: stretch; }
+  .ov:has(> .ov-waiting, > .ov-work) > .ov-dirty .dirty-tile:first-child { border-top: none; }
+  .ov:has(> .ov-waiting, > .ov-work) > .ov-dirty .dirty-tile:hover { background: var(--hover); }
+  .ov:has(> .ov-waiting, > .ov-work) > .ov-dirty .dirty-tile .git.stack { justify-items: end; text-align: right; }
+  .ov:has(> .ov-waiting, > .ov-work) > .ov-dirty .dirty-tile .git.stack .toks { justify-content: flex-end; }
+}
 .ov-line p { margin: 0; color: var(--muted); font-size: var(--t-sm); }
 .ov-line .ov-line-h { color: var(--fg); font-weight: 650; }
 @media (max-width: 1099px) {
