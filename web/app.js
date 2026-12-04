@@ -515,7 +515,8 @@ const GIT_SPECIAL_STATES = new Set(["not_git", "git_missing", "unsafe_repository
   "status_disabled_attributes_file", "partial_clone_no_lazy_fetch", "status_disabled_unsafe_config", "partial_clone", "timeout", "error"]);
 
 // A project's Git state in two parts: the branch (null when there is none to name) and its status.
-function gitParts(git) {
+// `compact`: the file counts as one "N changed" (the fallback when the counts per kind do not fit; round 3).
+function gitParts(git, compact = false) {
   if (!git) return { branch: null, status: "Git not checked yet" };
   switch (git.state) {
     case "not_git": return { branch: null, status: "Not a Git repository" };
@@ -535,9 +536,14 @@ function gitParts(git) {
   }
   const where = git.detached ? "detached HEAD" : (git.branch || "no branch");
   const parts = [];
-  if (git.staged) parts.push(`${git.staged} staged`);
-  if (git.modified) parts.push(`${git.modified} modified`);
-  if (git.untracked) parts.push(`${git.untracked} untracked`);
+  const changed = (git.staged || 0) + (git.modified || 0) + (git.untracked || 0);
+  if (compact) {
+    if (changed) parts.push(`${changed} changed`);
+  } else {
+    if (git.staged) parts.push(`${git.staged} staged`);
+    if (git.modified) parts.push(`${git.modified} modified`);
+    if (git.untracked) parts.push(`${git.untracked} untracked`);
+  }
   if (git.ahead) parts.push(`${git.ahead} ahead`);
   if (git.behind) parts.push(`${git.behind} behind`);
   return { branch: where, status: parts.length ? parts.join(", ") : "clean" };
@@ -604,10 +610,11 @@ function gitSummary(git) {
   return branch ? `${branch}: ${status}` : status;
 }
 
-// "main · 1 untracked" (the Git section of a card).
-function gitLine(git) {
-  const { branch, status } = gitParts(git);
-  return branch ? `${branch} · ${status}` : status;
+// "main · 1 untracked": a card's Git line (built as nodes by `gitLineNodes`, the same parts and separator).
+const GIT_SEP = " · ";
+function gitLine(git, compact = false) {
+  const { branch, status } = gitParts(git, compact);
+  return branch ? `${branch}${GIT_SEP}${status}` : status;
 }
 
 // The actions of a project's "⋯" menu: a missing project can only be forgotten; a present one
@@ -1905,6 +1912,36 @@ function startApp() {
     }
   }
 
+  // A Git cell or card line with its counts per kind and, as the fallback, "N changed" (round 3): `full` and `short`
+  // are lists of nodes or texts. When both say the same, only one is kept. `fitGit` chooses after layout.
+  function gitAlt(el, full, short) {
+    const text = (list) => list.map((x) => (typeof x === "string" ? x : x.textContent)).join(" ");
+    el.dataset.gitFit = "";
+    if (text(full) === text(short)) { el.append(...full); return el; }
+    el.dataset.gitAlt = "";
+    el.append(h("span", { class: "alt-full" }, ...full), h("span", { class: "alt-short" }, ...short));
+    return el;
+  }
+  // A card's Git line (`gitLine`'s text) as nodes: the branch, then the status as one piece, so a wrapped line breaks
+  // between them.
+  function gitLineNodes(git, compact) {
+    const { branch, status } = gitParts(git, compact);
+    const st = h("span", { class: "g-status", text: status });
+    return branch ? [h("span", { text: branch }), GIT_SEP, st] : [st];
+  }
+
+  // The counts never clip (§23.4): the counts per kind where they fit on one line; else "N changed"; else the line
+  // wraps (the branch, then the counts). Measured from the full form every time the width can have changed (each
+  // render, the list's resize).
+  function fitGit(root) {
+    const cut = (el) => el.scrollWidth > el.clientWidth + 1;
+    for (const el of root.querySelectorAll("[data-git-fit]")) {
+      el.classList.remove("short", "wrap");
+      if (cut(el) && el.hasAttribute("data-git-alt")) el.classList.add("short");
+      if (cut(el)) el.classList.add("wrap");
+    }
+  }
+
   // Paths are fitted to their width when rendered; re-fit them (and which cut text takes focus) whenever `root`
   // changes width — a window resize, the details panel opening beside it. The Projects list and the Overview,
   // whose columns share the free width (polish round, 2026-12-04: a path fitted with the panel closed wrapped once
@@ -2213,7 +2250,8 @@ function startApp() {
       live ? h("p", { class: "line live-line" }, live) : null,
       pathEl(p),
       h("div", { class: "body" },
-        h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, "data-tip": gitCell(git, true).tip, text: gitLine(git) }),
+        gitAlt(h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, "data-tip": gitCell(git, true).tip }),
+          gitLineNodes(git, false), gitLineNodes(git, true)),
         // The title on a line of its own (it may end in "…"; its tooltip has it whole), then "11 min ago · 14
         // sessions", which is never cut ("recorded" is in the tooltip; stop 4 review).
         s.title ? titledLine("p", "line", `${sessionSummary(p.sessions, now())}\n${RECORDED_TIP}`, s.title, null) : null,
@@ -2261,9 +2299,9 @@ function startApp() {
     },
     git: (p) => {
       const c = gitCell(p.git, gitWide(window.innerWidth, panelOpen()));
-      return h("td", { class: "c-git" }, h("span", { class: "git", "data-tip": c.tip },
-        c.branch ? h("span", { class: "branch", text: c.branch }) : null,
-        ...c.tokens.map((t) => h("span", { class: `tok ${t.cls}`, text: t.text, "aria-label": t.label || null }))));
+      const tokens = (list) => list.map((t) => h("span", { class: `tok ${t.cls}`, text: t.text, "aria-label": t.label || null }));
+      return h("td", { class: "c-git" }, gitAlt(h("span", { class: "git", "data-tip": c.tip },
+        c.branch ? h("span", { class: "branch", text: c.branch }) : null), tokens(c.tokens), tokens(gitCell(p.git, false).tokens)));
     },
     session: (p) => {
       const c = latestSessionCell(p.sessions, now());
@@ -2477,7 +2515,7 @@ function startApp() {
     content.addEventListener("focusout", () => setTimeout(() => applyPending(), 0)); // after focus has moved
     pageEl.replaceChildren(tools.bar, tools.meta, content);
     ui = { tools, content, frame: null };
-    refitOnResize(content, sizeColumns);
+    refitOnResize(content, () => { sizeColumns(); fitGit(content); });
     syncToolbar();
   }
 
@@ -2624,6 +2662,7 @@ function startApp() {
       reconcile(frame.rows, list.map((p) => ({ key: p.id, build: () => card(p) })));
     }
     sizeColumns();
+    fitGit(ui.content);
     fitPaths(ui.content);
     fitFocus(ui.content);
     if (tipFor && !document.contains(tipFor)) hideTip(0);

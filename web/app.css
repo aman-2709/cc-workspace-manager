@@ -280,6 +280,13 @@ table.pt { width: 100%; border-collapse: separate; border-spacing: 0; table-layo
 .pt .git { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
 .pt .git .branch { flex: 0 1 auto; min-width: 2.5rem; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: var(--t-xs); }
 .pt .git .tok { flex: none; }
+/* The counts per kind, or "N changed" where they do not fit (round 3; app.js `fitGit` sets .short). */
+.pt .git .alt-full, .pt .git .alt-short { display: inline-flex; align-items: baseline; gap: var(--s2); flex: none; }
+[data-git-alt]:not(.short) > .alt-short, [data-git-alt].short > .alt-full { display: none; }
+/* Even "N changed" does not fit: the line wraps — the branch, then the counts — rather than clip them. */
+.pt .git.wrap { flex-wrap: wrap; row-gap: 0; line-height: 1.25; }
+.card p.line.wrap { white-space: normal; }
+.card p.line.wrap .g-status { display: inline-block; } /* the break falls between the branch and the counts */
 .clean { color: var(--clean); }
 .pt td.c-acts { text-align: right; overflow: visible; padding-left: var(--s1); padding-right: var(--s2); } /* two 32 px buttons in 5rem */
 .pt .reveal { display: inline-flex; gap: 2px; align-items: center; }

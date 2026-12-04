@@ -1632,7 +1632,7 @@ test("cards: no commit subject line; the subject is in the Git line's tooltip (a
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   const card = js.match(/  function card\(p\) \{[\s\S]*?\n  \}\n/)[0];
   assert.doesNotMatch(card, /commit/, "no commit line on the card");
-  assert.match(card, /"data-tip": gitCell\(git, true\)\.tip, text: gitLine\(git\)/, "the Git line's tooltip is the table's Git tooltip");
+  assert.match(card, /"data-tip": gitCell\(git, true\)\.tip \}\),\s*gitLineNodes\(git, false\), gitLineNodes\(git, true\)\)/, "the Git line's tooltip is the table's Git tooltip (round 3: with its short form)");
   const { gitCell: cell } = require("../../web/app.js");
   const tip = cell({ state: "ok", branch: "main", modified: 1, staged: 0, untracked: 0, commit: { subject: "Fix the flaky test" } }, true).tip;
   assert.match(tip, /Latest commit: Fix the flaky test/);
@@ -1655,7 +1655,7 @@ test("a cut path's screen-reader copy never widens the page: the one-line box is
 test("paths are re-fitted when their list changes width (the panel opening), on Projects and the Overview", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /function refitOnResize\(root, after = \(\) => \{\}\) \{[\s\S]*?new ResizeObserver\([\s\S]*?fitPaths\(root\); fitFocus\(root\);[\s\S]*?\.observe\(root\);/);
-  assert.match(js, /refitOnResize\(content, sizeColumns\);/, "the Projects list (and its column widths, polish round 2)");
+  assert.match(js, /refitOnResize\(content, \(\) => \{ sizeColumns\(\); fitGit\(content\); \}\);/, "the Projects list (and its column widths and Git cells, polish rounds 2 and 3)");
   assert.match(js, /pageEl\.replaceChildren\(ovEl\);\n    refitOnResize\(ovEl\);/, "the Overview");
   assert.strictEqual((js.match(/new ResizeObserver/g) || []).length, 1, "one place observes");
   const css = polishCss();
@@ -1768,7 +1768,7 @@ test("table columns: Claude fits its longest label before Latest session takes t
   assert.match(css, new RegExp(`\\.pt \\.w-git \\{ width: ${SH.session.git * 100}%; \\}`));
   assert.match(css, new RegExp(`\\.pt\\.no-session \\.w-git \\{ width: auto; \\} \\.pt\\.no-session \\.w-name \\{ width: ${SH.git.name * 100}%; \\}`));
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  assert.match(js, /    sizeColumns\(\);\n    fitPaths\(ui\.content\);/, "after every render");
+  assert.match(js, /    sizeColumns\(\);\n    fitGit\(ui\.content\);\n    fitPaths\(ui\.content\);/, "after every render");
   assert.match(js, /if \(page === "projects"\) sizeColumns\(\); \/\/ "· 9 min" became "· 10 min"/, "when a timed label grows");
   assert.match(js, /need = Math\.max\(need, \(dot \? dot\.offsetWidth : 0\) \+ gap \+ \(label \? label\.scrollWidth : 0\) \+ pad \+ 2\);/, "the label's whole text");
 });
@@ -1785,4 +1785,24 @@ test("surfaces one step apart (the page darker than cards, panels and rows), 18 
   assert.match(css, /^button\.link, button\.has-tip, \.pt \.th-sort, button\.why \{ min-height: 0; \}/m, "text that is a button keeps its text's height");
   for (const sel of ["\\.icon-btn", "\\.btn, \\.copy-btn", "\\.chip"]) assert.match(css, new RegExp(`^${sel} \\{[^}]*min-height: 32px;`, "m"), sel);
   assert.match(css, /^\.seg button \{[^}]*min-height: 30px;/m, "30 inside the segment's 1 px border: 32");
+});
+
+// ---- polish round 3 (the maintainer's answers and eight items, 2026-12-04) ----------------------------------
+test("Git: the counts per kind, or \"N changed\" where they do not fit — cards and table", () => {
+  const { gitLine: gl, gitParts: gp } = require("../../web/app.js");
+  const g = { state: "ok", branch: "feat/x", staged: 1, modified: 4, untracked: 2, ahead: 3, behind: 1 };
+  assert.strictEqual(gl(g), "feat/x · 1 staged, 4 modified, 2 untracked, 3 ahead, 1 behind");
+  assert.strictEqual(gl(g, true), "feat/x · 7 changed, 3 ahead, 1 behind", "tracking stays, never mixed into the count");
+  assert.strictEqual(gl({ state: "ok", branch: "main" }, true), "main · clean");
+  assert.strictEqual(gp({ state: "not_git" }, true).status, "Not a Git repository", "special states unchanged");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /if \(text\(full\) === text\(short\)\) \{ el\.append\(\.\.\.full\); return el; \}/, "one form when both say the same");
+  assert.match(js, /el\.classList\.remove\("short", "wrap"\);\n      if \(cut\(el\) && el\.hasAttribute\("data-git-alt"\)\) el\.classList\.add\("short"\);\n      if \(cut\(el\)\) el\.classList\.add\("wrap"\);/, "measured with the full form; then N changed; then wrapped");
+  assert.match(js, /    sizeColumns\(\);\n    fitGit\(ui\.content\);/, "after the columns are sized");
+  assert.match(js, /refitOnResize\(content, \(\) => \{ sizeColumns\(\); fitGit\(content\); \}\);/, "and on resize");
+  assert.match(js, /tokens\(c\.tokens\), tokens\(gitCell\(p\.git, false\)\.tokens\)/, "the table: per kind, then N changed");
+  const css = polishCss();
+  assert.match(css, /^\[data-git-alt\]:not\(\.short\) > \.alt-short, \[data-git-alt\]\.short > \.alt-full \{ display: none; \}/m);
+  assert.match(css, /^\.pt \.git\.wrap \{ flex-wrap: wrap;/m, "the table cell wraps rather than clip");
+  assert.match(css, /^\.card p\.line\.wrap \{ white-space: normal; \}/m, "so does the card line");
 });
