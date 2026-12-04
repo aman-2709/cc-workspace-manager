@@ -349,11 +349,15 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 .btn.primary:hover { background: var(--accent); border-color: var(--focus); }
 /* Waiting for me: the one bold element of the page; the state's colour on the edge only. */
-.attn { display: grid; gap: var(--s2); }
-.attn-row { display: grid; grid-template-columns: minmax(0, 13rem) minmax(0, 18rem) minmax(0, 1fr) auto; align-items: center; gap: var(--s4); padding: var(--s3) var(--s4); background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--live-waiting); border-radius: var(--r-panel); }
+/* The rows share three columns (subgrid): the name and title take the free width; the state (over "since") and the
+   actions keep their own, side by side, aligned from row to row (polish round, 2026-12-04). */
+.attn { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto; row-gap: var(--s2); }
+.attn-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; column-gap: var(--s5); padding: var(--s3) var(--s4); background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--live-waiting); border-radius: var(--r-panel); }
 .attn-row.urgent { border-left-color: var(--live-approval); }
 .attn-row .name { font-weight: 600; }
-.attn-row .who { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0; }
+.attn-row .who, .attn-row .attn-state { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0; }
+.attn-row .what { font-size: var(--t-xs); }
+.attn-row .acts { justify-content: flex-end; }
 .attn-row .live { min-width: 0; max-width: 100%; }
 .attn-row .live-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .acts { display: flex; align-items: center; gap: var(--s2); }
@@ -386,9 +390,6 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .ov-line p { margin: 0; color: var(--muted); font-size: var(--t-sm); }
 .ov-line .ov-line-h { color: var(--fg); font-weight: 650; }
 @media (max-width: 1099px) {
-  .attn-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .attn-row .live, .attn-row .what { grid-column: 1; }
-  .attn-row .acts { grid-column: 2; grid-row: 1 / span 3; }
   .cont-row { grid-template-columns: minmax(0, 1fr) auto; }
   .cont-row .story, .cont-row .git { grid-column: 1; }
   .cont-row .acts { grid-column: 2; grid-row: 1 / span 3; }

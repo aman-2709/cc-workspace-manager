@@ -946,8 +946,12 @@ function overviewSections(list, liveAvailable) {
 function latestIsOpen(p) {
   return Boolean(p && p.sessions && p.sessions.latest && p.sessions.latest.live);
 }
-function waitingTitle(p) {
-  return latestIsOpen(p) && p.sessions.latest.title ? p.sessions.latest.title : null;
+// A Waiting for me row's title: the latest recorded session's, only when that session is open and, given the row's
+// state (`focus`), in that very state — so with two open sessions the title never names the one that is not
+// waiting (polish round, 2026-12-04).
+function waitingTitle(p, focus = null) {
+  if (!latestIsOpen(p) || !p.sessions.latest.title) return null;
+  return focus && p.sessions.latest.live.state !== focus ? null : p.sessions.latest.title;
 }
 const SECOND_COPY = "This session is open in another terminal; resuming starts a second copy.";
 function secondCopyNote(p) {
@@ -2785,13 +2789,15 @@ function startApp() {
   function attentionRow(p) {
     const focus = attentionState(p.live);
     const urgent = URGENT.has(focus);
-    const title = waitingTitle(p);
+    const title = waitingTitle(p, focus);
+    // Three columns shared by every row (a subgrid): the name over the title, which takes the free width; the state
+    // over "since"; the actions. State, time and actions sit together, never spread across the row.
     return h("div", { class: `attn-row ${urgent ? "urgent" : "waiting"}` },
       h("span", { class: "who" }, h("span", { class: "cell-text name", "data-fit": "", "data-tip": p.name, text: p.name }),
-        // The title only when the open session is the latest recorded one (B2), as a quotation.
+        // The title only when the latest recorded session is the open one in this state (B2), as a quotation.
         title ? h("span", { class: "cell-text session-title small", "data-fit": "", "data-tip": `${SESSION_TITLE_LABEL}: ${quotedTitle(title)}`, text: quotedTitle(title) }) : null),
-      liveEl(p.live, focus),
-      h("span", { class: "what faint", text: sinceText(p.live) || "" }),
+      h("span", { class: "attn-state" }, liveEl(p.live, focus),
+        sinceText(p.live) ? h("span", { class: "what faint", text: sinceText(p.live) }) : null),
       h("span", { class: "acts" },
         actionButton("details", p, { class: `btn${urgent ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" }),
         copyResumeControl(p)));

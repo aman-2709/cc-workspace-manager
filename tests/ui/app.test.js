@@ -1577,3 +1577,20 @@ test("an Uncommitted tile keeps name, date and the dormant tag on one line; only
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /h\("b", \{ class: "cell-text", "data-tip": p\.name, text: p\.name \}\)/, "a cut name has its whole text in the tooltip");
 });
+
+test("Waiting rows: state, time and actions side by side (a subgrid); the title only for the session in the row's state", () => {
+  const { waitingTitle } = require("../../web/app.js");
+  const P = (latestState) => ({ sessions: { count: 2, latest: { title: "Fix CI", live: latestState ? { state: latestState, since: 1, provenance: "reported" } : null } } });
+  assert.strictEqual(waitingTitle(P("needs_approval"), "needs_approval"), "Fix CI", "the latest session is the one that waits in this state");
+  assert.strictEqual(waitingTitle(P("working"), "waiting"), null, "the latest is open but working; another session waits: no title");
+  assert.strictEqual(waitingTitle(P("needs_input"), "needs_approval"), null, "another state than the row's: no title");
+  assert.strictEqual(waitingTitle(P(null), "waiting"), null, "the latest is not open");
+  assert.strictEqual(waitingTitle(P("working")), "Fix CI", "without a state to match, B2's rule alone");
+  const css = polishCss();
+  assert.match(css, /^\.attn \{ display: grid; grid-template-columns: minmax\(0, 1fr\) minmax\(0, auto\) auto;/m, "name and title take the free width");
+  assert.match(css, /^\.attn-row \{ grid-column: 1 \/ -1; display: grid; grid-template-columns: subgrid;/m, "columns aligned from row to row");
+  assert.doesNotMatch(css, /minmax\(0, 13rem\) minmax\(0, 18rem\)/, "no fixed columns that spread state, time and actions");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /const title = waitingTitle\(p, focus\);/);
+  assert.match(js, /h\("span", \{ class: "attn-state" \}, liveEl\(p\.live, focus\),\n\s*sinceText\(p\.live\) \? h\("span", \{ class: "what faint"/, "the time under the state");
+});
