@@ -513,7 +513,10 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   ("Order updated · Apply"), delegated actions and tooltips, the disconnected labels ("as of HH:MM", muted).
 - [x] **Step 6 — Projects table:** toolbar, Filters and Sort menus, chips, column sets, row keyboard, widths;
   `ui.default_view` default `table` (from step 3, stop 2 review).
-- [ ] **Step 7 — details panel** (B3 decided first).
+- [x] **Step 7 — details panel:** non-modal beside the list (over it below 1,200 px), §23.5's sections, Show last
+  prompt (B1), open sessions matched by id with "started HH:MM", the second-copy warning, Esc with focus return.
+  Built without a pid (B3 undecided; §21.10 as written) — B3 restated at stop 3. **→ Review stop 3** (moved here
+  from after step 9 by the maintainer, 2026-12-03: "Continue through steps 5–7 to stop 3").
 - [ ] **Step 8 — Overview.**
 - [ ] **Step 9 — cards.** **→ Review stop 3.**
 - [ ] **Step 10 — palette and shortcuts** (with "Jump to… Ctrl K" and the Keyboard shortcuts switch, moved from step 3).

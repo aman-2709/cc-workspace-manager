@@ -292,24 +292,51 @@ button.more:hover, button.more[aria-expanded="true"] { border-color: var(--line)
 button.has-tip { background: none; border-width: 0 0 1px; border-radius: 0; padding: 0; line-height: inherit; }
 .tip { position: fixed; inset: auto; margin: 0; max-width: 24rem; padding: 0.35rem 0.6rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r-ctl); box-shadow: var(--shadow); font-size: var(--t-sm); white-space: pre-line; overflow: visible; }
 
-/* Detail panel */
-dialog#detail { width: min(52rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--bg); color: var(--fg); }
-dialog#detail::backdrop { background: rgb(0 0 0 / 0.45); }
-.detail-head { display: flex; align-items: center; gap: 1rem; justify-content: space-between; }
-.detail-head h2 { margin: 0; font-size: var(--t-lg); overflow-wrap: anywhere; }
-.detail section { margin-top: 1rem; }
-.detail h3 { font-size: var(--t-base); margin: 0 0 0.4rem; color: var(--muted); }
-.detail dl { margin: 0; display: grid; grid-template-columns: minmax(7rem, max-content) 1fr; gap: 0.3rem 1rem; }
-.detail .field { display: contents; }
-.detail dt { color: var(--muted); font-size: var(--t-sm); }
-.detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.detail .path { white-space: normal; overflow-wrap: anywhere; }
-.prompt { margin: 0; padding: 0.5rem 0.6rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-ctl); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; font-size: var(--t-sm); }
-.copy-row { display: flex; gap: 0.5rem; }
-.copy-row .command { flex: 1; min-width: 0; font-family: var(--mono); font-size: var(--t-sm); }
-.warnings { margin: 0.4rem 0 0; padding-left: 1.2rem; color: var(--dirty); font-size: var(--t-sm); }
-.files { margin-top: 0.4rem; }
-.files ul { margin: 0.25rem 0; padding-left: 1.2rem; max-height: 12rem; overflow: auto; }
+/* ---- The details panel (§23.5): non-modal, beside the list from 1,200 px (the sidebar a rail below 1,600 px),
+   over it below. It scrolls on its own; the list keeps its place. No slide (reduced motion or not). ---- */
+.app { --panel-w: 400px; }
+.app.panel-open { grid-template-columns: 216px minmax(0, 1fr) var(--panel-w); }
+.app.rail.panel-open { grid-template-columns: 56px minmax(0, 1fr) var(--panel-w); }
+.panel { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-left: 1px solid var(--line); background: var(--panel); }
+@media (max-width: 1199px) {
+  .app.panel-open, .app.rail.panel-open { grid-template-columns: 56px minmax(0, 1fr); }
+  .panel { position: fixed; top: 0; right: 0; z-index: 5; width: min(var(--panel-w), 85vw); box-shadow: var(--shadow); }
+}
+.panel-in { display: grid; align-content: start; gap: var(--s5); padding: var(--s4) var(--s5) var(--s6); }
+.panel-in > *, .psec > * { min-width: 0; }
+.panel-h { display: flex; align-items: flex-start; gap: var(--s2); }
+.panel-title { flex: 1; min-width: 0; }
+.panel-h h2 { margin: 0; font-size: var(--t-lg); font-weight: 650; overflow-wrap: anywhere; }
+.panel-h h2:focus { outline: none; }
+.panel-h h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.panel .full-path { margin: 2px 0 0; font-size: var(--t-xs); overflow-wrap: anywhere; }
+.panel .close { font-size: var(--t-lg); line-height: 1; }
+.psec { display: grid; gap: var(--s2); }
+.psec h3 { margin: 0; font-size: var(--t-sm); font-weight: 650; color: var(--muted); }
+.kv { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 6px var(--s3); margin: 0; font-size: var(--t-sm); }
+.kv .field { display: contents; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.panel .path { white-space: normal; overflow-wrap: anywhere; }
+.note { margin: 0; color: var(--faint); font-size: var(--t-xs); }
+.note.warn { color: var(--dirty); }
+.btns { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.btn, .copy-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; }
+.copy-btn { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+.copy-btn:hover { background: var(--accent); border-color: var(--focus); }
+.reveal-prompt { display: grid; gap: var(--s1); justify-items: start; }
+.now-label { margin: 0; }
+.open-sessions { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.open-sessions li { display: grid; gap: 2px; padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r-ctl); font-size: var(--t-sm); min-width: 0; }
+.prompt { margin: 0; padding: 0.5rem 0.6rem; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-ctl); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; font-size: var(--t-sm); }
+.copy-row { display: flex; gap: var(--s2); }
+.copy-row .command { flex: 1; min-width: 0; font-family: var(--mono); font-size: var(--t-xs); background: var(--bg); }
+.warnings { margin: 0; padding-left: 1.2rem; color: var(--dirty); font-size: var(--t-sm); }
+.files { border: 1px solid var(--line); border-radius: var(--r-ctl); }
+.files summary { cursor: pointer; display: flex; gap: var(--s2); padding: 6px 10px; font-size: var(--t-sm); }
+.files summary .n { margin-left: auto; color: var(--dirty); font-variant-numeric: tabular-nums; }
+.files ul { margin: 0; padding: 4px 10px 8px 28px; max-height: 12rem; overflow: auto; font-size: var(--t-xs); }
+.files p { margin: 0 10px 8px; }
 
 /* Settings */
 .settings-page { max-width: 52rem; }

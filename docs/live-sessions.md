@@ -20,7 +20,8 @@ open sessions ("Working · 2 open"; "2 sessions open" while their state is unkno
 ("2 open sessions: 1 needs approval, 1 working"). The tooltip also says where the state comes from (below). The
 toolbar's **Filters** menu has three live filters, each with its count: **Waiting for me** (needs approval, needs
 your answer, or waiting for input), **Working** (with or without a background task), **Open** (any state). The
-table has a "Claude" column; the detail panel lists the open sessions. While ccwm has no live states (the
+table has a "Claude" column; the details panel lists the open sessions, each with its title (when recorded),
+when it started and where its state comes from, and says when the session its resume command resumes is open. While ccwm has no live states (the
 sidebar's foot says "Live states unavailable"), the Claude column and these filters are not shown.
 
 **Disconnected.** While the page has lost its connection to the daemon, every state is muted, stops counting

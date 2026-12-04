@@ -849,6 +849,14 @@ function clockHM(t) {
   return new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+// "started 15:42" for an open session in the details panel (§23.5); with the date when it is not today
+// ("started 21 Nov, 06:00"), so an old session is never read as one started this morning.
+function startedText(t, now) {
+  if (typeof t !== "number") return null;
+  if (calendarDaysAgo(t, now) === 0) return `started ${clockHM(t)}`;
+  return `started ${new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short" })}, ${clockHM(t)}`;
+}
+
 // A live label while the page is disconnected (§23.6): the label as it was at the last message
 // (a timed state counted to then, never further) and "as of HH:MM".
 function staleLiveLabel(live, asOf) {
@@ -993,7 +1001,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
-    keepInPlace, sameOrder, reorderNow, clockHM, staleLiveLabel,
+    keepInPlace, sameOrder, reorderNow, clockHM, staleLiveLabel, startedText,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
     plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
@@ -1068,11 +1076,11 @@ function startApp() {
   const headEl = document.getElementById("page-head");
   const pageEl = document.getElementById("page");
   const bannersEl = document.getElementById("banners");
-  const detailDlg = document.getElementById("detail");
+  const panelEl = document.getElementById("panel");
+  const mainEl = document.getElementById("main");
   let session = readSession(window.localStorage);
   let prefs = readPrefs(window.localStorage);
   let page = "projects"; // "overview", "projects" or "settings"
-  let detailFor = null; // the project shown in the detail dialog
   let state = { ...DEFAULT_QUERY, view: prefs.view, page: 0 };
   // The loaded projects, keyed by id (§23.6), and the listed ids in the server's order. A refetch
   // the user did not ask for may change the order while the pointer or focus is in the list: its
@@ -1084,8 +1092,8 @@ function startApp() {
   let liveFirst = true; // the server's "Show live sessions first" (indicator.live_first), from Settings
   let selectedId = null; // the project whose details are open (the selected row)
   let rowFocusKey = null; // the table row that takes Tab (roving tabindex)
-  // Whether the details panel is open beside or over the list (§23.5; the panel arrives in step 7).
-  const panelOpen = () => false;
+  // Whether the details panel is open beside or over the list (§23.5); set with the panel below.
+  let panelOpen = () => false;
   // Whether live states are available (§23.2): the registry is read or hooks have reported. Until the
   // service status is known, a listed open session says so.
   const liveAvailable = () => (svc ? liveSource(registryStatus, svc.hooks, configDirAccess, stats && stats.live && stats.live.open).available
@@ -1234,8 +1242,9 @@ function startApp() {
   // The rail (§23.2): below 1,200 px, or folded by the user (remembered in this browser).
   function updateRail() {
     const wide = window.innerWidth >= 1200;
-    appEl.classList.toggle("rail", isRail(window.innerWidth, prefs.folded, false));
-    side.fold.parentElement.hidden = !wide; // below 1,200 px the rail is not a choice
+    appEl.classList.toggle("rail", isRail(window.innerWidth, prefs.folded, panelOpen()));
+    // Below 1,200 px, and below 1,600 px with the panel open, the rail is not a choice.
+    side.fold.parentElement.hidden = !wide || (panelOpen() && window.innerWidth < 1600);
     const label = prefs.folded ? "Unfold the sidebar" : "Fold the sidebar";
     side.fold.querySelector(".label").textContent = label;
     side.fold.title = label;
@@ -1303,7 +1312,8 @@ function startApp() {
     if (page === "settings") showSettings();
     else { reload(); }
     loadStatus();
-    if (detailFor && detailDlg.open) openDetail(detailFor);
+    // Privacy mode changes what the panel may show: a prompt read before is dropped, not just hidden.
+    if (panel) { panel = { ...panel, prompts: null }; loadPanel(); }
   }
 
   function saveSession(s) {
@@ -1327,7 +1337,7 @@ function startApp() {
     closeMenu();
     sideEl.hidden = true;
     appEl.classList.add("signed-out");
-    if (detailDlg.open) detailDlg.close();
+    closePanel();
     svc = null;
     clearNotices();
   }
@@ -1482,11 +1492,11 @@ function startApp() {
     const btn = ev.target.closest("[data-act]");
     if (!btn || btn.disabled) return;
     const id = btn.dataset.id;
-    const p = store.get(id) || (detailFor && detailFor.id === id ? detailFor : null);
+    const p = store.get(id) || (panelProject && panelProject.id === id ? panelProject : null);
     if (!p) return;
     switch (btn.dataset.act) {
       case "copy-resume": copyResume(btn, p); break;
-      case "details": openDetail(p); break;
+      case "details": openDetail(p, btn); break;
       case "hide":
       case "unhide": closeMenu(); setIgnored(p, btn.dataset.act === "hide"); break;
       case "forget": forget(btn, p); break;
@@ -1533,7 +1543,7 @@ function startApp() {
       store.delete(p.id);
       order = order.filter((id) => id !== p.id);
       if (pendingOrder) pendingOrder = pendingOrder.filter((id) => id !== p.id);
-      if (detailFor && detailFor.id === p.id) detailDlg.close();
+      if (panel && panel.id === p.id) closePanel();
       renderContent();
     } catch (e) {
       if (e.message !== "unauthenticated") { btn.disabled = false; btn.textContent = "Not forgotten"; }
@@ -2100,31 +2110,41 @@ function startApp() {
     for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value && !own(name)) a.setAttribute(name, value);
     const ac = [...a.childNodes];
     const bc = [...b.childNodes];
-    if (ac.length !== bc.length) a.replaceChildren(...bc);
+    // Children with keys (`data-key`) are matched by key, so one that appears or leaves (a panel
+    // section) does not shift the others onto the wrong elements.
+    if (bc.length && bc.every((n) => n.nodeType === Node.ELEMENT_NODE && n.dataset.key)) syncKeyed(a, bc);
+    else if (ac.length !== bc.length) a.replaceChildren(...bc);
     else ac.forEach((n, i) => morph(n, bc[i]));
     return a;
   }
 
-  // Make `container`'s children the elements of `entries` ({ key, build }) in that order: an element
-  // with the same key is updated in place (`morph`), only those outside the longest run that keeps
-  // its order are moved (`keepInPlace`), new ones are built, the rest removed.
-  function reconcile(container, entries) {
-    const old = new Map([...container.children].map((el) => [el.dataset.key, el]));
-    const want = entries.map((e) => {
-      const fresh = e.build();
-      fresh.dataset.key = e.key;
-      const prev = old.get(e.key);
-      return prev ? morph(prev, fresh) : fresh;
+  // Make `container`'s children the keyed elements `fresh`, in that order: an element with the same
+  // key is updated in place (`morph`), only those outside the longest run that keeps its order are
+  // moved (`keepInPlace`), new ones are inserted, every other child removed.
+  function syncKeyed(container, fresh) {
+    const old = new Map([...container.children].filter((el) => el.dataset.key).map((el) => [el.dataset.key, el]));
+    const want = fresh.map((f) => {
+      const prev = old.get(f.dataset.key);
+      return prev ? morph(prev, f) : f;
     });
     const wanted = new Set(want);
-    for (const el of old.values()) if (!wanted.has(el)) el.remove();
-    const keep = keepInPlace([...container.children].map((el) => el.dataset.key), entries.map((e) => e.key));
+    for (const n of [...container.childNodes]) if (!wanted.has(n)) n.remove();
+    const keep = keepInPlace([...container.children].map((el) => el.dataset.key), want.map((el) => el.dataset.key));
     let next = null;
     for (let i = want.length - 1; i >= 0; i--) {
       const el = want[i];
       if (el.parentNode !== container || !keep.has(el.dataset.key)) container.insertBefore(el, next);
       next = el;
     }
+  }
+
+  // The same for `entries` ({ key, build }): each built fresh, then synced by key.
+  function reconcile(container, entries) {
+    syncKeyed(container, entries.map((e) => {
+      const el = e.build();
+      el.dataset.key = e.key;
+      return el;
+    }));
   }
 
   // The list's frame for the current view and column set (the table or the card grid, the pager),
@@ -2294,6 +2314,7 @@ function startApp() {
   // A project message (§23.6): the full, privacy-aware project. A listed one is updated in place at
   // once; whether it still belongs in the list, and where, comes from the refetch.
   function patchProject(p) {
+    if (p) schedulePanelRefresh(p.id);
     if (!p || !store.has(p.id)) return;
     store.set(p.id, p);
     liveAsOf = now();
@@ -2501,21 +2522,35 @@ function startApp() {
     try {
       await api(`/projects/${encodeURIComponent(p.id)}/ignore${privacySuffix(priv())}`, { method: ignored ? "PUT" : "DELETE" });
       if (page === "settings") showSettings(); else reload();
+      if (panel && panel.id === p.id) loadPanel();
     } catch (e) {
       if (e.message !== "unauthenticated") showError("Could not change the project", e.message);
     }
   }
 
-  // ---- detail panel -------------------------------------------------------------------------
+  // ---- the details panel (§23.5) --------------------------------------------------------------
+  // Non-modal, beside the list (over it below 1,200 px); one project at a time. Opened from a row, a
+  // card or Details; Esc or Close closes it and focus returns where it came from. It reads the
+  // project and its sessions without prompts; "Show last prompt" asks for them (B1, §23.9).
 
   const when = (t) => (typeof t === "number" ? new Date(t * 1000).toLocaleString() : "unknown");
   const field = (label, value) => h("div", { class: "field" }, h("dt", { text: label }), h("dd", {}, value));
+  const psection = (title, ...body) => h("section", { class: "psec", "data-key": title }, h("h3", { text: title }), ...body);
+
+  // The panel's state: the project, its detail and sessions as last loaded, the prompts once asked
+  // for (`prompts`: the sessions listing with `prompts=1`, for the latest session), and where focus
+  // returns on close.
+  let panel = null; // { id, d, s, prompts, from, loading, error }
+  let panelProject = null; // the project as last loaded (actions in the panel read it)
+  let panelTimer = null;
+  let panelSeq = 0;
+  panelOpen = () => panel !== null;
 
   function fileList(title, files, count) {
     if (!count) return null;
     const shown = files || [];
     return h("details", { class: "files" },
-      h("summary", { text: `${title} (${count})` }),
+      h("summary", {}, h("span", { text: title }), h("span", { class: "n", text: String(count) })),
       h("ul", {}, ...shown.map((f) => h("li", { class: "path", text: f }))),
       count > shown.length ? h("p", { class: "small muted", text: `… and ${count - shown.length} more` }) : null);
   }
@@ -2525,118 +2560,270 @@ function startApp() {
     if (p.state !== "found") return field(label, h("span", { class: "muted", text: promptStateText(p, label.toLowerCase()) }));
     return field(label, h("div", {},
       h("pre", { class: "prompt", text: p.text }),
-      h("p", { class: "small muted", text: `${p.at ? `${when(p.at)}. ` : ""}Read from the session file just now, redacted${p.truncated ? ", shortened to 2,000 characters" : ""}; not stored.` })));
+      h("p", { class: "note", text: `${p.at ? `${when(p.at)}. ` : ""}Read from the session file just now, redacted${p.truncated ? ", shortened to 2,000 characters" : ""}; not stored.` })));
   }
 
+  // Copy in the panel (§23.7): "Copied" for 2 s; when the clipboard is refused, the text is selected
+  // and the button reads "Press Ctrl+C".
+  // The button's label is its last child (after the icon).
   async function copyText(input, button) {
-    const text = input.value;
+    const label = button.lastChild;
+    const text = label.textContent;
+    let said = "Copied";
     try {
-      await navigator.clipboard.writeText(text);
-      button.textContent = "Copied";
+      await navigator.clipboard.writeText(input.value);
     } catch (_) {
       input.focus();
       input.select();
-      button.textContent = "Press Ctrl+C";
+      said = "Press Ctrl+C";
     }
-    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+    label.textContent = said;
+    announce(said);
+    setTimeout(() => { label.textContent = text; }, 2000);
   }
 
-  function resumeBlock(r) {
+  function copyRow(value, label) {
+    const input = h("input", { type: "text", readonly: true, class: "command", "aria-label": label, value });
+    const copy = h("button", { type: "button", class: "copy-btn" }, icon("copy"), "Copy");
+    copy.addEventListener("click", () => copyText(input, copy));
+    return h("div", { class: "copy-row" }, input, copy);
+  }
+
+  // The resume command, its warnings and notes, and the second-copy warning when the session it
+  // resumes is open.
+  function resumeSection(r, open) {
     if (!r) return null;
     const parts = [];
     if (r.command) {
-      const input = h("input", { type: "text", readonly: true, class: "command", "aria-label": "Resume command", value: r.command });
-      const copy = h("button", { type: "button", text: "Copy" });
-      copy.addEventListener("click", () => copyText(input, copy));
-      parts.push(h("div", { class: "copy-row" }, input, copy));
-      parts.push(h("p", { class: "small muted", text: "ccwm only shows this command for you to copy; it never runs it." }));
+      parts.push(copyRow(r.command, "Resume command"));
+      parts.push(h("p", { class: "note", text: "ccwm shows this command for you to copy; it never runs it." }));
+      if (open) parts.push(h("p", { class: "note warn", text: "This session is open in another terminal; resuming starts a second copy." }));
     } else if (priv()) {
       parts.push(h("p", { class: "muted", text: "Hidden in privacy mode." }));
     } else if (r.cwd) {
-      // No command for this folder (see the warnings); its name is shown escaped.
       parts.push(h("p", { class: "muted" }, "No resume command for the working folder ", h("bdi", { class: "path", text: r.cwd }), "."));
     } else {
       parts.push(h("p", { class: "muted", text: "No resume command: the session has no valid id or working folder." }));
     }
     if (r.via_continuation) parts.push(h("p", { class: "small", text: `This session was continued in a later one; the command resumes that session (${r.session_id}).` }));
     if (r.continuation_cwd) parts.push(h("p", { class: "small" }, "The continuation not offered was started in ", h("bdi", { class: "path", text: r.continuation_cwd }), "."));
-    if (r.warnings && r.warnings.length) {
-      parts.push(h("ul", { class: "warnings" }, ...r.warnings.map((w) => h("li", { text: resumeWarningText(w) }))));
-    }
-    return field("Resume", h("div", {}, ...parts));
+    if (r.warnings && r.warnings.length) parts.push(h("ul", { class: "warnings" }, ...r.warnings.map((w) => h("li", { text: resumeWarningText(w) }))));
+    return psection("Resume", ...parts);
   }
 
-  function detailView(d, s) {
+  // Right now (§23.5): the project's state, its counts and where it comes from; one line per open
+  // session matched by id in the listing (state, provenance, title, "started HH:MM"); the open
+  // sessions the listing does not hold, counted. Never a terminal, never a pid (§21.10).
+  function rightNow(d, s) {
+    if (!d.live) return null;
+    const open = s.items.filter((x) => x.live);
+    const notes = [liveCounts(d.live)];
+    if (PROVENANCE[d.live.provenance]) notes.push(PROVENANCE[d.live.provenance]);
+    if (d.live.state === "needs_approval" && d.live.provenance === "hook") notes.push(APPROVAL_NOTE);
+    const unlisted = Math.max(0, (d.live.sessions || 0) - open.length);
+    return psection("Right now",
+      h("p", { class: "now-label" }, liveEl(d.live)),
+      h("p", { class: "note", text: notes.join(". ") }),
+      open.length ? h("ul", { class: "open-sessions" }, ...open.map((x) => h("li", {},
+        liveEl(sessionLive(x.live)),
+        x.title ? h("span", { class: "session-title", text: quotedTitle(x.title) }) : null,
+        h("span", { class: "note", text: [startedText(x.started_at, now()),
+          PROVENANCE[x.live.provenance]].filter(Boolean).join(" · ") })))) : null,
+      unlisted ? h("p", { class: "note", text: `${plural(unlisted, "open session")} not recorded yet` }) : null);
+  }
+
+  function latestSection(s) {
+    const latest = s.items[0];
+    if (!latest) return psection("Latest session", h("p", { class: "muted", text: "No Claude Code session recorded for this project." }));
+    const title = latest.title
+      ? h("span", {}, h("span", { class: "session-title", text: quotedTitle(latest.title) }), h("span", { class: "note", text: " AI title (recorded by Claude Code)" }))
+      : h("span", { class: "muted", text: latest.title_source ? "Hidden in privacy mode" : "Untitled session" });
+    const asked = panel.prompts && panel.prompts.items[0] && panel.prompts.items[0].id === latest.id ? panel.prompts.items[0] : null;
+    let prompt;
+    if (priv()) {
+      prompt = h("p", { class: "muted", text: promptStateText({ state: "hidden" }, "last prompt") });
+    } else if (asked) {
+      prompt = h("dl", { class: "kv" }, promptBlock("Last prompt", asked.last_prompt), asked.first_prompt ? promptBlock("First prompt", asked.first_prompt) : null);
+    } else {
+      prompt = h("div", { class: "reveal-prompt" },
+        h("button", { type: "button", class: "btn", onclick: () => showLastPrompt(latest.id) }, icon("eye"), "Show last prompt"),
+        h("p", { class: "note", text: "Read from this one session file when you ask, redacted; not stored unless “Store prompt text” is on." }));
+    }
+    return psection("Latest session",
+      h("dl", { class: "kv" },
+        field("Title", title),
+        field("Started", h("span", { text: when(latest.started_at) })),
+        field("Last activity", h("span", { text: `${when(latest.last_activity_at)}${durationText(latest.duration_s) ? ` · ${durationText(latest.duration_s)} after the start` : ""}` })),
+        latest.version ? field("Claude Code", h("span", { text: latest.version })) : null,
+        latest.cwd_changed ? field("Note", h("span", { class: "small", text: "The session changed folder after it started; resume uses the first folder." })) : null,
+        field("Recorded", h("span", { "data-tip": RECORDED_TIP, text: recordedCount(s.total) }))),
+      prompt);
+  }
+
+  function gitSection(d) {
     const g = d.git;
     const gd = d.git_detail || {};
     const head = gd.head;
     const files = gd.files || {};
-    const latest = s.items[0];
-    const close = h("button", { type: "button", class: "close", "aria-label": "Close details", text: "Close" });
-    close.addEventListener("click", () => detailDlg.close());
-    const sections = [
-      h("header", { class: "detail-head" }, h("h2", { id: "detail-title", text: d.name }), close),
-      d.missing_since ? h("div", { class: "banner" },
-        h("p", { text: `This project's folder was not found (missing since ${when(d.missing_since)}).` }),
-        h("p", { class: "small" }, "Forget it to remove it from ccwm (nothing on disk is touched): ", forgetButton(d))) : null,
-      h("section", {}, h("h3", { text: "Project" }), h("dl", {},
-        field("Path", h("span", { class: "path", text: d.path || "Hidden in privacy mode" })),
-        field("Found from", h("span", { text: foundFrom(d.sources) })),
-        watchingText(d.monitoring, d.monitoring_reason) ? field("Watching", h("span", { text: watchingText(d.monitoring, d.monitoring_reason) })) : null,
-        d.ignored ? field("Hidden", h("span", { text: "yes — shown in the list only with “Show hidden”" })) : null,
-        field("Last change", timeEl(d.activity)),
-        d.live ? field("Open sessions", h("span", {}, liveEl(d.live), h("span", { class: "small muted", text: ` ${liveCounts(d.live)}` }))) : null)),
-      h("section", {}, h("h3", { text: "Git" }), h("dl", {},
+    const track = g && g.upstream ? `${g.upstream} (local refs; ccwm never fetches)${typeof g.ahead === "number" ? ` · ${g.ahead} ahead, ${g.behind} behind` : ""}` : null;
+    return psection("Git",
+      h("dl", { class: "kv" },
         field("Status", h("span", { class: g && g.dirty ? "dirty" : "", text: gitSummary(g) })),
         gitUnavailableReason(g) ? field("Why", h("span", { class: "small", text: gitUnavailableReason(g) })) : null,
-        g && g.upstream ? field("Upstream", h("span", { text: `${g.upstream}${typeof g.ahead === "number" ? `, ${g.ahead} ahead, ${g.behind} behind` : ""}` })) : null,
+        track ? field("Tracking", h("span", { text: track })) : null,
         head ? field("Latest commit", h("span", { text: `${head.short} ${head.subject || ""} (${head.author ? `${head.author}, ` : ""}${when(head.time)})` })) : null,
         gd.remote_url ? field("Remote", h("span", { class: "path", text: gd.remote_url })) : null),
-        fileList("Staged", files.staged, g && g.staged),
-        fileList("Modified", files.modified, g && g.modified),
-        fileList("Untracked", files.untracked, g && g.untracked)),
-    ];
-    if (!latest) {
-      sections.push(h("section", {}, h("h3", { text: "Claude Code" }), h("p", { class: "muted", text: "No Claude Code session recorded for this project." })));
-    } else {
-      const title = latest.title
-        ? h("span", {}, latest.title, h("span", { class: "small muted", text: " — AI title (recorded by Claude Code)" }))
-        : h("span", { class: "muted", text: latest.title_source ? "Hidden in privacy mode" : "Untitled session" });
-      sections.push(h("section", {}, h("h3", { text: "Latest session" }), h("dl", {},
-        field("Title", title),
-        field("Started", h("span", { text: when(latest.started_at) })),
-        field("Last activity", h("span", { text: `${when(latest.last_activity_at)}${durationText(latest.duration_s) ? ` (${durationText(latest.duration_s)} after the start)` : ""}` })),
-        field("Sessions recorded", h("span", { title: RECORDED_TIP, text: String(s.total) })),
-        latest.live ? field("Now", liveEl(sessionLive(latest.live))) : null,
-        latest.version ? field("Claude Code", h("span", { text: latest.version })) : null,
-        latest.cwd_changed ? field("Note", h("span", { class: "small", text: "The session changed folder after it started; resume uses the first folder." })) : null,
-        promptBlock("Last prompt", latest.last_prompt),
-        latest.first_prompt ? promptBlock("First prompt", latest.first_prompt) : null,
-        resumeBlock(latest.resume))));
-    }
-    return h("div", { class: "detail" }, ...sections);
+      fileList("Staged", files.staged, g && g.staged),
+      fileList("Modified", files.modified, g && g.modified),
+      fileList("Untracked", files.untracked, g && g.untracked));
   }
 
-  async function openDetail(p) {
-    detailFor = p;
-    detailDlg.replaceChildren(h("p", { class: "muted", role: "status", text: "Loading…" }));
-    if (!detailDlg.open) detailDlg.showModal();
-    const id = encodeURIComponent(p.id);
+  function projectSection(d) {
+    const watching = watchingText(d.monitoring, d.monitoring_reason);
+    const file = d.activity && d.activity.path;
+    return psection("Project",
+      h("dl", { class: "kv" },
+        field("Last change", h("span", {}, timeEl(d.activity), file ? h("span", { class: "note" }, " · ", h("bdi", { class: "path", text: file })) : null)),
+        field("Found from", h("span", { text: foundFrom(d.sources) })),
+        watching ? field("Watching", h("span", { text: watching })) : null,
+        d.ignored ? field("Hidden", h("span", { text: "yes — shown in the list only with “Show hidden”" })) : null),
+      h("div", { class: "btns" }, ...menuActions(d).map((a) => (a === "forget" ? forgetButton(d) : actionButton(a, d, { class: "btn",
+        text: a === "hide" ? "Hide" : "Unhide" })))));
+  }
+
+  function panelView() {
+    const close = h("button", { type: "button", class: "icon-btn close", "aria-label": "Close details", "data-tip": "Close (Esc)", text: "×",
+      onclick: () => closePanel() });
+    // The same header in every state (keyed), so the focused heading survives the data arriving.
+    const head = (name, path) => h("header", { class: "panel-h", "data-key": "head" },
+      h("div", { class: "panel-title", "data-key": "title" },
+        h("h2", { id: "panel-title", tabindex: "-1", "data-key": "name", text: name || "" }),
+        path ? h("p", { class: "path full-path", "data-key": "path" }, h("bdi", { text: path })) : null),
+      h("span", { "data-key": "close" }, close));
+    if (!panel.d) {
+      const msg = panel.error ? h("p", { role: "alert", "data-key": "msg", text: `Could not load the details: ${panel.error}` })
+        : h("p", { class: "muted", role: "status", "data-key": "msg", text: "Loading…" });
+      return h("div", { class: "panel-in" }, head(panel.name, null), msg);
+    }
+    const { d, s } = panel;
+    const latest = s.items[0];
+    const resumed = latest && latest.resume ? s.items.find((x) => x.id === latest.resume.session_id) || null : null;
+    return h("div", { class: "panel-in" },
+      head(d.name, d.path),
+      d.path ? h("div", { class: "btns", "data-key": "copy-path" }, h("button", { type: "button", class: "btn", onclick: (ev) => copyPath(ev.currentTarget, d.path) }, icon("copy"), "Copy path")) : null,
+      d.missing_since ? h("div", { class: "banner", "data-key": "missing" },
+        h("p", { text: `This project's folder was not found (missing since ${when(d.missing_since)}).` }),
+        h("p", { class: "small" }, "Forget it to remove it from ccwm (nothing on disk is touched): ", forgetButton(d))) : null,
+      rightNow(d, s),
+      latest ? resumeSection(latest.resume, Boolean((resumed && resumed.live) || (!resumed && latest.live))) : null,
+      latestSection(s),
+      gitSection(d),
+      projectSection(d));
+  }
+
+  async function copyPath(btn, path) {
+    let said = "Copied";
+    try { await navigator.clipboard.writeText(path); } catch (_) { said = "Copy failed: select the path above"; }
+    const label = btn.lastChild;
+    const text = label.textContent;
+    label.textContent = said;
+    announce(said);
+    setTimeout(() => { label.textContent = text; }, 2000);
+  }
+
+  // Render the panel in place (`morph`): an update keeps focus, the open file lists and the shown prompt.
+  function renderPanel() {
+    if (!panel) return;
+    const fresh = panelView();
+    if (panelEl.firstElementChild) morph(panelEl.firstElementChild, fresh); else panelEl.replaceChildren(fresh);
+    fitPaths(panelEl);
+  }
+
+  async function loadPanel() {
+    if (!panel) return;
+    const seq = ++panelSeq;
+    const id = encodeURIComponent(panel.id);
     try {
       const [d, s] = await Promise.all([
         api(`/projects/${id}${privacySuffix(priv())}`),
-        // Until step 7's "Show last prompt", the v0.3.0 dialog shows the prompts as it opens.
-        api(`/projects/${id}/sessions?limit=1&prompts=1${privacySuffix(priv(), "&")}`),
+        api(`/projects/${id}/sessions?limit=10${privacySuffix(priv(), "&")}`),
       ]);
-      if (detailFor !== p) return;
-      detailDlg.replaceChildren(detailView(d, s));
+      if (!panel || seq !== panelSeq) return;
+      panel = { ...panel, d, s, error: null };
+      panelProject = d;
     } catch (e) {
-      if (e.message === "unauthenticated") return;
-      const close = h("button", { type: "button", text: "Close", onclick: () => detailDlg.close() });
-      detailDlg.replaceChildren(h("p", { role: "alert", text: `Could not load the details: ${e.message}` }), close);
+      if (e.message === "unauthenticated" || !panel || seq !== panelSeq) return;
+      panel = { ...panel, error: e.message };
+    }
+    renderPanel();
+  }
+
+  // "Show last prompt": the latest session's prompts, read now, for this one session (B1).
+  async function showLastPrompt(sessionId) {
+    if (!panel) return;
+    const forId = panel.id;
+    try {
+      const got = await api(`/projects/${encodeURIComponent(forId)}/sessions?limit=1&prompts=1${privacySuffix(priv(), "&")}`);
+      if (!panel || panel.id !== forId) return;
+      if (!got.items[0] || got.items[0].id !== sessionId) { loadPanel(); return; } // a newer session started: show it first
+      panel = { ...panel, prompts: got };
+      renderPanel();
+    } catch (e) {
+      if (e.message !== "unauthenticated") announce(`Could not read the prompt: ${e.message}`);
     }
   }
-  detailDlg.addEventListener("close", () => { detailFor = null; });
+
+  function openDetail(p, from) {
+    if (!p) return;
+    const same = panel && panel.id === p.id;
+    panel = { id: p.id, name: p.name, d: same ? panel.d : null, s: same ? panel.s : null, prompts: same ? panel.prompts : null,
+      from: from || document.activeElement, error: null };
+    if (!same) panelProject = p;
+    selectedId = p.id;
+    panelEl.hidden = false;
+    appEl.classList.add("panel-open");
+    updateRail();
+    renderPanel();
+    if (page === "projects") renderContent(); // the selection, and the columns beside the panel
+    const heading = panelEl.querySelector("#panel-title");
+    if (heading) heading.focus();
+    loadPanel();
+  }
+
+  function closePanel() {
+    if (!panel) return;
+    const { from, id } = panel;
+    panel = null;
+    panelProject = null;
+    selectedId = null;
+    panelSeq++;
+    panelEl.hidden = true;
+    panelEl.replaceChildren();
+    appEl.classList.remove("panel-open");
+    updateRail();
+    if (page === "projects") renderContent();
+    // Back to where it came from; else to the project's row; else the page.
+    const row = document.querySelector(`tr[data-key="${CSS.escape(id)}"]`);
+    const target = from && from.isConnected && from !== document.body ? from : row;
+    if (target) target.focus(); else mainEl.focus();
+  }
+
+  // A live update of the open project: read it again, shortly (several messages come together).
+  function schedulePanelRefresh(id) {
+    if (!panel || panel.id !== id) return;
+    clearTimeout(panelTimer);
+    panelTimer = setTimeout(loadPanel, REFETCH_DEBOUNCE_MS);
+  }
+
+  // Esc closes the panel, unless a menu, a tooltip or a field takes it first.
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !panel || ev.defaultPrevented) return;
+    if (openMenu || (ev.target instanceof HTMLInputElement && ev.target.type === "search")) return;
+    if (tipFor) return; // the first Esc hides the tooltip
+    ev.preventDefault();
+    closePanel();
+  });
+
   // An open "⋯" menu stays where it was opened: it closes when anything scrolls or the window resizes.
   window.addEventListener("scroll", () => { closeMenu(); hideTip(0); }, { capture: true, passive: true });
   window.addEventListener("resize", () => { closeMenu(); hideTip(0); });

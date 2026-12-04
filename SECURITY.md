@@ -249,7 +249,8 @@ with `O_NOFOLLOW`. The parser declares only the fields it needs (REQUIREMENTS.md
 payloads, tool inputs, attachment bodies, queue contents and account/organization ids are skipped by the JSON
 parser without being materialized. ccwm stores aggregates only (times, first/last cwd, title, branch, version,
 continuation links); prompt text is read from the session file only when the sessions listing is asked for it
-(`prompts=1`, v0.4; the details view asks, copying a resume command does not) (a bounded 4 MiB window), redacted, cut to 2,000 characters and not stored — unless you turn on "Store prompt text", which
+(`prompts=1`, v0.4: only the details panel's "Show last prompt" asks, for one session; opening the panel or copying
+a resume command does not) (a bounded 4 MiB window), redacted, cut to 2,000 characters and not stored — unless you turn on "Store prompt text", which
 caches the redacted last prompt in ccwm's database. Turning it off first forbids caching inside the database
 writer (so a prompt read still in flight cannot be stored afterwards), then deletes the cache. Deletions of
 session data (turning the setting off, "Clear session index") overwrite the deleted content (`secure_delete`) and
@@ -278,7 +279,8 @@ remote URLs, session titles, prompts, cwds, resume commands, and the paths in th
 including the responses to ignore/un-ignore and to saving the settings), for REST and WebSocket alike. The
 sandbox notes of the service status can name paths too (the broad read rules, a rule that could not be added):
 in privacy mode only their number is sent, and a settings save that fails does not name the configuration file.
-It hides information from people looking at your screen; it is not access control.
+Switching it on makes the page fetch its projects and an open details panel again, and drops a prompt the panel
+had read (v0.4). It hides information from people looking at your screen; it is not access control.
 
 **Resume commands** are built from the session's first recorded cwd (POSIX single-quoted) and a strictly
 validated UUID, and are only shown for copying; ccwm never runs them. Running one starts Claude Code, which is

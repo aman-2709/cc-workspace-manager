@@ -753,7 +753,7 @@ test("session counts say \"recorded\", never \"open\", with the tooltip explaini
   assert.match(RECORDED_STAT_TIP, /sessions outside every project are not counted/);
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /item\(stats\.total_sessions, "recorded sessions in projects", RECORDED_STAT_TIP\)/, "the header stat");
-  assert.match(js, /field\("Sessions recorded", /, "the detail panel");
+  assert.match(js, /field\("Recorded", h\("span", \{ "data-tip": RECORDED_TIP, text: recordedCount\(s\.total\) \}\)\)/, "the details panel (v0.4), with the tooltip");
   assert.match(js, /title: RECORDED_TIP, text: s\.count/, "the card's second line has the tooltip");
   assert.doesNotMatch(js, /"sessions in projects"|field\("Sessions", /, "the old wording is gone");
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
@@ -1327,4 +1327,22 @@ test("the toolbar's query mapping: filters, chips, clearing", () => {
   assert.strictEqual(FILTER_ITEMS.length, 6);
   assert.strictEqual(resultCount(25, true, true), "25 projects · live sessions first");
   assert.strictEqual(resultCount(1, true, false), "1 project");
+});
+
+// ---- v0.4 step 7: the details panel ---------------------------------------------------------------
+const { startedText, clockHM: hm } = require("../../web/app.js");
+
+test("started HH:MM, with the date when it is not today; never a pid", () => {
+  const noon = new Date(2026, 11, 3, 12, 0, 0).getTime() / 1000; // local noon
+  assert.strictEqual(startedText(noon - 3600, noon), `started ${hm(noon - 3600)}`);
+  const old = startedText(noon - 3 * 86400, noon);
+  assert.match(old, /^started .+, /);
+  assert.ok(old.endsWith(hm(noon - 3 * 86400)));
+  assert.strictEqual(startedText(null, noon), null);
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  const panel = js.slice(js.indexOf("// ---- the details panel"), js.indexOf("// ---- settings page"));
+  assert.doesNotMatch(panel, /\.pid\b/, "§21.10: no pid in the panel (B3 undecided)");
+  assert.match(panel, /sessions\?limit=10\$\{privacySuffix/, "opened without prompts (B1)");
+  assert.match(panel, /sessions\?limit=1&prompts=1\$\{privacySuffix/, "Show last prompt: one session, with prompts");
+  assert.match(panel, /This session is open in another terminal; resuming starts a second copy\./);
 });

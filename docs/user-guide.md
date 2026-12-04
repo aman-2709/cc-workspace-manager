@@ -439,15 +439,24 @@ path, and three labeled sections:
 At the bottom: **Copy resume** (when there is a session to resume), **Details**, and **⋯** with more actions.
 How a project was found and whether it is fully watched are in **Details** ("Found from", "Watching").
 
-**Resume a session.** Open **Details** on a project: it shows the latest session's title, its last prompt
-(read from the session file when you open the panel, redacted, not stored), and the resume command:
+**Details.** Click a project's row (or press Enter on it, or **Details** on a card): its details open beside
+the list (over it on a window narrower than 1,200 px), and the list stays where it was. **Right now** (only while
+a session is open) gives the state, the counts per state and where the state comes from, then one line per open
+session with its title and when it started. **Resume** has the resume command (below); **Latest session** its
+title, times, Claude Code version and the number of recorded sessions; **Show last prompt** reads the session's
+last prompt (and for an untitled session its first) from its file only when you ask, redacted and not stored.
+**Git** has the branch, tracking ("local refs; ccwm never fetches"), the latest commit, the remote and the changed
+files; **Project** the last change, how it was found and watched, and **Hide** or **Forget**. **Copy path** copies
+the project's folder. **Esc** or **×** closes the details, and focus goes back to where it was.
+
+**Resume a session.** The details show the resume command:
 
 ```
 cd -- '/home/you/dev/my-project' && claude --resume <session-id>
 ```
 
 **Copy** it (or **Copy resume** on the card or table row, or **c** on a row) and paste it into a terminal. ccwm
-never runs it.
+never runs it. When that session is still open somewhere, the details say so: resuming it starts a second copy.
 
 **Theme.** The dashboard is dark by default. **Theme** at the foot of the sidebar is a menu: Dark, Light or System
 (follows your desktop); your choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not

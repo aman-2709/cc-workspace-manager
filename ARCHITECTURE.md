@@ -2533,3 +2533,43 @@ against the real daemon in `ccwm-synth`, re-run at every review stop.
   page nor the table wider than its box; `aria-sort`; Down, roving `tabindex`, `c` copies, Enter opens; Filters →
   chip → × ; the segment); every scenario now fails on a table that scrolls; without live states no Claude column
   and no live filters.
+
+### Step 7 as built (2026-12-03): the details panel
+- **Shell.** `<aside id="panel">` is the app grid's third column (`.app.panel-open`: 216 px | list | 400 px; with the
+  rail 56 px), `position: sticky` and scrolling on its own; below 1,200 px it is `position: fixed` over the list
+  (85vw at most, a shadow). `isRail(width, folded, panelOpen())` folds the sidebar below 1,600 px while it is open
+  (the fold control hides then). The modal `<dialog>` is gone.
+- **Open and close.** `openDetail(p, from)`: one project at a time (`panel`), the row selected (`selectedId`:
+  `aria-selected`, the accent edge), the list re-rendered (`columnSet` drops Latest session and the actions beside
+  the panel), focus to the panel's heading. It loads `GET /projects/{id}` and `…/sessions?limit=10` — no prompts.
+  `closePanel()` on Close, or Esc (not while a menu is open, a tooltip shows or the search box has focus): focus
+  returns to where it came from, else to the project's row, else `main`.
+- **Sections (§23.5's order).** Header (name, the full path, Copy path — none in privacy mode; the missing
+  banner); **Right now** (only with `d.live`: the label, `liveCounts`, the provenance, the hook approval note; one
+  line per listed session with `live` — its state, title, `startedText` ("started HH:MM", with the date when not
+  today) and provenance; "N open sessions not recorded yet" for the rest); **Resume** (the command with Copy —
+  "Copied", or the text selected and "Press Ctrl+C" — the never-runs note, every warning and continuation note, and
+  "This session is open in another terminal; resuming starts a second copy." when the session the command resumes is
+  open); **Latest session** (title and source, started, last activity and duration, version, the cwd note, the
+  recorded count; **Show last prompt** → `…/sessions?limit=1&prompts=1` for that session only, B1; a newer latest
+  session reloads the panel instead); **Git** (status, the why line, tracking "(local refs; ccwm never fetches)",
+  ahead/behind, the latest commit, the remote, the file lists); **Project** (last change and file, found from,
+  watching, hidden, Hide/Unhide or Forget).
+- **Live updates.** A `project` message for the open project reloads it after 400 ms; `renderPanel` morphs the new
+  view into the old one. `morph` now matches children by `data-key` when every new child has one (`syncKeyed`,
+  shared with `reconcile`), so a section that appears or leaves does not shift the others onto the wrong elements:
+  focus, an open file list and a shown prompt survive. Switching privacy mode on drops a prompt already read
+  (`panel.prompts`) and reloads the panel.
+- **B3 (undecided).** Built without a pid: "started HH:MM" alone, which §21.10 allows as written. A pid would need
+  §21.10 amended and `SessionView.live.pid` (B3, REQUIREMENTS.md §23.9) — restated at stop 3.
+- **Checked:** node — `startedText` (today, another day, none) and the panel's source (no `.pid`, opened without
+  prompts, Show last prompt with `prompts=1` for one session, the second-copy wording). Playwright `panel` (two
+  registry sessions in alpha, one under alpha's latest recorded session id): Enter on the row opens the panel
+  beside the list at 1,280 px with the sidebar a rail, the columns Project/Claude/Last activity/Git, no sideways
+  scroll, focus on the heading, alpha selected; the sections in order; "2 open sessions: 1 needs approval, 1
+  working", the matched session's title and start time, "1 open session not recorded yet", no pid, the second-copy
+  warning, the full path; Esc closes with focus back on the row and six columns; at 1,100 px the panel is fixed over
+  a list that keeps six columns; a registry change to idle updates the open panel in place with focus kept on its
+  Copy button and the shown prompt kept; privacy mode removes the prompt and the path. `prompts-b1`: the panel asks
+  without prompts and Show last prompt asks `prompts=1&limit=1`. `stop3-shots`: the Overview, the table at 1,280
+  with the panel closed and open, and the panel, in both themes.
