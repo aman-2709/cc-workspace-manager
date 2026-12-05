@@ -986,8 +986,8 @@ test("a long live label wraps (never cut, round 3) in the table cell, on cards a
   assert.doesNotMatch(css, /live-label[^{]*\{[^}]*text-overflow: ellipsis/, "no live label ends in an ellipsis");
   assert.match(css, /^\.live-dot \{[^}]*margin-top: calc\(\(1lh - 0\.6rem\) \/ 2\);/m, "the dot beside the first line");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  assert.match(js, /h\("p", \{ class: "line live-line" \}, live\)/, "the card's live line has the class");
-  assert.match(js, /h\("td", \{ class: "c-live" \}, liveEl\(p\.live\) \|\|/, "the table's indicator is a direct child of its cell");
+  assert.match(js, /h\("p", \{ class: "line live-line" \}, live, more \?/, "the card's live line has the class (round 4: and the other states)");
+  assert.match(js, /h\("td", \{ class: "c-live" \}, liveEl\(p\.live, focus\) \|\|/, "the table's indicator is a direct child of its cell");
   assert.match(js, /const el = h\("span", \{ class: d\.cls, "data-tip": d\.title, "data-fit": "" \}/, "the tooltip is on the indicator (the shared one: keyboard focus too)");
   // Whatever the label says, the tooltip says too: the state, the count, and when a timed state began.
   for (const [state, key] of [["needs_approval", "needs_approval_since"], ["needs_input", "needs_input_since"], ["working_background", "working_background_since"]]) {
@@ -1594,7 +1594,8 @@ test("Waiting rows: state, time and actions side by side (a subgrid); the title 
   assert.doesNotMatch(css, /minmax\(0, 13rem\) minmax\(0, 18rem\)/, "no fixed columns that spread state, time and actions");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /const title = waitingTitle\(p, focus\);/);
-  assert.match(js, /h\("span", \{ class: "attn-state" \}, liveEl\(p\.live, focus\),\n\s*sinceText\(p\.live\) \? h\("span", \{ class: "what faint"/, "the time under the state");
+  assert.match(js, /h\("span", \{ class: "attn-state" \}, liveEl\(p\.live, focus\),\n\s*what \? h\("span", \{ class: "what faint"/, "the time under the state");
+  assert.match(js, /const what = \[sinceText\(p\.live\), otherStates\(p\.live, focus\)\]\.filter\(Boolean\)\.join\(" · "\);/, "round 4: and the other states after it");
 });
 
 test("the activity segment: nothing pressed under a sidebar item's filter; All then shows every project", () => {
@@ -1884,4 +1885,52 @@ test("Overview: two columns where it has room (≥ 1,336 px of its own width), o
   assert.match(block, /> \.ov-cont \{ grid-column: 1 \/ -1; \}/, "Continue across both, below");
   assert.match(block, /\.ov-dirty \.dirty-list \{ grid-template-columns: minmax\(0, 1fr\); gap: 0; border: 1px solid var\(--line\);/, "Uncommitted as a list");
   for (const c of ["ov-waiting", "ov-work", "ov-cont", "ov-dirty"]) assert.ok(js.includes(` ${c}"`), c);
+});
+
+// ---- round 4: the external review (2026-12-04) --------------------------------------------------------
+test("a filtered view leads with the state that matched; the other sessions' states are secondary (round 4)", () => {
+  const { filterFocus, focusLabel, otherStates, attentionLabel: al, liveLabel: ll } = require("../../web/app.js");
+  const T = 1_000_000;
+  // One session waits for input, one works: the project's own state is Working.
+  const mixed = { state: "working", sessions: 2, working: 1, waiting: 1, since: T - 600 };
+  assert.strictEqual(ll(mixed, T), "Working · 2 open", "the project's own label (what the filtered row showed)");
+  assert.strictEqual(filterFocus(mixed, "waiting"), "waiting");
+  assert.strictEqual(focusLabel(mixed, "waiting", T), "Waiting for input · 1 of 2 open");
+  assert.strictEqual(otherStates(mixed, "waiting"), "also 1 working");
+  assert.strictEqual(filterFocus(mixed, "working"), "working", "the Working filter leads with working");
+  assert.strictEqual(otherStates(mixed, "working"), "also 1 waiting for input");
+  // Needs approval and working: Waiting for me leads with the approval, Working with the work.
+  const appr = { state: "needs_approval", sessions: 2, needs_approval: 1, working: 1, needs_approval_since: T - 240 };
+  assert.strictEqual(focusLabel(appr, filterFocus(appr, "waiting"), T), "Needs approval · 4 min · 1 of 2 open");
+  assert.strictEqual(focusLabel(appr, filterFocus(appr, "working"), T), "Working · 1 of 2 open");
+  assert.strictEqual(otherStates(appr, "working"), "also 1 needs approval");
+  // A background task under Working; an unknown state named as such.
+  assert.strictEqual(filterFocus({ state: "working_background", sessions: 1, working_background: 1 }, "working"), "working_background");
+  assert.strictEqual(otherStates({ state: "waiting", sessions: 2, waiting: 1, unknown: 1 }, "waiting"), "also 1 open, state unknown");
+  // Nothing else open, no filter, no live: nothing secondary, the project's own state.
+  assert.strictEqual(otherStates({ state: "waiting", sessions: 2, waiting: 2 }, "waiting"), null);
+  assert.strictEqual(filterFocus(mixed, ""), null);
+  assert.strictEqual(filterFocus(mixed, "open"), null, "Open sessions: the project's own state");
+  assert.strictEqual(filterFocus(null, "waiting"), null);
+  assert.strictEqual(otherStates(mixed, null), null);
+  assert.strictEqual(al(mixed, T), focusLabel(mixed, "waiting", T), "attentionLabel is focusLabel on the waiting state");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  for (const where of [/const focus = filterFocus\(p\.live, state\.live\);\n    const live = liveEl\(p\.live, focus\);/, /liveEl\(p\.live, focus\) \|\| h\("span"/]) {
+    assert.match(js, where, "cards and the table use the filter's focus");
+  }
+});
+
+test("the Projects page is headed by what it shows: Waiting for me, Open sessions, Uncommitted, Missing (round 4)", () => {
+  const { listHeading, withSideFilter: side, DEFAULT_QUERY: q0 } = require("../../web/app.js");
+  const base = { ...q0, view: "table", page: 0 };
+  assert.strictEqual(listHeading(base), "Projects");
+  assert.strictEqual(listHeading(side(base, "waiting")), "Waiting for me");
+  assert.strictEqual(listHeading(side(base, "open")), "Open sessions");
+  assert.strictEqual(listHeading(side(base, "uncommitted")), "Uncommitted");
+  assert.strictEqual(listHeading(side(base, "missing")), "Missing");
+  assert.strictEqual(listHeading({ ...side(base, "waiting"), q: "harbor" }), "Projects", "narrowed further: the chips say what applies");
+  assert.strictEqual(listHeading({ ...base, live: "working" }), "Projects", "a Filters-menu filter: a chip, not a heading");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /syncHeading\(\);\n    syncCount\(\);/, "the heading follows every filter change");
+  assert.match(js, /page = "projects";\n    setHead\(listHeading\(state\)\);/);
 });

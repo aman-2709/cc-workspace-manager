@@ -742,6 +742,13 @@ function routeHash(route) {
   return `#/${route.page}${route.page === "projects" && route.live ? `?live=${route.live}` : ""}`;
 }
 
+// The Projects page's heading (round 4): the name of the sidebar item it shows — "Waiting for me", "Open sessions",
+// "Uncommitted", "Missing" — or "Projects".
+const LIST_HEADINGS = { waiting: "Waiting for me", open: "Open sessions", uncommitted: "Uncommitted", missing: "Missing" };
+function listHeading(q) {
+  return LIST_HEADINGS[currentNav("projects", q)] || "Projects";
+}
+
 // The sidebar item that names where the user is: a page, or on Projects the one filter a sidebar
 // item applies (Waiting for me, Uncommitted, Missing) when nothing else narrows the list.
 function currentNav(page, q) {
@@ -990,17 +997,41 @@ function attentionSince(live) {
   return (live.sessions || 1) === 1 && typeof live.since === "number" ? live.since : null;
 }
 
-// A Waiting for me row's label: that state with its time, and how many of the open sessions are in it —
-// "Waiting for input · 1 of 2 open", "Needs approval · 4 min · 2 open" (all of them), or none with one.
-function attentionLabel(live, now) {
-  const st = attentionState(live);
-  if (!st) return null;
+// A label for one of a project's states (`st`, which may not be its most urgent): that state with its time, and how
+// many of the open sessions are in it — "Waiting for input · 1 of 2 open", "Needs approval · 4 min · 2 open" (all of
+// them), or none with one.
+function focusLabel(live, st, now) {
   const since = TIMED_SINCE[st];
   const base = since ? timedLabel(st, live[since], now) : LIVE_LABEL[st];
   const n = live.sessions || 1;
   const k = live[st] || 1;
   if (n <= 1) return base;
   return k >= n ? `${base} · ${n} open` : `${base} · ${k} of ${n} open`;
+}
+
+// A Waiting for me row's label: the state it waits for you in (`focusLabel`), or null when none waits.
+function attentionLabel(live, now) {
+  const st = attentionState(live);
+  return st ? focusLabel(live, st, now) : null;
+}
+
+// The state a row leads with under a live filter (round 4: a filtered view explains the match): under "Waiting for
+// me" the state it waits for you in, under "Working" working (or a background task) — whatever the project's most
+// urgent state is; null otherwise (the row shows the project's own state).
+function filterFocus(live, filter) {
+  if (!live) return null;
+  if (filter === "waiting") return attentionState(live);
+  if (filter === "working") return live.working > 0 ? "working" : live.working_background > 0 ? "working_background" : null;
+  return null;
+}
+
+// The other open sessions' states, as the secondary line of a focused row: "also 1 working", "also 1 needs approval,
+// 1 waiting for input"; null when every open session is in the focused state.
+function otherStates(live, focus) {
+  if (!live || !focus) return null;
+  const parts = Object.keys(LIVE_LABEL).filter((k) => k !== focus && live[k] > 0)
+    .map((k) => (k === "unknown" ? `${live[k]} open, state unknown` : `${live[k]} ${LIVE_WORDS[k]}`));
+  return parts.length ? `also ${parts.join(", ")}` : null;
 }
 
 // "since 16:00" on a Waiting for me row (restored after real use, 2026-12-04), or null when not known.
@@ -1285,7 +1316,7 @@ if (typeof module !== "undefined") {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
-    copyResumeBlocked, copyResumeShown, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
+    copyResumeBlocked, copyResumeShown, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, focusLabel, filterFocus, otherStates, listHeading, LIST_HEADINGS, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
     KEYS, shortcutFor, paletteItems, paletteMatch, THEMES,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
@@ -2216,14 +2247,14 @@ function startApp() {
   // The activity indicator of a project or a session: a decorative dot, a text label, and the
   // details in the tooltip and (for screen readers) after the label. Nothing without an open
   // session to show.
-  // `focus`: show this state of the project rather than its most urgent one, with attentionLabel's "k of n
-  // open" (a Waiting for me row: one Working and one Waiting session wait for you). The tooltip still gives
-  // every session's state.
+  // `focus`: show this state of the project rather than its most urgent one, with focusLabel's "k of n open" (a
+  // Waiting for me row: one Working and one Waiting session wait for you). The tooltip still gives every session's
+  // state.
   function liveEl(live, focus = null) {
     const stale = link === "lost" && typeof liveAsOf === "number";
     const d = liveDescriptor(focus ? { ...live, state: focus } : live, now(), stale ? liveAsOf : null);
     if (!d) return null;
-    if (focus) d.label = stale ? `${attentionLabel(live, liveAsOf)} · as of ${clockHM(liveAsOf)}` : attentionLabel(live, now());
+    if (focus) d.label = stale ? `${focusLabel(live, focus, liveAsOf)} · as of ${clockHM(liveAsOf)}` : focusLabel(live, focus, now());
     // The whole state in the shared tooltip (hover; keyboard focus while the label is cut short) and,
     // after the label, for screen readers.
     const el = h("span", { class: d.cls, "data-tip": d.title, "data-fit": "" },
@@ -2278,7 +2309,10 @@ function startApp() {
   // session is open — with the state tags and ⋯. The grid gives every card in a row the same height (§9).
   function card(p) {
     const git = p.git;
-    const live = liveEl(p.live);
+    // Under a live filter the card leads with the state that matched, the other sessions' states after it (round 4).
+    const focus = filterFocus(p.live, state.live);
+    const live = liveEl(p.live, focus);
+    const more = otherStates(p.live, focus);
     const s = cardSessionLines(p.sessions, now());
     // The same controls in the same places on every card (stop 4 review): Details — filled only while a session waits
     // for the user (needs approval, an answer or input; round 3), outlined for Working and the rest — then Copy
@@ -2289,7 +2323,7 @@ function startApp() {
       h("div", { class: "head" },
         nameText("", p.name, "h3"),
         ...activityBadge(p, "small muted activity", "c", lastActivityCell(p.activity, p.sessions, now()).text)),
-      live ? h("p", { class: "line live-line" }, live) : null,
+      live ? h("p", { class: "line live-line" }, live, more ? h("span", { class: "live-more faint", text: ` · ${more}` }) : null) : null,
       pathEl(p),
       h("div", { class: "body" },
         gitAlt(h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, "data-tip": gitCell(git, true).tip }),
@@ -2337,7 +2371,13 @@ function startApp() {
     name: (p) => h("td", { class: "c-name" }, h("div", { class: "nm" },
       h("span", { class: "nm-1" }, nameText("nm-text", p.name), ...stateTags(p).map((t) => h("span", { class: "tag", text: t }))),
       pathEl(p, "span", "nm-2 path"))),
-    live: (p) => h("td", { class: "c-live" }, liveEl(p.live) || h("span", { class: "faint", "aria-label": "No open session", text: "—" })),
+    // Under a live filter: the state that matched, the other sessions' states on a second line (round 4).
+    live: (p) => {
+      const focus = filterFocus(p.live, state.live);
+      const more = otherStates(p.live, focus);
+      return h("td", { class: "c-live" }, liveEl(p.live, focus) || h("span", { class: "faint", "aria-label": "No open session", text: "—" }),
+        more ? h("span", { class: "live-more faint", text: more }) : null);
+    },
     when: (p) => {
       const c = lastActivityCell(p.activity, p.sessions, now());
       return h("td", { class: "c-when" }, h("span", { class: "when has-tip", tabindex: "0", "data-tip": c.tip },
@@ -2537,7 +2577,17 @@ function startApp() {
         if (c.key === "live") navigate({ page: "projects", live: "" }); else { syncToolbar(); reload(); }
       } })) })));
     t.clear.hidden = chips.length === 0 && state.activity === "all";
+    syncHeading();
     syncCount();
+  }
+
+  // The heading names what the list shows (round 4): "Waiting for me", "Open sessions", "Uncommitted", "Missing" or
+  // "Projects".
+  function syncHeading() {
+    if (page !== "projects") return;
+    const title = listHeading(state);
+    const h1 = headEl.querySelector("h1");
+    if (!h1 || h1.textContent !== title) setHead(title);
   }
 
   // "25 projects · live sessions first", and while a new order waits, "Order updated · Apply" (§23.6).
@@ -3052,6 +3102,7 @@ function startApp() {
     const focus = attentionState(p.live);
     const urgent = URGENT.has(focus);
     const title = waitingTitle(p, focus);
+    const what = [sinceText(p.live), otherStates(p.live, focus)].filter(Boolean).join(" · "); // "since 16:00 · also 1 working"
     // Three columns shared by every row (a subgrid): the name over the title, which takes the free width; the state
     // over "since"; the actions. State, time and actions sit together, never spread across the row.
     return h("div", { class: `attn-row ${urgent ? "urgent" : "waiting"}` },
@@ -3059,7 +3110,7 @@ function startApp() {
         // The title only when the latest recorded session is the open one in this state (B2), as a quotation.
         title ? h("span", { class: "cell-text session-title small", "data-fit": "", "data-tip": `${SESSION_TITLE_LABEL}: ${quotedTitle(title)}`, text: quotedTitle(title) }) : null),
       h("span", { class: "attn-state" }, liveEl(p.live, focus),
-        sinceText(p.live) ? h("span", { class: "what faint", text: sinceText(p.live) }) : null),
+        what ? h("span", { class: "what faint", text: what }) : null),
       h("span", { class: "acts" },
         actionButton("details", p, { class: "btn primary", "aria-label": `Details of ${p.name}`, text: "Details" }), // every row here waits for you
         copyResumeControl(p)));
@@ -3768,7 +3819,7 @@ function startApp() {
 
   function showProjects() {
     page = "projects";
-    setHead("Projects");
+    setHead(listHeading(state));
     ui = null;
     renderContent();
     updateSide();

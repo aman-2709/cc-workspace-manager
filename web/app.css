@@ -228,6 +228,9 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .live-line .live, td > .live, .attn-row .live { max-width: 100%; min-width: 0; }
 .live-line .live-label, td > .live .live-label, .attn-row .live-label { min-width: 0; white-space: normal; }
 .pt td.c-live { white-space: normal; line-height: 1.3; }
+/* Under a live filter, the other sessions' states after the one that matched (round 4): a second line in the table. */
+.live-more { font-size: var(--t-xs); }
+.pt td.c-live .live-more { display: block; }
 /* Paths lose their *beginning* when too long, at a "/" ("…/deep/project"): app.js fits the text
    to the width (monospace makes characters countable); the full path is in the tooltip. */
 .path { font-family: var(--mono); font-size: var(--t-sm); color: var(--muted); }
