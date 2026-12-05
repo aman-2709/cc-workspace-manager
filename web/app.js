@@ -2366,9 +2366,11 @@ function startApp() {
 
 
   // A card (§23.4, the secondary view): no nested boxes, no section labels. The head (name, last
-  // activity), the live line under the name, the path, the Git line (the latest commit's subject only in its
-  // tooltip and the panel: polish round, 2026-12-04), the session line, then the footer — Details first while a
-  // session is open — with the state tags and ⋯. The grid gives every card in a row the same height (§9).
+  // activity), the live line under the name, the session lines (round 4: the session context before the
+  // repository's), then under a rule the Git line (the latest commit's subject only in its tooltip and the panel:
+  // polish round, 2026-12-04) and the path, then the footer — Details first while a session is open — with the
+  // state tags and ⋯. The grid gives every card in a row the same height (§9). The card whose details are open is
+  // selected (round 4), like the table's row.
   function card(p) {
     const git = p.git;
     // Under a live filter the card leads with the state that matched, the other sessions' states after it (round 4).
@@ -2381,20 +2383,22 @@ function startApp() {
     // resume (`copyResumeControl`), the tags and ⋯.
     const details = actionButton("details", p, { class: `btn${attentionState(p.live) ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" });
     const copy = copyResumeControl(p, false, waitingFocus(p));
-    return h("li", { class: `card${p.missing_since ? " missing" : ""}` },
+    const selected = selectedId === p.id;
+    return h("li", { class: `card${p.missing_since ? " missing" : ""}${selected ? " selected" : ""}`, "aria-current": selected ? "true" : null },
       h("div", { class: "head" },
         nameText("", p.name, "h3"),
         ...activityBadge(p, "small muted activity", "c", lastActivityCell(p.activity, p.sessions, now()).text)),
       live ? h("p", { class: "line live-line" }, live, more ? h("span", { class: "live-more faint", text: ` · ${more}` }) : null) : null,
-      pathEl(p),
-      h("div", { class: "body" },
-        gitAlt(h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, "data-tip": gitCell(git, true).tip }),
-          gitLineNodes(git, false), gitLineNodes(git, true)),
+      h("div", { class: "sess" },
         // The title on a line of its own (it may end in "…"; its tooltip has it whole), then "11 min ago · 14
         // sessions", which is never cut ("recorded" is in the tooltip; stop 4 review).
         s.title ? titledLine("p", "line", `${sessionSummary(p.sessions, now())}\n${RECORDED_TIP}`, s.title, null) : null,
         h("p", { class: "line muted", "data-tip": s.count ? RECORDED_TIP : null,
           text: s.count ? `${s.first} · ${plural(p.sessions.count, "session")}` : s.first })),
+      h("div", { class: "body" },
+        gitAlt(h("p", { class: `line${git && git.dirty ? " dirty" : ""}`, "data-tip": gitCell(git, true).tip }),
+          gitLineNodes(git, false), gitLineNodes(git, true)),
+        pathEl(p)),
       h("div", { class: "foot" }, details, copy, h("span", { class: "spacer" }), stateTagsEl(p), ...moreMenu(p, "c")));
   }
 

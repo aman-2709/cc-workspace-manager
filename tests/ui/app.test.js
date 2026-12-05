@@ -2043,3 +2043,15 @@ test("the table says what its columns and groups hold: Live session, No open ses
   // so Tab still reaches them.
   assert.match(polishCss(), /^\.pt tr:not\(:hover\):not\(:focus-within\):not\(\[aria-selected="true"\]\) \.reveal \{ clip-path: inset\(50%\); \}/m);
 });
+
+test("cards: the session context above Git and the path; the card in the panel is selected (round 4)", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  const card = js.slice(js.indexOf("  function card(p) {"), js.indexOf("// ---- the Projects table (§23.4)"));
+  const at = (re) => { const m = re.exec(card); assert.ok(m, String(re)); return m.index; };
+  const live = at(/class: "line live-line"/), sess = at(/h\("div", \{ class: "sess" \}/), git = at(/gitAlt\(h\("p"/), where = at(/pathEl\(p\)\),/);
+  assert.ok(live < sess && sess < git && git < where, "live, sessions, then Git and the path");
+  assert.match(card, /const selected = selectedId === p\.id;/);
+  assert.match(card, /"aria-current": selected \? "true" : null/, "said to screen readers too");
+  assert.match(polishCss(), /^\.card\.selected, \.card\.selected:hover \{ background: var\(--sel\); border-color: var\(--accent\); box-shadow: inset 3px 0 0 var\(--accent\); \}/m,
+    "the table's selected row: the tint and the accent edge");
+});

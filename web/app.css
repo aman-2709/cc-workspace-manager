@@ -242,11 +242,14 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); grid-auto-rows: 1fr; }
 .card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: var(--s4); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); }
 .card:hover { border-color: var(--line-strong); }
+/* The card whose details are open (round 4): the table's selected row — the selection tint and the accent edge. */
+.card.selected, .card.selected:hover { background: var(--sel); border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 /* Missing: a dashed border and the "Missing" tag. Not dimmed: an opacity would take its text below 4.5:1. */
 .card.missing { border-style: dashed; }
 .card .head { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
 .card h3 { flex: 1; min-width: 0; margin: 0; font-size: var(--t-md); font-weight: 600; }
 .card .path { font-size: var(--t-xs); }
+.card .sess { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; font-size: var(--t-sm); }
 .card .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; margin-top: var(--s1); padding-top: var(--s2); border-top: 1px solid var(--line); font-size: var(--t-sm); }
 .card .foot { margin-top: auto; padding-top: var(--s2); display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .card .foot .tags { min-width: 0; overflow: hidden; }
