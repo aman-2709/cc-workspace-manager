@@ -2547,20 +2547,24 @@ function startApp() {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => { state = { ...state, q: search.value, page: 0 }; reload(); }, SEARCH_DEBOUNCE_MS);
     });
-    // Beside the details panel the search box is an icon that expands over the toolbar row when focused
-    // (a click, Tab, or "/"), so it stays usable without moving anything (stop 4 review).
+    // Beside the details panel the search box stays a field you can type in (round 4; it was an icon that expanded
+    // over the row): the activity segment gives way first, as one Activity menu.
     const searchBox = h("label", { class: "search", for: "q" }, icon("search"), search, h("kbd", { class: "kbd slash", "aria-hidden": "true", text: "/" }));
-    search.addEventListener("focus", () => searchBox.classList.add("expanded"));
-    searchBox.addEventListener("focusout", (ev) => { if (!searchBox.contains(ev.relatedTarget)) searchBox.classList.remove("expanded"); });
-    const segment = h("div", { class: "seg", role: "group", "aria-label": "Activity" },
-      ...ACTIVITY_SEGMENT.map(([v, label]) => h("button", { type: "button", "data-activity": v, "aria-pressed": "false",
-        onclick: () => {
-          const live = state.live;
-          state = withActivity(state, v);
-          if (state.live !== live) { navigate({ page: "projects", live: state.live }); return; } // the route shows it
-          syncToolbar(); reload();
-        } },
+    const chooseActivity = (v) => {
+      const live = state.live;
+      state = withActivity(state, v);
+      if (state.live !== live) { navigate({ page: "projects", live: state.live }); return; } // the route shows it
+      syncToolbar(); reload();
+    };
+    const segment = h("div", { class: "seg seg-activity", role: "group", "aria-label": "Activity" },
+      ...ACTIVITY_SEGMENT.map(([v, label]) => h("button", { type: "button", "data-activity": v, "aria-pressed": "false", onclick: () => chooseActivity(v) },
+        h("span", { text: label }), h("span", { class: "n" }))));
+    const activityMenu = h("div", { id: "activity-menu", class: "menu", role: "menu", popover: "auto", "aria-label": "Activity" },
+      ...ACTIVITY_SEGMENT.map(([v, label]) => h("button", { type: "button", role: "menuitemradio", tabindex: "-1", class: "menu-item act-item",
+        "data-activity": v, "aria-checked": "false", onclick: () => { activityMenu.hidePopover(); chooseActivity(v); } },
       h("span", { text: label }), h("span", { class: "n" }))));
+    const activityBtn = menuButton("activity", h("span", {}, "Activity", h("span", { class: "act-name" })), activityMenu);
+    activityBtn.classList.add("act-menu");
 
     // Filters: checkboxes that stay open for more than one choice; the live filters (one at a time,
     // part of the route) only while live states are available.
@@ -2584,7 +2588,7 @@ function startApp() {
       } }, icon(glyph), h("span", { class: "sr-only", text: label }));
     const bar = h("div", { class: "tb", role: "search" },
       h("span", { class: "search-wrap" }, searchBox),
-      segment,
+      segment, activityBtn, activityMenu,
       menuButton("filters", "Filters", filtersMenu), filtersMenu,
       h("span", { class: "sort-group" }, menuButton("sort", h("span", {}, "Sort", h("span", { class: "sort-name" })), sortMenu), order), sortMenu,
       h("span", { class: "spacer" }),
@@ -2594,7 +2598,7 @@ function startApp() {
     const clear = h("button", { type: "button", class: "link small", text: "Clear filters",
       onclick: () => { state = clearFilters(state); navigate({ page: "projects", live: "" }); syncToolbar(); reload(); } });
     const meta = h("div", { class: "meta" }, count, chips, clear);
-    return { bar, meta, count, chips, clear, search, searchBox, segment, filtersMenu, sortMenu, order };
+    return { bar, meta, count, chips, clear, search, searchBox, segment, activityBtn, activityMenu, filtersMenu, sortMenu, order };
   }
 
   // Scan now (the sidebar's status block): one request, then the button rests for 2 s.
@@ -2608,11 +2612,16 @@ function startApp() {
   function syncToolbar() {
     if (!ui) return;
     const t = ui.tools;
-    for (const b of t.segment.querySelectorAll("[data-activity]")) {
+    const pressed = segmentPressed(state);
+    for (const b of [...t.segment.querySelectorAll("[data-activity]"), ...t.activityMenu.querySelectorAll("[data-activity]")]) {
       const [, , key] = ACTIVITY_SEGMENT.find(([v]) => v === b.dataset.activity);
-      b.setAttribute("aria-pressed", segmentPressed(state) === b.dataset.activity ? "true" : "false");
+      b.setAttribute(b.getAttribute("role") === "menuitemradio" ? "aria-checked" : "aria-pressed", pressed === b.dataset.activity ? "true" : "false");
       b.querySelector(".n").textContent = stats && typeof stats[key] === "number" ? String(stats[key]) : "";
     }
+    // The Activity menu (beside the panel) names the activity shown; none under a sidebar item's filter.
+    const act = ACTIVITY_SEGMENT.find(([v]) => v === pressed);
+    t.activityBtn.querySelector(".act-name").textContent = act ? `: ${act[1]}` : "";
+    t.activityBtn.setAttribute("aria-label", act ? `Activity: ${act[1]}` : "Activity");
     for (const b of t.filtersMenu.querySelectorAll("[data-filter]")) b.setAttribute("aria-checked", filterOn(state, b.dataset.filter) ? "true" : "false");
     const live = liveAvailable();
     for (const el of t.filtersMenu.querySelectorAll("[data-live-only]")) el.hidden = !live && !state.live;
@@ -2633,9 +2642,6 @@ function startApp() {
     t.order.dataset.tip = `${words} (click to reverse)`;
     for (const b of t.bar.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", b.dataset.view === state.view ? "true" : "false");
     t.bar.querySelector(".slash").hidden = !prefs.shortcuts;
-    const q = (state.q || "").trim();
-    t.searchBox.classList.toggle("has-q", Boolean(q)); // shown while it is an icon beside the panel
-    if (q) t.searchBox.dataset.tip = `Search: ${q}`; else delete t.searchBox.dataset.tip;
     t.search.setAttribute("aria-keyshortcuts", prefs.shortcuts ? "/" : "");
     const chips = filterChips(state);
     reconcile(t.chips, chips.map((c) => ({ key: c.key, build: () => h("li", { class: "fchip" }, c.label,
@@ -3465,23 +3471,25 @@ function startApp() {
   function panelView() {
     const close = h("button", { type: "button", class: "icon-btn close", "aria-label": "Close details", "data-tip": "Close (Esc)", text: "×",
       onclick: () => closePanel() });
-    // The same header in every state (keyed), so the focused heading survives the data arriving.
-    const head = (name, path) => h("header", { class: "panel-h", "data-key": "head" },
+    // The same header in every state (keyed), so the focused heading survives the data arriving. It sticks to the
+    // panel's top while the panel scrolls (round 4): the name and Close stay in view. The path, which can wrap over
+    // several lines, scrolls with the content, beside Copy path.
+    const head = (name) => h("header", { class: "panel-h", "data-key": "head" },
       h("div", { class: "panel-title", "data-key": "title" },
-        h("h2", { id: "panel-title", tabindex: "-1", "data-key": "name", text: name || "" }),
-        path ? h("p", { class: "path full-path", "data-key": "path" }, h("bdi", { text: path })) : null),
+        h("h2", { id: "panel-title", tabindex: "-1", "data-key": "name", text: name || "" })),
       h("span", { "data-key": "close" }, close));
     if (!panel.d) {
       const msg = panel.error ? h("p", { role: "alert", "data-key": "msg", text: `Could not load the details: ${panel.error}` })
         : h("p", { class: "muted", role: "status", "data-key": "msg", text: "Loading…" });
-      return h("div", { class: "panel-in" }, head(panel.name, null), msg);
+      return h("div", { class: "panel-in" }, head(panel.name), msg);
     }
     const { d, s } = panel;
     const latest = s.items[0];
     const resumed = latest && latest.resume ? s.items.find((x) => x.id === latest.resume.session_id) || null : null;
     return h("div", { class: "panel-in" },
-      head(d.name, d.path),
-      d.path ? h("div", { class: "btns", "data-key": "copy-path" }, h("button", { type: "button", class: "btn", onclick: (ev) => copyPath(ev.currentTarget, d.path) }, icon("copy"), "Copy path")) : null,
+      head(d.name),
+      d.path ? h("div", { class: "where", "data-key": "where" }, h("p", { class: "path full-path" }, h("bdi", { text: d.path })),
+        h("div", { class: "btns" }, h("button", { type: "button", class: "btn", onclick: (ev) => copyPath(ev.currentTarget, d.path) }, icon("copy"), "Copy path"))) : null,
       d.missing_since ? h("div", { class: "banner", "data-key": "missing" },
         h("p", { text: `This project's folder was not found (missing since ${when(d.missing_since)}).` }),
         h("p", { class: "small" }, "Forget it to remove it from ccwm (nothing on disk is touched): ", forgetButton(d))) : null,

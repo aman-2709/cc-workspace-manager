@@ -2055,3 +2055,21 @@ test("cards: the session context above Git and the path; the card in the panel i
   assert.match(polishCss(), /^\.card\.selected, \.card\.selected:hover \{ background: var\(--sel\); border-color: var\(--accent\); box-shadow: inset 3px 0 0 var\(--accent\); \}/m,
     "the table's selected row: the tint and the accent edge");
 });
+
+test("the panel's header stays in view while it scrolls; beside the panel the search stays a field and the activity segment becomes a menu (round 4)", () => {
+  const css = polishCss();
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(css, /^\.panel-h \{ position: sticky; top: 0; z-index: 2;[^}]*background: var\(--panel\); \}/m, "sticky and opaque");
+  assert.match(css, /^\.panel \{[^}]*overflow-y: auto; scroll-padding-top: 4\.5rem;/m, "focus is never hidden under it (WCAG 2.4.11)");
+  assert.match(js, /const head = \(name\) => h\("header", \{ class: "panel-h", "data-key": "head" \},\n\s*h\("div", \{ class: "panel-title", "data-key": "title" \},\n\s*h\("h2"[^\n]*\)\),\n\s*h\("span", \{ "data-key": "close" \}, close\)\);/,
+    "the header holds the name and Close only (the path scrolls, beside Copy path)");
+  // The toolbar beside the panel.
+  const block = css.match(/@media \(min-width: 1200px\) \{\n  \.app\.panel-open \.seg-activity[\s\S]*?\n\}/)[0];
+  assert.match(block, /\.app\.panel-open \.seg-activity \{ display: none; \}/);
+  assert.match(block, /\.app\.panel-open \.act-menu \{ display: inline-flex; \}/);
+  assert.match(block, /\.app\.panel-open \.search-wrap \{ min-width: 9rem; \}/, "the search keeps a usable width");
+  assert.doesNotMatch(css + js, /\.expanded|"expanded"|has-q/, "no icon that expands over the row any more");
+  assert.match(css, /^\.act-menu \{ display: none; \}/m, "the menu only beside the panel");
+  assert.match(js, /const activityBtn = menuButton\("activity", /, "a menu button with the shared keyboard model");
+  assert.match(js, /onclick: \(\) => \{ activityMenu\.hidePopover\(\); chooseActivity\(v\); \}/, "the same action as the segment");
+});

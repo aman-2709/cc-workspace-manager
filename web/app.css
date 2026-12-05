@@ -203,16 +203,16 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .fchip { display: inline-flex; align-items: center; gap: 2px; min-height: 24px; padding: 0 0 0 9px; border-radius: var(--r-pill); background: var(--sel); color: var(--fg); font-size: var(--t-xs); font-weight: 550; }
 .fchip button { border: none; background: none; padding: 0 8px; min-height: 24px; color: var(--muted); }
 /* With the details panel beside the list (1,200 px and up) the toolbar stays on one line, so opening the panel
-   never moves the list (stop 3 review): the activity counts go (the sidebar and the Overview keep them), search
-   shrinks first, and below 1,280 px the Sort button shows "Sort" alone (its name and tooltip keep the sort). */
+   never moves the list (stop 3 review). Round 4: the search stays a field you can type in; the activity segment
+   gives way first, as one Activity menu (its counts in the menu), and below 1,280 px the Sort button shows "Sort"
+   alone (its name and tooltip keep the sort). */
+.act-menu { display: none; }
+.menu .menu-item.act-item { display: flex; gap: var(--s4); justify-content: space-between; }
+.act-item .n { color: var(--muted); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
 @media (min-width: 1200px) {
-  .app.panel-open .seg .n { display: none; }
-  .app.panel-open .search-wrap { flex: none; width: 32px; min-width: 32px; }
-  .app.panel-open .search:not(.expanded) { justify-content: center; padding: 0; cursor: text; }
-  .app.panel-open .search:not(.expanded) input, .app.panel-open .search:not(.expanded) .kbd {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* still focusable */
-  .app.panel-open .search.has-q:not(.expanded) { color: var(--accent); border-color: var(--accent); }
-  .app.panel-open .search.expanded { position: absolute; inset: 0 0 auto 0; z-index: 4; box-shadow: var(--shadow); }
+  .app.panel-open .seg-activity { display: none; }
+  .app.panel-open .act-menu { display: inline-flex; }
+  .app.panel-open .search-wrap { min-width: 9rem; }
 }
 @media (min-width: 1200px) and (max-width: 1279px) {
   .app.panel-open .sort-name { display: none; }
@@ -455,7 +455,7 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .app { --panel-w: 384px; }
 .app.panel-open { grid-template-columns: var(--side-w, 216px) minmax(0, 1fr) var(--panel-w); }
 .app.rail.panel-open { grid-template-columns: 56px minmax(0, 1fr) var(--panel-w); }
-.panel { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-left: 1px solid var(--line); background: var(--panel); }
+.panel { position: sticky; top: 0; height: 100vh; overflow-y: auto; scroll-padding-top: 4.5rem; /* focus never under its sticky header */ border-left: 1px solid var(--line); background: var(--panel); }
 @media (max-width: 1199px) {
   .app.panel-open, .app.rail.panel-open { grid-template-columns: 56px minmax(0, 1fr); }
   .panel { position: fixed; top: 0; right: 0; z-index: 5; width: min(var(--panel-w), 85vw); box-shadow: var(--shadow); }
@@ -476,12 +476,16 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 .panel-in { display: grid; align-content: start; gap: var(--s5); padding: var(--s4) var(--s5) var(--s6); }
 .panel-in > *, .psec > * { min-width: 0; }
-.panel-h { display: flex; align-items: flex-start; gap: var(--s2); }
+/* The header sticks to the panel's top while it scrolls (round 4): it covers main's padding above it and the content
+   scrolling under it (opaque), its own padding standing in for the panel's. */
+.panel-h { position: sticky; top: 0; z-index: 2; display: flex; align-items: flex-start; gap: var(--s2);
+  margin: calc(-1 * var(--s4)) calc(-1 * var(--s5)) 0; padding: var(--s4) var(--s5) var(--s2); background: var(--panel); }
+.panel-in > .where { display: grid; gap: var(--s2); margin-top: calc(var(--s1) - var(--s5)); } /* the path just under the name */
 .panel-title { flex: 1; min-width: 0; }
 .panel-h h2 { margin: 0; font-size: var(--t-lg); font-weight: 650; overflow-wrap: anywhere; }
 .panel-h h2:focus { outline: none; }
 .panel-h h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.panel .full-path { margin: 2px 0 0; font-size: var(--t-xs); overflow-wrap: anywhere; }
+.panel .full-path { margin: 0; font-size: var(--t-xs); overflow-wrap: anywhere; }
 .panel .close { font-size: var(--t-lg); line-height: 1; }
 /* Section headings in the text colour, a step above the body; "Right now" and "Resume" lead as raised blocks, the
    other sections follow under a rule (polish round, 2026-12-04). */
