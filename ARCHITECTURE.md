@@ -2927,8 +2927,9 @@ New commits, one per item; no backend, API or security change.
   (Settings) `margin-top: auto`, so Settings and `.svc` sit at the foot; `.svc` one `--raised` card at `--t-xs`, no
   card on the rail. With 272 px a 1,200 px window left the toolbar 880 px and its row wrapped: `.tb-wrap` (a size
   container around `.tb`) folds the activity segment into the Activity menu below 1,024 px of toolbar (`04f8190`; the
-  first cut at 940 px left search about 70 px of text at 1,280 px). The Overview's `@container (min-width: 1336px)`
-  is unchanged: now a 1,656 px window with the default sidebar.
+  first cut at 940 px left search about 70 px of text at 1,280 px). The Overview's container query is lowered from
+  1,336 to `@container (min-width: 1280px)`, so it still starts at a 1,600 px window with the default sidebar (the
+  maintainer, 2026-12-05; e2e `fit-1280` checks two columns at 1,600 px and one at 1,599).
 - **Theme switch** (`eaa8651`): `headTools.theme` is a `button.btn.quiet.switch` with `role="switch"` and
   `aria-checked`, its name its label "Dark"; `themeSwitchOn(theme, systemDark)` sets `aria-checked`,
   `themeAfterFlip(on)` the explicit choice a click stores (`setTheme`); `darkQuery`
@@ -2944,4 +2945,6 @@ New commits, one per item; no backend, API or security change.
   label or Git count cut, one toolbar line. At 1,280 px with the panel open (the rail) the columns are as before
   (Project 198, Live session 246, Last activity 136, Git 210 px); with it closed Project (212 → 171) and Git (189 →
   174) gave way, Live session (252) and Latest session (145) did not. One `scale-500` run under the full suite's
-  load measured a 201 ms long task (limit 200); three reruns measured 126–136 ms.
+  load measured a 201 ms long task (limit 200); three reruns measured 126–136 ms. Since then `scale-100` and
+  `scale-500` apply three live patches and judge the **median** of their longest tasks against the unchanged 200 ms
+  limit (the maintainer, 2026-12-05; measured 114 and 129 ms).
