@@ -1314,8 +1314,8 @@ test("group rows: only while the list leads with its open sessions, counts over 
   const N = (id) => ({ id, live: null });
   const all = [L("a"), L("b"), N("c"), N("d"), N("e")];
   const shape = (rows) => rows.map((r) => r.group ? `[${r.label}]` : r.project.id).join(" ");
-  assert.strictEqual(shape(withGroups(all, all, true)), "[Open sessions · 2] a b [Everything else · 3] c d e");
-  assert.strictEqual(shape(withGroups(all.slice(3), all, true)), "[Everything else · 3] d e", "a later page");
+  assert.strictEqual(shape(withGroups(all, all, true)), "[Open sessions · 2] a b [No open session · 3] c d e");
+  assert.strictEqual(shape(withGroups(all.slice(3), all, true)), "[No open session · 3] d e", "a later page");
   assert.strictEqual(shape(withGroups(all, all, false)), "a b c d e", "setting off");
   const mixed = [N("c"), L("a"), N("d")];
   assert.strictEqual(shape(withGroups(mixed, mixed, true)), "c a d", "not led by open sessions: no groups");
@@ -2033,4 +2033,13 @@ test("the palette: a heading per kind instead of the kind on every row; the acti
   assert.match(polishCss(), /^\.pal-opt\[aria-selected="true"\], \.pal-opt\[aria-selected="true"\] \.path \{ background: var\(--accent\); color: var\(--accent-fg\); \}/m);
   assert.match(js, /if \(!back\) return; \/\/ a choice moves focus where it acts/);
   assert.match(js, /if \(again && again !== document\.body\) again\.focus\(\); else mainEl\.focus\(\);/, "Esc: focus back to the invoker, or its row");
+});
+
+test("the table says what its columns and groups hold: Live session, No open session; a focused row shows its actions (round 4)", () => {
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /live: \(\) => h\("th", \{ scope: "col", text: "Live session" \}\)/);
+  assert.doesNotMatch(js, /text: "Claude" \}|Everything else ·/, "the old labels are gone");
+  // Hover, focus (the row itself or a control in it) and selection show the actions; otherwise clipped, never hidden,
+  // so Tab still reaches them.
+  assert.match(polishCss(), /^\.pt tr:not\(:hover\):not\(:focus-within\):not\(\[aria-selected="true"\]\) \.reveal \{ clip-path: inset\(50%\); \}/m);
 });

@@ -1298,8 +1298,8 @@ function latestSessionCell(sessions, now) {
 }
 
 // The table's rows with the two group rows of "Show live sessions first" (§21.8): "Open sessions · N"
-// before the page's first project with an open session and "Everything else · N" before its first
-// other one, N over the whole list. Only while the list really leads with its open sessions.
+// before the page's first project with an open session and "No open session · N" (round 4; was "Everything
+// else") before its first other one, N over the whole list. Only while the list really leads with its open sessions.
 function withGroups(pageRows, allRows, liveFirst) {
   const open = allRows.filter((p) => p.live).length;
   const leads = allRows.every((p, i) => i === 0 || !p.live || allRows[i - 1].live);
@@ -1308,7 +1308,7 @@ function withGroups(pageRows, allRows, liveFirst) {
   let last = null;
   for (const p of pageRows) {
     const g = p.live ? "open" : "rest";
-    if (g !== last) out.push({ group: g, label: g === "open" ? `Open sessions · ${open}` : `Everything else · ${allRows.length - open}` });
+    if (g !== last) out.push({ group: g, label: g === "open" ? `Open sessions · ${open}` : `No open session · ${allRows.length - open}` });
     out.push({ project: p });
     last = g;
   }
@@ -2405,7 +2405,7 @@ function startApp() {
   // sessions first", whose `colspan` is the number of columns shown.
   const COLUMN_HEAD = {
     name: () => sortHeader("Project", "name"),
-    live: () => h("th", { scope: "col", text: "Claude" }),
+    live: () => h("th", { scope: "col", text: "Live session" }), // round 4: says what the column holds (was "Claude")
     when: () => sortHeader("Last activity", "activity"),
     git: () => h("th", { scope: "col", text: "Git" }),
     session: () => sortHeader("Latest session", "session"),
