@@ -1065,12 +1065,15 @@ function overviewSections(list, liveAvailable) {
 function latestIsOpen(p) {
   return Boolean(p && p.sessions && p.sessions.latest && p.sessions.latest.live);
 }
-// A Waiting for me row's title: the latest recorded session's, only when that session is open and, given the row's
-// state (`focus`), in that very state — so with two open sessions the title never names the one that is not
-// waiting (polish round, 2026-12-04).
+// Whether the latest recorded session is open and, given a row's state (`focus`), in that very state — the session
+// a Waiting for me row is about.
+function latestIn(p, focus = null) {
+  return latestIsOpen(p) && (!focus || p.sessions.latest.live.state === focus);
+}
+// A Waiting for me row's title: the latest recorded session's, only when that session is the row's (`latestIn`) —
+// so with two open sessions the title never names the one that is not waiting (polish round, 2026-12-04).
 function waitingTitle(p, focus = null) {
-  if (!latestIsOpen(p) || !p.sessions.latest.title) return null;
-  return focus && p.sessions.latest.live.state !== focus ? null : p.sessions.latest.title;
+  return latestIn(p, focus) && p.sessions.latest.title ? p.sessions.latest.title : null;
 }
 const SECOND_COPY = "This session is open in another terminal; resuming starts a second copy.";
 function secondCopyNote(p) {
@@ -1161,9 +1164,37 @@ function copyResumeBlocked(p, privacy) {
 
 // What a list shows for Copy resume (round 3): "copy"; "disabled" with the reason in privacy mode (the command
 // would hold the session's folder); "space" — nothing, its place kept — when there is no recorded session.
-function copyResumeShown(p, privacy) {
+// Round 4: a Waiting for me row (`focus`: the state it waits for you in) offers it only when the command resumes the
+// waiting session — the latest recorded one, open in that state; otherwise it would resume another session.
+function copyResumeShown(p, privacy, focus = null) {
   if (privacy) return "disabled";
-  return p && p.sessions && p.sessions.count ? "copy" : "space";
+  if (!(p && p.sessions && p.sessions.count)) return "space";
+  return focus && !latestIn(p, focus) ? "space" : "copy";
+}
+
+// Why a list's Copy resume copies nothing, for the keyboard's "c" (the button says it otherwise); null: it copies.
+function copyResumeWhyNot(p, privacy, focus = null) {
+  const shown = copyResumeShown(p, privacy, focus);
+  if (shown === "copy") return null;
+  if (shown === "disabled" || !(p && p.sessions && p.sessions.count)) return copyResumeBlocked(p, privacy);
+  return "The waiting session is not the latest recorded one: open Details";
+}
+
+// What a resume command resumes, in words (round 4: every Copy resume names its target). `latest`: the project's
+// latest recorded session (`sessions.latest`) or a session from the sessions listing.
+function resumeTargetText(latest) {
+  if (!latest) return null;
+  return latest.title ? `${quotedTitle(latest.title)} (the latest session)` : "the latest session (untitled)";
+}
+
+// Copy resume copies only the session its label named (round 4): the listing's latest session must still have the
+// title the list showed and, on a Waiting for me row, still be in the row's state. Otherwise a newer session was
+// recorded (or the state moved) since the list was drawn, and nothing is copied.
+function sameResumeTarget(p, item, focus = null) {
+  const latest = p && p.sessions && p.sessions.latest;
+  if (!latest || !item) return false;
+  if ((latest.title || null) !== (item.title || null)) return false;
+  return !focus || Boolean(item.live && item.live.state === focus);
 }
 
 // The open sessions of a project the panel's listing does not hold (stop 3 review): "1 more open session".
@@ -1316,7 +1347,7 @@ if (typeof module !== "undefined") {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
-    copyResumeBlocked, copyResumeShown, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, focusLabel, filterFocus, otherStates, listHeading, LIST_HEADINGS, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
+    copyResumeBlocked, copyResumeShown, copyResumeWhyNot, resumeTargetText, sameResumeTarget, latestIn, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, focusLabel, filterFocus, otherStates, listHeading, LIST_HEADINGS, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
     KEYS, shortcutFor, paletteItems, paletteMatch, THEMES,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
@@ -1885,6 +1916,8 @@ function startApp() {
   // ---- actions on a project (§23.6) -------------------------------------------------------------
   // Buttons carry `data-act` and the project's `data-id`; one delegated listener reads the project
   // from the store at click time, so an element kept across live updates never acts on stale data.
+  // Under the Waiting for me filter, the state a row waits for you in (Copy resume follows it, round 4); else null.
+  const waitingFocus = (p) => (state.live === "waiting" ? filterFocus(p.live, "waiting") : null);
   const actionButton = (act, p, attrs, ...children) => h("button", { type: "button", "data-act": act, "data-id": p.id, ...attrs }, ...children);
 
   // Copy resume as every list shows it (cards, the table, the Overview): enabled, with the second-copy note when
@@ -1892,60 +1925,70 @@ function startApp() {
   // `icon`: the table's icon button; else a button with an icon and a label.
   // Round 3: without a recorded session there is nothing to copy, so nothing shows — but the space stays, so every
   // card's and row's controls keep their places (a hidden, inert placeholder: no tab stop, nothing read).
-  function copyResumeControl(p, icon_ = false) {
-    const shown = copyResumeShown(p, priv());
+  // Round 4: its tooltip and accessible name say which session it resumes (the latest recorded one); `focus`, on a
+  // Waiting for me row, the state the row waits for you in (`copyResumeShown`; kept on the button for the copy).
+  function copyResumeControl(p, icon_ = false, focus = null) {
+    const shown = copyResumeShown(p, priv(), focus);
     const why = copyResumeBlocked(p, priv());
     const note = secondCopyNote(p);
+    const target = resumeTargetText(p.sessions && p.sessions.latest);
     const attrs = shown === "space" ? { "aria-disabled": "true", "aria-hidden": "true", tabindex: "-1", inert: true }
       : why ? { "aria-disabled": "true", "aria-label": `Copy resume: ${why}`, "data-tip": why }
-        : { "aria-label": `Copy the resume command of ${p.name}${note ? `. ${note}` : ""}`, "data-tip": note || "Copy the resume command" };
+        : { "aria-label": `Copy the resume command of ${p.name}: resumes ${target}${note ? `. ${note}` : ""}`,
+          "data-tip": `Copy resume: resumes ${target}${note ? `\n${note}` : ""}`, "data-focus": focus };
     const space = shown === "space" ? " placeholder" : "";
     return icon_ ? actionButton("copy-resume", p, { class: `icon-btn${space}`, ...attrs }, icon("copy"))
       : iconAction("copy-resume", p, `btn${space}`, "copy", "Copy resume", attrs);
   }
 
-  // Copy the latest session's resume command: "Copied", "No command" or "Open details to copy"
-  // (null when signed out). No prompt is read (B1).
-  async function copyResumeOf(p) {
+  // Copy the latest session's resume command: `{ said, detail, warn }` — "Copied" with the session it resumes and,
+  // when that session is open, the second-copy warning; or why not ("No command", "Not copied", "Open details to
+  // copy"); null when signed out. No prompt is read (B1). Round 4: only the session the list named is copied
+  // (`sameResumeTarget`); `focus` is the Waiting for me row's state.
+  async function copyResumeOf(p, focus = null) {
     // Whatever a button looks like (a click in the moment before a re-render), privacy mode copies nothing.
-    if (copyResumeBlocked(p, priv())) return copyResumeBlocked(p, priv());
+    if (copyResumeBlocked(p, priv())) return { said: copyResumeBlocked(p, priv()) };
     try {
       const s = await api(`/projects/${encodeURIComponent(p.id)}/sessions?limit=1`);
-      const cmd = s.items[0] && s.items[0].resume && s.items[0].resume.command;
-      if (!cmd) return "No command";
+      const item = s.items[0];
+      const cmd = item && item.resume && item.resume.command;
+      if (!cmd) return { said: "No command" };
+      if (!sameResumeTarget(p, item, focus)) {
+        scheduleRefetch(); // the list catches up; the next click copies what it then names
+        return { said: "Not copied", detail: "Its latest session changed since the list was drawn. Check the list, then copy again." };
+      }
       await navigator.clipboard.writeText(cmd);
-      return "Copied";
+      const via = item.resume.via_continuation ? " — continued in a later session, which the command resumes" : "";
+      return { said: "Copied", detail: `Copied: resumes ${resumeTargetText(item)}${via}`, warn: item.live ? SECOND_COPY : null };
     } catch (e) {
-      return e.message === "unauthenticated" ? null : "Open details to copy";
+      return e.message === "unauthenticated" ? null : { said: "Open details to copy" };
     }
   }
 
   async function copyResume(btn, p) {
-    const said = await copyResumeOf(p);
-    if (said) copyFeedback(btn, said);
+    const r = await copyResumeOf(p, btn.dataset.focus || null);
+    if (r) copyFeedback(btn, r);
   }
 
-  // "Copied" (or why not) for 2 s (§23.7): in a text button its text; in an icon button its tooltip.
-  // Both also in the status region.
-  function copyFeedback(btn, said) {
-    announce(said);
+  // "Copied" (or why not) for 2 s (§23.7): a text button's label, an icon button's tooltip. Round 4: beside the button,
+  // its tooltip names the session copied and, when that session is open, the second-copy warning (4 s then). All of
+  // it in the status region too.
+  function copyFeedback(btn, r) {
+    const tipText = [r.detail || r.said, r.warn].filter(Boolean).join("\n");
+    announce(tipText);
+    const ms = r.warn ? 4000 : 2000;
     const label = btn.querySelector(":scope > .btn-label"); // a button with an icon and a label
-    if (label) {
-      const text = label.textContent;
-      label.textContent = said;
-      setTimeout(() => { label.textContent = text; }, 2000);
-      return;
-    }
-    if (btn.classList.contains("icon-btn")) {
-      const tip = btn.dataset.tip;
-      btn.dataset.tip = said;
-      showTip(btn);
-      setTimeout(() => { btn.dataset.tip = tip; if (tipFor === btn) hideTip(0); }, 2000);
-      return;
-    }
-    const text = btn.textContent;
-    btn.textContent = said;
-    setTimeout(() => { btn.textContent = text; }, 2000);
+    const text = label ? label.textContent : null;
+    if (label) label.textContent = r.said;
+    const tip = btn.dataset.tip;
+    btn.dataset.tip = tipText;
+    showTip(btn);
+    tipEl.classList.toggle("warn", Boolean(r.warn));
+    setTimeout(() => {
+      if (label) label.textContent = text;
+      if (tip === undefined) delete btn.dataset.tip; else btn.dataset.tip = tip;
+      if (tipFor === btn) hideTip(0);
+    }, ms);
   }
 
   function detailsButton(p) {
@@ -1959,7 +2002,7 @@ function startApp() {
     const p = store.get(id) || (panelProject && panelProject.id === id ? panelProject : null);
     if (!p) return;
     switch (btn.dataset.act) {
-      case "copy-resume": copyResume(btn, p); break;
+      case "copy-resume": copyResume(btn, p); break; // its `data-focus`: a Waiting for me row's state
       case "details": openDetail(p, btn); break;
       case "hide":
       case "unhide": closeMenu(); setIgnored(p, btn.dataset.act === "hide"); break;
@@ -2131,6 +2174,7 @@ function startApp() {
   function showTip(el) {
     if (el.hasAttribute("data-tip-cut") && el.scrollWidth <= el.clientWidth + 1) return; // a name that fits: no tooltip
     clearTimeout(tipTimer);
+    tipEl.classList.remove("warn"); // copy feedback sets it after showing
     tipFor = el;
     tipEl.textContent = el.dataset.tip;
     placeUnder(tipEl, el, TIP_ROOM);
@@ -2318,7 +2362,7 @@ function startApp() {
     // for the user (needs approval, an answer or input; round 3), outlined for Working and the rest — then Copy
     // resume (`copyResumeControl`), the tags and ⋯.
     const details = actionButton("details", p, { class: `btn${attentionState(p.live) ? " primary" : ""}`, "aria-label": `Details of ${p.name}`, text: "Details" });
-    const copy = copyResumeControl(p);
+    const copy = copyResumeControl(p, false, waitingFocus(p));
     return h("li", { class: `card${p.missing_since ? " missing" : ""}` },
       h("div", { class: "head" },
         nameText("", p.name, "h3"),
@@ -2393,7 +2437,7 @@ function startApp() {
       const c = latestSessionCell(p.sessions, now());
       return h("td", { class: "c-sess" }, fitText(c.title ? "session-title" : "faint", c.text, c.tip));
     },
-    acts: (p) => h("td", { class: "c-acts" }, h("span", { class: "reveal" }, copyResumeControl(p, true), ...moreMenu(p, "t"))),
+    acts: (p) => h("td", { class: "c-acts" }, h("span", { class: "reveal" }, copyResumeControl(p, true, waitingFocus(p)), ...moreMenu(p, "t"))),
   };
 
 
@@ -2447,8 +2491,9 @@ function startApp() {
         case "Enter": ev.preventDefault(); openDetail(store.get(tr.dataset.key), tr); break;
         case "c": {
           const btn = tr.querySelector('[data-act="copy-resume"]');
-          const why = copyResumeBlocked(store.get(tr.dataset.key), priv());
-          if (btn && !why) copyResume(btn, store.get(tr.dataset.key)); else announce(why || "No command");
+          const p = store.get(tr.dataset.key);
+          const why = copyResumeWhyNot(p, priv(), waitingFocus(p));
+          if (btn && !why) copyResume(btn, p); else announce(why || "No command");
           break;
         }
         default: break;
@@ -3113,7 +3158,7 @@ function startApp() {
         what ? h("span", { class: "what faint", text: what }) : null),
       h("span", { class: "acts" },
         actionButton("details", p, { class: "btn primary", "aria-label": `Details of ${p.name}`, text: "Details" }), // every row here waits for you
-        copyResumeControl(p)));
+        copyResumeControl(p, false, focus))); // only when it resumes the waiting session (round 4)
   }
 
   function chip(p) {
@@ -3279,22 +3324,27 @@ function startApp() {
     setTimeout(() => { label.textContent = text; }, 2000);
   }
 
-  function copyRow(value, label) {
+  function copyRow(value, label, copyLabel = null) {
     const input = h("input", { type: "text", readonly: true, class: "command", "aria-label": label, value });
-    const copy = h("button", { type: "button", class: "copy-btn" }, icon("copy"), "Copy");
+    const copy = h("button", { type: "button", class: "copy-btn", "aria-label": copyLabel }, icon("copy"), "Copy");
     copy.addEventListener("click", () => copyText(input, copy));
     return h("div", { class: "copy-row" }, input, copy);
   }
 
   // The resume command, its warnings and notes, and the second-copy warning when the session it
-  // resumes is open.
-  function resumeSection(r, open) {
+  // resumes is open. Round 4: the session it resumes is named above it (`target`: that session from the listing,
+  // `latest` whether it is the latest recorded one), the warning right under the Copy button.
+  function resumeSection(r, open, target, latest) {
     if (!r) return null;
     const parts = [];
     if (r.command) {
-      parts.push(copyRow(r.command, "Resume command"));
-      parts.push(h("p", { class: "note", text: "ccwm shows this command for you to copy; it never runs it." }));
+      const what = target && target.title ? quotedTitle(target.title) : null;
+      const which = latest ? "the latest session" : "the session it was continued in";
+      parts.push(h("p", { class: "resume-target" }, "Resumes ",
+        what ? h("span", { class: "session-title", text: what }) : null, what ? ` · ${which}` : `${which}${target ? " (untitled)" : ""}`));
+      parts.push(copyRow(r.command, "Resume command", `Copy the resume command: resumes ${what ? `${what} (${which})` : which}`));
       if (open) parts.push(h("p", { class: "note warn", text: SECOND_COPY }));
+      parts.push(h("p", { class: "note", text: "ccwm shows this command for you to copy; it never runs it." }));
     } else if (priv()) {
       parts.push(h("p", { class: "muted", text: "Hidden in privacy mode." }));
     } else if (r.cwd) {
@@ -3414,7 +3464,8 @@ function startApp() {
         h("p", { text: `This project's folder was not found (missing since ${when(d.missing_since)}).` }),
         h("p", { class: "small" }, "Forget it to remove it from ccwm (nothing on disk is touched): ", forgetButton(d))) : null,
       rightNow(d, s),
-      latest ? resumeSection(latest.resume, Boolean((resumed && resumed.live) || (!resumed && latest.live))) : null,
+      latest ? resumeSection(latest.resume, Boolean((resumed && resumed.live) || (!resumed && latest.live)),
+        latest.resume.via_continuation ? resumed : latest, !latest.resume.via_continuation) : null,
       latestSection(s),
       gitSection(d),
       projectSection(d));
@@ -3597,7 +3648,7 @@ function startApp() {
       case "live": navigate({ page: "projects", live: arg }); break;
       case "theme": setTheme(arg); announce(`Theme: ${(THEMES.find(([v]) => v === arg) || THEMES[0])[1]}`); break;
       case "details": if (p) openDetail(p, document.activeElement); break;
-      case "copy": if (p) { const said = await copyResumeOf(p); if (said) announce(said === "Copied" ? `Resume command of ${p.name} copied` : said); } break;
+      case "copy": if (p) { const r = await copyResumeOf(p); if (r) announce([r.said === "Copied" ? `Resume command of ${p.name} copied: resumes ${resumeTargetText(p.sessions.latest)}` : r.detail || r.said, r.warn].filter(Boolean).join(". ")); } break;
       case "path":
         if (p && p.path) {
           try { await navigator.clipboard.writeText(p.path); announce(`Path of ${p.name} copied`); } catch (_) { announce("Copy failed"); }

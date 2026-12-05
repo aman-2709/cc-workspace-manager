@@ -703,7 +703,7 @@ test("the card markup: no nested boxes or section labels (v0.4), no source or mo
   // Stop 4 review: the same controls in the same places on every card; only emphasis changes.
   assert.match(card, /h\("div", \{ class: "foot" \}, details, copy, h\("span", \{ class: "spacer" \}\), stateTagsEl\(p\), \.\.\.moreMenu\(p, "c"\)\)/, "one footer for every card");
   assert.match(card, /class: `btn\$\{attentionState\(p\.live\) \? " primary" : ""\}`/, "Details filled only while a session waits for the user (round 3), never a link");
-  assert.match(card, /const copy = copyResumeControl\(p\);/, "Copy resume stays in place, disabled with its reason (copyResumeControl), when there is nothing to copy");
+  assert.match(card, /const copy = copyResumeControl\(p, false, waitingFocus\(p\)\);/, "Copy resume stays in place, disabled with its reason (copyResumeControl), when there is nothing to copy");
   assert.match(js, /: why \? \{ "aria-disabled": "true", "aria-label": `Copy resume: \$\{why\}`, "data-tip": why \}/, "disabled with the reason (privacy mode)");
   assert.doesNotMatch(js, /text: "partly watched"|text: "polled"|"badge", text: s\b/, "no monitoring or source tags on cards");
   assert.doesNotMatch(js, /text: "≈"/, "no bare ≈ marker");
@@ -1543,7 +1543,7 @@ test("Copy resume: disabled with the reason in privacy mode and without a sessio
   assert.strictEqual(copyResumeBlocked({ sessions: { count: 0 } }, false), "No recorded session to resume");
   assert.strictEqual(copyResumeBlocked(null, true), "Hidden in privacy mode");
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
-  assert.match(js, /async function copyResumeOf\(p\) \{\n[^\n]*\n    if \(copyResumeBlocked\(p, priv\(\)\)\) return copyResumeBlocked\(p, priv\(\)\);/, "the copy itself refuses in privacy mode");
+  assert.match(js, /async function copyResumeOf\(p, focus = null\) \{\n[^\n]*\n    if \(copyResumeBlocked\(p, priv\(\)\)\) return \{ said: copyResumeBlocked\(p, priv\(\)\) \};/, "the copy itself refuses in privacy mode");
   assert.strictEqual((js.match(/iconAction\("copy-resume"|actionButton\("copy-resume"/g) || []).length, 2, "one control for every list (copyResumeControl)");
 });
 
@@ -1933,4 +1933,56 @@ test("the Projects page is headed by what it shows: Waiting for me, Open session
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /syncHeading\(\);\n    syncCount\(\);/, "the heading follows every filter change");
   assert.match(js, /page = "projects";\n    setHead\(listHeading\(state\)\);/);
+});
+
+test("Copy resume names its target and copies only that session; a Waiting row offers it only for the waiting session (round 4)", () => {
+  const { copyResumeShown: shown, copyResumeWhyNot: whyNot, resumeTargetText: target, sameResumeTarget: same, latestIn, waitingTitle: wt } = require("../../web/app.js");
+  const live = (state) => ({ state, since: 1, provenance: "reported" });
+  // The latest recorded session is the waiting one.
+  const mine = { sessions: { count: 5, latest: { title: "Dead-letter replay", last_activity_at: 9, live: live("waiting") } } };
+  // The waiting session is an older one; the latest recorded session is closed.
+  const other = { sessions: { count: 6, latest: { title: "Quarterly export", last_activity_at: 9, live: null } } };
+  // The latest is open but working, while another session waits.
+  const busy = { sessions: { count: 2, latest: { title: "Refactor", live: live("working") } } };
+  assert.strictEqual(target(mine.sessions.latest), "“Dead-letter replay” (the latest session)");
+  assert.strictEqual(target({ title: null, title_source: null }), "the latest session (untitled)");
+  assert.strictEqual(target(null), null);
+  // Waiting rows (focus = the row's state).
+  assert.strictEqual(shown(mine, false, "waiting"), "copy");
+  assert.strictEqual(shown(other, false, "waiting"), "space", "it would resume a session that is not the waiting one");
+  assert.strictEqual(shown(busy, false, "waiting"), "space", "the latest is open but not waiting");
+  assert.strictEqual(shown(busy, false, "needs_approval"), "space");
+  assert.strictEqual(shown(other, true, "waiting"), "disabled", "privacy unchanged: disabled with its reason");
+  assert.strictEqual(shown({ sessions: { count: 0 } }, false, "waiting"), "space");
+  // Elsewhere (no focus) every project with a recorded session offers it, open or not.
+  assert.strictEqual(shown(other, false), "copy");
+  assert.strictEqual(shown(busy, false), "copy");
+  assert.strictEqual(latestIn(mine, "waiting"), true);
+  assert.strictEqual(latestIn(busy, "waiting"), false);
+  assert.strictEqual(wt(busy, "waiting"), null, "the title follows the same rule");
+  assert.strictEqual(wt(mine, "waiting"), "Dead-letter replay");
+  // The keyboard's c says why not.
+  assert.strictEqual(whyNot(mine, false, "waiting"), null);
+  assert.strictEqual(whyNot(other, false, "waiting"), "The waiting session is not the latest recorded one: open Details");
+  assert.strictEqual(whyNot(other, true, "waiting"), "Hidden in privacy mode");
+  assert.strictEqual(whyNot({ sessions: { count: 0 } }, false), "No recorded session to resume");
+  // The copy checks the listing's latest session against what the label named.
+  assert.strictEqual(same(other, { title: "Quarterly export", live: null }), true);
+  assert.strictEqual(same(other, { title: "A newer session", live: null }), false, "a newer session was recorded: nothing copied");
+  assert.strictEqual(same({ sessions: { count: 1, latest: { title: null } } }, { title: null }), true, "untitled names 'the latest session'");
+  assert.strictEqual(same(mine, { title: "Dead-letter replay", live: live("waiting") }, "waiting"), true);
+  assert.strictEqual(same(mine, { title: "Dead-letter replay", live: live("working") }, "waiting"), false, "no longer waiting");
+  assert.strictEqual(same(mine, { title: "Dead-letter replay", live: null }, "waiting"), false);
+  assert.strictEqual(same(mine, null), false);
+  assert.strictEqual(same({ sessions: { count: 0, latest: null } }, { title: null }), false);
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /if \(!sameResumeTarget\(p, item, focus\)\) \{/, "the copy is checked before the clipboard is written");
+  assert.ok(js.indexOf("if (!sameResumeTarget(p, item, focus))") < js.indexOf("await navigator.clipboard.writeText(cmd);"), "checked first");
+  assert.match(js, /"aria-label": `Copy the resume command of \$\{p\.name\}: resumes \$\{target\}/, "the accessible name names the session");
+  assert.match(js, /"data-tip": `Copy resume: resumes \$\{target\}/, "so does the tooltip");
+  assert.match(js, /copyResumeControl\(p, false, focus\)\)\); \/\/ only when it resumes the waiting session/, "Overview Waiting rows");
+  assert.match(js, /copyResumeControl\(p, true, waitingFocus\(p\)\)/, "table rows under the filter");
+  assert.match(js, /const waitingFocus = \(p\) => \(state\.live === "waiting" \? filterFocus\(p\.live, "waiting"\) : null\);/);
+  assert.match(js, /parts\.push\(h\("p", \{ class: "resume-target" \}, "Resumes "/, "the panel names the session above the command");
+  assert.doesNotMatch(js, /resume[^\n]*open-sessions|open\.map\(\(x\) => [^\n]*resume/, "no resume for open sessions");
 });
