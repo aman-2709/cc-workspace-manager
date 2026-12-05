@@ -1115,7 +1115,16 @@ function shortcutFor(key, mods, typing, enabled, pending) {
 // "Open details", "Copy resume command" (with a session, not in privacy mode) and "Copy path" (not in privacy
 // mode). It navigates, filters, opens details or copies — nothing else.
 // The theme choices of this browser (the heading row's menu, Settings and the palette): value, label, icon.
-const THEMES = [["dark", "Dark", "moon"], ["light", "Light", "sun"], ["system", "System", "monitor"]];
+const THEMES = [["dark", "Dark"], ["light", "Light"], ["system", "System"]];
+
+// The heading row's theme switch (v0.4.0 final): on is dark. With the browser's choice "System" (Settings) it shows the
+// system's current theme; flipping it always makes an explicit choice (`dark` or `light`).
+function themeSwitchOn(theme, systemDark) {
+  return theme === "dark" || (theme === "system" && Boolean(systemDark));
+}
+function themeAfterFlip(on) {
+  return on ? "light" : "dark";
+}
 
 function paletteItems(projects, o) {
   const items = [
@@ -1366,7 +1375,7 @@ if (typeof module !== "undefined") {
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
     copyResumeBlocked, copyResumeShown, copyResumeWhyNot, resumeTargetText, sameResumeTarget, latestIn, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, focusLabel, filterFocus, otherStates, listHeading, LIST_HEADINGS, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
-    KEYS, shortcutFor, paletteItems, paletteMatch, THEMES, PALETTE_PATH, PALETTE_GROUPS, paletteGroups,
+    KEYS, shortcutFor, paletteItems, paletteMatch, THEMES, themeSwitchOn, themeAfterFlip, PALETTE_PATH, PALETTE_GROUPS, paletteGroups,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
     plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
@@ -1406,9 +1415,6 @@ const ICON_PATHS = {
   gear: ["M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"],
   eye: ["M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
   refresh: ["M20 11a8 8 0 1 0-2.3 5.7", "M20 4v7h-7"],
-  sun: ["M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z", "M12 1v2", "M12 21v2", "M4.2 4.2l1.4 1.4", "M18.4 18.4l1.4 1.4", "M1 12h2", "M21 12h2", "M4.2 19.8l1.4-1.4", "M18.4 5.6l1.4-1.4"],
-  moon: ["M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"],
-  monitor: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4"],
   out: ["M9 4H5v16h4", "M14 8l4 4-4 4", "M18 12H9"],
   fold: ["M4 4h16v16H4z", "M9 4v16"],
   terminal: ["M4 5h16v14H4z", "M7 9l3 3-3 3", "M12 15h5"],
@@ -1569,7 +1575,9 @@ function startApp() {
 
   // ---- the heading row's tools (polish rounds 2 and 3): at the right end of every page's heading row, beside the
   // notice slot (no top bar), in a quiet style: Scan now and the privacy toggle (labelled), then, after a small gap,
-  // the theme menu and Sign out (icons with names and tooltips). The theme and Sign out are in Settings too.
+  // the theme switch ("Dark", v0.4.0 final; it was a menu) and Sign out (an icon with its name and tooltip). The
+  // theme (with System) and Sign out are in Settings too.
+  const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
   const headTools = {
     scan: h("button", { type: "button", id: "refresh", class: "btn quiet", "data-tip": "Scan for projects now", onclick: () => scanNow() },
       icon("refresh"), h("span", { text: "Scan now" })),
@@ -1578,26 +1586,16 @@ function startApp() {
     icon("eye"), h("span", { class: "btn-label" })),
     signout: h("button", { type: "button", id: "signout", class: "icon-btn quiet", "aria-label": "Sign out", "data-tip": "Sign out",
       onclick: () => signOut() }, icon("out")),
+    // A button with the switch role: Enter and Space flip it, its name is its label ("Dark"), its state aria-checked.
+    theme: h("button", { type: "button", id: "theme", class: "btn quiet switch", role: "switch", "aria-checked": "false",
+      onclick: () => setTheme(themeAfterFlip(themeSwitchOn(prefs.theme, darkQuery.matches))) },
+    h("span", { class: "track", "aria-hidden": "true" }, h("span", { class: "thumb" })), h("span", { text: "Dark" })),
   };
-  const [themeBtn, themeMenu] = themeControl();
-  headTools.theme = themeBtn;
-  headTools.themeMenu = themeMenu;
   headEl.parentElement.append(h("div", { class: "head-tools" }, headTools.scan, headTools.privacy,
-    h("span", { class: "head-gap", "aria-hidden": "true" }), themeBtn, themeMenu, headTools.signout));
+    h("span", { class: "head-gap", "aria-hidden": "true" }), headTools.theme, headTools.signout));
+  darkQuery.addEventListener("change", () => { if (prefs.theme === "system") applyTheme(); });
 
-  // The theme menu: Dark, Light, System (this browser's choice), the current one checked.
-  function themeControl() {
-    const btn = h("button", { type: "button", id: "theme", class: "icon-btn quiet", popovertarget: "theme-menu", "aria-haspopup": "menu",
-      "aria-expanded": "false", "aria-controls": "theme-menu" });
-    const menu = h("div", { id: "theme-menu", class: "menu", role: "menu", popover: "auto", "aria-label": "Theme" },
-      ...THEMES.map(([value, label]) => h("button", { type: "button", role: "menuitemradio", tabindex: "-1", class: "menu-item",
-        "data-value": value, "aria-checked": "false", text: label,
-        onclick: () => { menu.hidePopover(); setTheme(value); btn.focus(); } })));
-    menuKeys(btn, menu, "right");
-    return [btn, menu];
-  }
-
-  // This browser's theme (Dark, Light, System): from the heading row's menu, Settings or the palette.
+  // This browser's theme (Dark, Light, System): from the heading row's switch, Settings or the palette.
   function setTheme(value) {
     prefs = { ...prefs, theme: value };
     savePrefs();
@@ -1607,11 +1605,11 @@ function startApp() {
   function applyTheme() {
     if (prefs.theme === "system") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", prefs.theme);
-    const [, label, ico] = THEMES.find(([v]) => v === prefs.theme) || THEMES[0];
-    headTools.theme.replaceChildren(icon(ico));
-    headTools.theme.setAttribute("aria-label", `Theme: ${label}`);
-    headTools.theme.dataset.tip = `Theme: ${label}`;
-    for (const el of headTools.themeMenu.querySelectorAll("[data-value]")) el.setAttribute("aria-checked", el.dataset.value === prefs.theme ? "true" : "false");
+    const on = themeSwitchOn(prefs.theme, darkQuery.matches);
+    headTools.theme.setAttribute("aria-checked", on ? "true" : "false");
+    headTools.theme.dataset.tip = prefs.theme === "system"
+      ? `Dark theme ${on ? "on" : "off"}, following the system (Settings → Theme); flip it to choose`
+      : `Dark theme ${on ? "on" : "off"}`;
     for (const el of document.querySelectorAll('input[name="theme"]')) el.checked = el.value === prefs.theme; // Settings, when shown
   }
 

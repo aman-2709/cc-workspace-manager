@@ -1668,9 +1668,9 @@ test("tools leave the sidebar: Scan now, the privacy toggle · theme menu, Sign 
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   const side = js.match(/  function buildSide\(\) \{[\s\S]*?\n  \}\n/)[0];
   assert.doesNotMatch(side, /privacy|scanNow|signOut|theme/i, "the sidebar keeps status lines only");
-  assert.match(js, /headEl\.parentElement\.append\(h\("div", \{ class: "head-tools" \}, headTools\.scan, headTools\.privacy,\n\s*h\("span", \{ class: "head-gap", "aria-hidden": "true" \}\), themeBtn, themeMenu, headTools\.signout\)\);/,
-    "in the heading row, beside the notice slot: Scan now, Privacy, a gap, Theme, Sign out");
-  assert.match(js, /id: "theme", class: "icon-btn quiet", popovertarget: "theme-menu", "aria-haspopup": "menu"/, "the theme menu");
+  assert.match(js, /headEl\.parentElement\.append\(h\("div", \{ class: "head-tools" \}, headTools\.scan, headTools\.privacy,\n\s*h\("span", \{ class: "head-gap", "aria-hidden": "true" \}\), headTools\.theme, headTools\.signout\)\);/,
+    "in the heading row, beside the notice slot: Scan now, Privacy, a gap, the theme switch, Sign out");
+  assert.match(js, /id: "theme", class: "btn quiet switch", role: "switch", "aria-checked": "false"/, "the theme switch (v0.4.0 final; was a menu)");
   assert.match(js, /id: "signout", class: "icon-btn quiet", "aria-label": "Sign out", "data-tip": "Sign out"/, "Sign out, named");
   assert.match(js, /icon\("refresh"\), h\("span", \{ text: "Scan now" \}\)/, "Scan now: icon and label");
   assert.match(js, /textContent = priv\(\) \? "Privacy on" : "Privacy off";/, "the state in words");
@@ -2109,4 +2109,26 @@ test("the toolbar keeps one line beside the wider sidebar: the activity segment 
   assert.match(css, /^\.tb-wrap \{ container-type: inline-size; \}/m);
   assert.match(css, /@container \(max-width: 939px\) \{\n  \.seg-activity \{ display: none; \}\n  \.act-menu \{ display: inline-flex; \}\n\}/);
   assert.ok(1200 - 272 - 48 < 940 && 1280 - 272 - 48 >= 940, "1,200 px with the sidebar: the menu; 1,280 px: the segment");
+});
+
+test("the theme switch: \"Dark\", on = dark; a flip is an explicit choice; under System it shows the system's theme (v0.4.0 final)", () => {
+  const { themeSwitchOn: on, themeAfterFlip: flip, THEMES: themes } = require("../../web/app.js");
+  assert.strictEqual(on("dark", false), true);
+  assert.strictEqual(on("light", true), false);
+  assert.strictEqual(on("system", true), true, "System on a dark desktop: on");
+  assert.strictEqual(on("system", false), false, "System on a light desktop: off");
+  assert.strictEqual(flip(true), "light");
+  assert.strictEqual(flip(false), "dark");
+  assert.strictEqual(flip(on("system", true)), "light", "flipping under System chooses explicitly");
+  assert.deepStrictEqual(themes.map(([v]) => v), ["dark", "light", "system"], "System stays (Settings, the palette)");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /onclick: \(\) => setTheme\(themeAfterFlip\(themeSwitchOn\(prefs\.theme, darkQuery\.matches\)\)\) \},\n\s*h\("span", \{ class: "track", "aria-hidden": "true" \}, h\("span", \{ class: "thumb" \}\)\), h\("span", \{ text: "Dark" \}\)\),/,
+    "a native button (Enter and Space), named by its visible label");
+  assert.match(js, /headTools\.theme\.setAttribute\("aria-checked", on \? "true" : "false"\);/);
+  assert.match(js, /darkQuery\.addEventListener\("change", \(\) => \{ if \(prefs\.theme === "system"\) applyTheme\(\); \}\);/, "follows the system while System is chosen");
+  assert.doesNotMatch(js, /theme-menu|themeControl/, "no theme menu left");
+  assert.match(js, /h\("input", \{ type: "radio", name: "theme", id: `theme-\$\{v\}`, value: v \}\)/, "Settings keeps Dark, Light, System");
+  const css = polishCss();
+  assert.match(css, /^\.switch \.track \{[^}]*border: 1\.5px solid var\(--muted\);/m, "a visible boundary off");
+  assert.match(css, /^\.switch\[aria-checked="true"\] \.track \{ background: var\(--accent\); border-color: var\(--accent\); \}/m);
 });
