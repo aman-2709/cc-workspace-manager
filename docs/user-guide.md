@@ -395,8 +395,10 @@ address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and For
 **The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
 projects with a session that needs approval or your answer, then those with one waiting for input — whatever their
 other sessions do ("Waiting for input · 1 of 2 open") — each with its state ("Needs approval · 4 min") and "since
-16:00" under it where it is known, beside **Details** and **Copy resume**. When the session that waits is the project's latest recorded
-one, the row shows its title, and Copy resume warns that resuming it starts a second copy.
+16:00" under it where it is known (and the project's other open sessions: "also 1 working"), beside **Details** and
+**Copy resume**. A resume command always resumes the project's latest recorded session, so a row offers Copy resume
+only when that session is the one waiting: then the row shows its title, and Copy resume warns that resuming it
+starts a second copy. When an older session is the one waiting, use **Details**.
 **Working** and **Also open** are one line of chips each ("background task · 3 h"); a chip opens the details.
 These live sections show only while ccwm has live states and something is in them. **Continue where you left
 off** lists up to six other projects with a recorded session, the most recent first: the session's title (never a
@@ -440,26 +442,31 @@ Dormant), the last changed file and both times: "Files: about 2 days ago · Clau
 project's name ("Working", or "Working · 2 open" with several) says that a session is open right now.
 
 **See what needs you.** Projects with an open session come first, under "Open sessions · N": needs approval
-or your answer, then working, then waiting; the rest follow under "Everything else". **Waiting for me**,
-**Working** and **Open** in **Filters** show only those. Settings → "Show live sessions first" turns the ordering
+or your answer, then working, then waiting; the rest follow under "No open session". **Waiting for me**,
+**Working** and **Open** in **Filters** show only those. Under such a filter each row says why it is there: under
+Waiting for me a project with one waiting and one working session reads "Waiting for input · 1 of 2 open", with
+"also 1 working" under it. The page's heading names the sidebar item you chose (Waiting for me, Open sessions,
+Uncommitted, Missing). Settings → "Show live sessions first" turns the ordering
 off. While you point at the list or work in it, a new order waits: "Order updated · Apply" offers it, and it
 applies once you leave the list.
 
 **Cards or table.** Switch with the two buttons at the right of the toolbar (Table, Cards); your choice is
 remembered in this browser, and Settings → "Default view" sets it for the others. A card shows the project's name
 and its last activity (point at it for the activity, Today, Recent…, and both times), the state of an open Claude
-Code session on its own line (only while one is open), the path, then:
+Code session on its own line (only while one is open), then:
 
+- the session line: the latest session's title, when it was last active and the number of recorded sessions ("24
+  recorded sessions"); "No Claude Code sessions yet" otherwise;
 - the Git line: branch · status (for example `main · 2 modified`; point at it for the counts per kind and the
   latest commit's subject); "Not a Git repository" otherwise. "status unavailable" means ccwm did not run Git status for this project (with Git older
   than 2.41, see [Requirements](#1-requirements)); **Details** says why. While any project's status is
   unavailable, the "with uncommitted changes" count shows "—" (point at it for how many);
-- the session line: the latest session's title, when it was last active and the number of recorded sessions ("24
-  recorded sessions"); "No Claude Code sessions yet" otherwise.
+- the path.
 
 At the bottom of every card: **Details** (filled while a session waits for you), **Copy resume** (only when there
 is a session to resume; greyed out, with the reason when you point at it, in privacy mode) and **⋯** with more
-actions. All cards in a row have the same height. How a project was found and whether it is
+actions. All cards in a row have the same height; the card whose details are open is marked like the table's
+selected row. How a project was found and whether it is
 fully watched are in **Details** ("Found from", "Watching").
 
 **Details.** Click a project's row (or press Enter on it, or **Details** on a card): its details open beside
@@ -470,7 +477,9 @@ title, times, Claude Code version and the number of recorded sessions; **Show la
 last prompt (and for an untitled session its first) from its file only when you ask, redacted and not stored.
 **Git** has the branch, tracking ("local refs; ccwm never fetches"), the latest commit, the remote and the changed
 files; **Project** the last change, how it was found and watched, and **Hide** or **Forget**. **Copy path** copies
-the project's folder. **Esc** or **×** closes the details, and focus goes back to where it was.
+the project's folder. The project's name and **×** stay at the top while the details scroll. **Esc** or **×** closes
+the details, and focus goes back to where it was. With the details open the toolbar keeps the search box and folds
+the activity buttons into one **Activity** menu.
 
 **Resume a session.** The details show the resume command:
 
@@ -479,12 +488,18 @@ cd -- '/home/you/dev/my-project' && claude --resume <session-id>
 ```
 
 **Copy** it (or **Copy resume** on the card or table row, or **c** on a row) and paste it into a terminal. ccwm
-never runs it. When that session is still open somewhere, the details say so: resuming it starts a second copy.
+never runs it. Every Copy resume names the session it resumes (the latest recorded one: point at it, or read it
+above the command in the details), and "Copied" names the session that was copied. When that session is still open
+somewhere, the details and the confirmation say so: resuming it starts a second copy. If a newer session was
+recorded since the list was drawn, nothing is copied ("Not copied"); the list catches up and the next click copies
+the session it then names.
 
 **Keyboard.** **Ctrl K** (⌘K on a Mac), or **Jump to…** at the top of the sidebar, opens the command palette: type
 part of a page, a filter or a project's name and press Enter to go there, apply the filter, open the project's
-details, or copy its resume command or path. The palette searches what the page has loaded; what you type never
-leaves the browser. Other keys: **/** search, **g o** / **g p** / **g u** Overview, Projects, Uncommitted, **?**
+details, or copy its resume command or path. The palette searches every project, whatever the page is filtered
+to; an exact name comes first, and two projects with the same name show a short path (not in privacy mode). The
+results are grouped (Pages, Filters, Theme, Projects, Copy resume command, Copy path); **Esc** closes it and returns
+to where you were. What you type never leaves the browser. Other keys: **/** search, **g o** / **g p** / **g u** Overview, Projects, Uncommitted, **?**
 the list of keys; in the table ↑ ↓ (or j k) move between rows, Enter opens the details and **c** copies the resume
 command; **Esc** closes the palette, the details or a menu. Single keys never act while you type in a field, and
 Settings → "Keyboard shortcuts" (or the switch in the **?** list) turns them off in this browser; Ctrl K and the

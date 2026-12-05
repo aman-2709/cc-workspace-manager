@@ -13,8 +13,8 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
 
 ### Added
 - **The Overview** is the start page: **Waiting for me** (needs approval, needs your answer, then waiting for input,
-  each with its state and "since HH:MM" beside Details and Copy resume, and the session's title when that session
-  is the one waiting), **Working** and **Also open** as chips, **Continue where you
+  each with its state and "since HH:MM" beside Details, and the session's title and Copy resume when the latest
+  recorded session is the one waiting), **Working** and **Also open** as chips, **Continue where you
   left off** (up to six projects with their latest session's title), **Uncommitted changes** (up to four, "Show all
   N"). The live sections show only while ccwm has live states.
 - **A sidebar** with Overview, Projects, Waiting for me, Uncommitted, Missing and Settings and their counts, folding
@@ -28,9 +28,11 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
   (`#/overview`, `#/projects`, `#/projects?live=waiting`, `#/settings`): Back, Forward and reload keep it.
 - **The details panel**, beside the list (over it on a narrow window): Right now (each open session with its title
   and when it started), Resume (with "resuming starts a second copy" when the session is open), Latest session,
-  Git, Project, and Copy path. **Show last prompt** reads the prompt only when you ask.
+  Git, Project, and Copy path; its name and Close stay at the top while it scrolls. **Show last prompt** reads the
+  prompt only when you ask.
 - **The command palette** (Ctrl K / ⌘K, or **Jump to…**): pages, filters, a project's details, copying its resume
-  command or path; it searches what the page has loaded and sends nothing. **Keyboard shortcuts**: `/`, `g o`,
+  command or path; it searches every project whatever the page is filtered to (an exact name first, a short path
+  for projects that share a name), groups the results by kind, returns focus on Esc, and sends nothing. **Keyboard shortcuts**: `/`, `g o`,
   `g p`, `g u`, `?`, and in the table ↑ ↓ (j k), Enter and `c`; a switch (Settings, or the `?` list) turns the
   single-key ones off.
 - **Open sessions** in the sidebar, below Waiting for me: the projects with at least one open session, and the
@@ -40,14 +42,19 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
 ### Changed
 - **Projects is a table by default** (`ui.default_view` now defaults to `table`; an explicit `cards` in
   `config.toml`, or a browser that chose cards, keeps them). The table never scrolls sideways: the columns it
-  shows depend on the window and on the details panel. Columns: Project (the name over its path), Claude, Last
+  shows depend on the window and on the details panel. Columns: Project (the name over its path), Live session, Last
   activity (an estimated time says "estimated" under it), Git ("clean" or "N changed"; the counts per kind on a
-  wide window, where they fit), Latest session. The Claude column is as wide as its longest state; Latest session
-  takes the rest. Live states and Git counts are never cut off: they wrap instead. Open sessions come first under "Open sessions · N".
-- **The toolbar**: search; All · Today · This week · Inactive · Dormant with their counts; **Filters** and **Sort**
-  menus; applied filters as removable chips with "Clear filters".
-- **Cards** are flat: name and last activity, the session's state, the path, the Git line (the latest commit in its
-  tooltip), the session line, and Details first while a session is open. They fill the width up to the details
+  wide window, where they fit), Latest session. The Live session column is as wide as its longest state; Latest session
+  takes the rest. Live states and Git counts are never cut off: they wrap instead. Open sessions come first under "Open sessions · N",
+  the rest under "No open session · N". Under a live filter a row leads with the state that matched ("Waiting for
+  input · 1 of 2 open", "also 1 working" under it), and the page is headed by the filter (Waiting for me, Open
+  sessions, Uncommitted, Missing).
+- **The toolbar**: search; All · Today · This week · Inactive · Dormant with their counts (one Activity menu beside the
+  details panel, where search stays a field); **Filters** and **Sort** menus; applied filters as removable chips with
+  "Clear filters".
+- **Cards** are flat: name and last activity, the session's state, the session line, the Git line (the latest
+  commit in its tooltip), the path, and Details first while a session is open; the card in the details panel is
+  marked. They fill the width up to the details
   panel, in as many columns as fit.
 - **Prompts are read only on request.** `GET /projects/{id}/sessions` takes `prompts=0|1`, **default `0`**:
   without `prompts=1` no session file is opened and nothing is cached; `last_prompt` (and `first_prompt`) say
@@ -61,7 +68,9 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
   "…" can be focused for it.
 - **Larger text:** the body is 16 px, nothing is smaller than 13 px.
 - **Copy resume** shows only where there is a session to resume; in privacy mode it stays in place, disabled
-  (greyed, with a dashed border), and says why. **Details** is filled only where a session waits for you.
+  (greyed, with a dashed border), and says why. It names the session it resumes (the latest recorded one), copies
+  only that one, and a Waiting for me row offers it only when that session is the one waiting; "Copied" names the
+  session and, when it is open, warns that resuming starts a second copy. **Details** is filled only where a session waits for you.
 - One timestamp format everywhere ("Dec 4, 2026, 2:43 AM"), without seconds.
 
 ### API

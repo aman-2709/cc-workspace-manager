@@ -545,6 +545,12 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   cut; cards ≥ 20rem; Details filled only where a session waits for the user; no Copy resume without a session (space
   kept); the Overview in two columns where it has room; the fold control beside the name; the Waiting count coloured
   when above 0; images re-shot.
+- [x] **Polish round 4** (2026-12-04, an external review; frontend only): filtered views lead with the matching state
+  and are headed by the filter; every Copy resume names the session it resumes and copies only it, none on a Waiting
+  row whose waiting session is not the latest; the palette searches every project (exact names first, short paths
+  for duplicates, a heading per kind, Esc back to the invoker); "Live session" and "No open session"; cards with the
+  session context first and the selected card marked; the panel's header in view; search a field beside the panel;
+  images re-shot. Deferred: empty-palette suggestions, shrinking card rows, the "View session" label.
 
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 

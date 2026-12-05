@@ -24,7 +24,7 @@ If you use Claude Code across many projects, it gets hard to remember where each
 
 | Overview | Projects (table) |
 |---|---|
-| ![The Overview: Waiting for me (needs approval, needs your answer, waiting for input), Working and Also open as chips, Continue where you left off, Uncommitted changes](docs/images/overview-dark.png) | ![The Projects table: open sessions first, with the Claude column, last activity, Git and the latest session](docs/images/table-dark.png) |
+| ![The Overview: Waiting for me (needs approval, needs your answer, waiting for input), Working and Also open as chips, Continue where you left off, Uncommitted changes](docs/images/overview-dark.png) | ![The Projects table: open sessions first, with the Live session column, last activity, Git and the latest session](docs/images/table-dark.png) |
 | **Details** | **Cards** |
 | ![The details panel: Right now with the open session, the resume command and its second-copy warning, the latest session, Git and the project](docs/images/detail-dark.png) | ![The card view: each card has its live state, path, Git line and latest session, with Details first while a session is open](docs/images/cards-dark.png) |
 

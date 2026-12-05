@@ -2871,3 +2871,50 @@ New commits, one per item (`545164e` amended before any push to fix its own test
   privacy both ways: no horizontal scroll, no console error, no live label and no Git count cut anywhere, a name that
   fits shows no tooltip (it did), Details filled on 3 cards (was 6), the Overview in two columns at 1,600 px and up
   with the panel closed (and at 2,560 px with it open).
+### Polish round 4 (2026-12-04, an external review; frontend only)
+New commits, one per item; no backend, API or security change.
+- **Filtered views** (`880b8fe`): `filterFocus(live, filter)` — under `live=waiting` the state that waits for you
+  (`attentionState`), under `live=working` working or a background task; `focusLabel(live, st, now)` builds any
+  state's label with "k of n open" (`attentionLabel` is it on the waiting state); `otherStates(live, focus)` the
+  secondary line ("also 1 working"), in `td.c-live .live-more`, after a card's live label, and after "since HH:MM"
+  on the Overview's rows. `listHeading(q)` (from `currentNav`) heads the Projects page; `syncHeading` runs from
+  `syncToolbar`.
+- **Resume targets** (`ab11529`): every list copy reads `/projects/{id}/sessions?limit=1` — the latest recorded
+  session, chosen with the same ordering (`coalesce(last_activity_at, …) DESC, id`) as `sessions.latest` — and
+  copies its `resume.command` (which, with `via_continuation`, resumes the session it was continued in).
+  `resumeTargetText` names it in the control's tooltip and accessible name; `copyResumeShown(p, privacy, focus)`
+  gives `space` on a Waiting for me row (`focus`) unless `latestIn(p, focus)` (the latest session open in the row's
+  state; `waitingTitle` uses the same test); `waitingFocus(p)` passes the focus in the table and on cards under
+  the filter, `data-focus` carries it to the click; `copyResumeWhyNot` answers `c`. `copyResumeOf(p, focus)` checks
+  `sameResumeTarget(p, item, focus)` (the title the list showed, and the row's state) **before** writing the
+  clipboard, else returns "Not copied" and schedules a refetch; it returns `{ said, detail, warn }`, and
+  `copyFeedback` shows the detail (the session copied) and the second-copy warning (`SECOND_COPY`, from the
+  listing's `live`) in the shared tooltip at the button (`.tip.warn`, 4 s). The panel's `resumeSection` names the
+  session above the command (`.resume-target`) and in Copy's accessible name.
+- **Palette inventory** (`95b900b`): `openPalette` starts `loadPalettePool` (`loadAll(DEFAULT_QUERY)` in the tab's
+  privacy mode); `renderPalette` uses the loaded list until it arrives and keeps the highlighted choice by id;
+  choices act on `paletteProject(id)`. `paletteMatch` ranks an exact label first; `paletteItems` adds `detail`
+  (`truncatePath(display_path, PALETTE_PATH)`) to projects whose name is shared, never in privacy mode.
+- **Palette groups** (`8642af8`): `paletteGroups(matches)` (headings in `PALETTE_GROUPS`, groups in the order of their
+  best match); the listbox is a `div` of `role="group"` sections labelled by their heading, `paletteShown` is the
+  flattened shown order; the active option takes `--accent`/`--accent-fg`. The dialog's `close` puts focus back on
+  the invoker, or the element with its id or row key when a live update replaced it, else `main`; a choice clears
+  `paletteFrom` and moves focus itself.
+- **Table labels** (`6cb804d`): the header "Live session", the group row "No open session · N"; the actions'
+  `:focus-within` rule (already there) is now tested.
+- **Cards** (`e2d4329`): `.sess` (the session lines) before `.body` (Git, path); `.card.selected` + `aria-current`
+  from `selectedId`.
+- **Panel and toolbar** (`79ae2c8`): `.panel-h` is sticky (opaque, covering the panel's padding), holding the name
+  and Close; the path and Copy path are `.where` below it; `.panel` has `scroll-padding-top: 4.5rem`. Beside the
+  panel (`min-width: 1200px` and `.panel-open`) `.seg-activity` is hidden and `#activity` (`menuButton`, the
+  `#activity-menu` popover, `chooseActivity`) shown; `.search-wrap` keeps `min-width: 9rem`. The expanding search
+  icon (`.expanded`, `.has-q`) is gone.
+- **Checked:** 676 Rust tests (`CCWM_REQUIRE_*`), 125 node tests, fmt and clippy, before each commit; all 38
+  Playwright scenarios of `e2e.js` (new: `filtered`, `resume-target` — every enabled Copy resume on the table, the
+  cards and the Continue rows clicked: the clipboard holds the listing's latest command and the label names that
+  session; a Waiting row whose older session waits offers none, `c` copies nothing — and `palette-inventory`; `keys`
+  checks the palette groups, the accent and Esc back to the search box, a row and Jump to…; `panel-steady` the
+  Activity menu and the sticky header at 1,200–1,920 px, one toolbar line). On the demo dataset (two projects
+  added: `sandpiper-queue`, one waiting and one working session; `dunlin-reports`, an older session waiting)
+  `round4.js` before (`2c71d7a`) and after, and `polish.js` at 1,280–2,560 px, panel and privacy both ways: no
+  horizontal scroll, no console error, no live label or Git count cut.
