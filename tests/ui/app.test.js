@@ -688,12 +688,12 @@ test("the type scale: every font size is a token, and none is below 13 px", () =
   const css = fs.readFileSync(path.join(__dirname, "../../web/app.css"), "utf8");
   const sizes = [...css.matchAll(/font-size:\s*([^;}]+)/g)].map((m) => m[1].trim());
   assert.ok(sizes.length > 10);
-  for (const size of sizes) assert.match(size, /^var\(--t-(xs|sm|base|md|lg)\)$/, `font-size: ${size}`);
+  for (const size of sizes) assert.match(size, /^var\(--t-(xs|sm|nav|base|md|lg)\)$/, `font-size: ${size}`);
   const scale = Object.fromEntries([...css.matchAll(/--t-([a-z]+):\s*([0-9.]+)rem/g)].map((m) => [m[1], Number(m[2]) * 16]));
-  assert.deepStrictEqual(scale, { xs: 13, sm: 14, base: 16, md: 18, lg: 22 }, "one step up after real use, the body to 16 px in the polish round (2026-12-04)");
+  assert.deepStrictEqual(scale, { xs: 13, sm: 14, nav: 15, base: 16, md: 18, lg: 22 }, "one step up after real use, the body to 16 px in the polish round (2026-12-04); 15 px for the sidebar's items (v0.4.0 final)");
   assert.ok(Object.values(scale).every((px) => px >= 13), "nothing below 13 px");
   assert.match(css, /^body \{[^}]*font-size: var\(--t-base\)/m, "the body is 16 px");
-  assert.match(css, /^\.svc \{[^}]*font-size: var\(--t-sm\)/m, "the sidebar's status block is 14 px (polish round 2)");
+  assert.match(css, /^\.svc \{[^}]*font-size: var\(--t-xs\)/m, "the sidebar's status block: one compact card at 13 px (v0.4.0 final; 14 px in polish round 2)");
 });
 
 test("the card markup: no nested boxes or section labels (v0.4), no source or monitoring tags, the ⋯ menu as an accessible popover", () => {
@@ -1639,10 +1639,10 @@ test("cards: no commit subject line; the subject is in the Git line's tooltip (a
   assert.match(tip, /Latest commit: Fix the flaky test/);
 });
 
-test("16 px body: the product name still fits the 216 px sidebar (14 px bold)", () => {
+test("the product name 18 px bold in a 272 px sidebar (v0.4.0 final; was 14 px in 216 px)", () => {
   const css = polishCss();
-  assert.match(css, /^\.brand \{[^}]*font-size: var\(--t-sm\); font-weight: 700;/m);
-  assert.match(css, /^\.app \{ display: grid; grid-template-columns: var\(--side-w, 216px\) minmax\(0, 1fr\);/m, "216 px by default (resizable since polish round 2, clamped so the table fits)");
+  assert.match(css, /^\.brand \{[^}]*font-size: var\(--t-md\); font-weight: 700;/m);
+  assert.match(css, /^\.app \{ display: grid; grid-template-columns: var\(--side-w, 272px\) minmax\(0, 1fr\);/m, "272 px by default (resizable since polish round 2, clamped so the table fits)");
 });
 
 test("a cut path's screen-reader copy never widens the page: the one-line box is its containing block", () => {
@@ -1692,7 +1692,7 @@ test("resizable sidebar and panel: clamped so the table fits (1,280 px with the 
   const { fitWidths: fit, listMin: lmin, columnSet: cs, SIDE_W: S, PANEL_W: P, COL_MIN: C, readPrefs: rp, PREFS_KEY: KEY } = require("../../web/app.js");
   const none = { side: null, panel: null };
   // Defaults where everything fits.
-  assert.deepStrictEqual(fit(1844, none, { rail: false, panelOpen: true }), { side: 216, panel: 384, sideMax: 320, panelMax: 640 });
+  assert.deepStrictEqual(fit(1844, none, { rail: false, panelOpen: true }), { side: 272, panel: 384, sideMax: 320, panelMax: 640 });
   // 1,280 px with the panel open (the sidebar is the rail there): the panel may grow only while the list keeps
   // its columns' minimums.
   const at1280 = fit(1280, { side: null, panel: 2000 }, { rail: true, panelOpen: true });
@@ -1858,7 +1858,7 @@ test("sidebar: the fold control beside the product name; the Waiting for me coun
   assert.match(js, /side\.fold\.setAttribute\("aria-label", label\);\n    side\.fold\.dataset\.tip = label;/, "named by what it does, with a tooltip");
   assert.doesNotMatch(js, /nav-link fold/, "no longer a nav item");
   assert.match(js, /side\.nav\.waiting\.count\.classList\.toggle\("hot", Boolean\(stats && stats\.live && stats\.live\.waiting_for_me > 0\)\);/);
-  assert.match(polishCss(), /^\.nav-link \.count\.hot \{ color: var\(--live-approval\);/m);
+  assert.match(polishCss(), /^\.nav-link \.count\.hot \{[^}]*background: var\(--live-approval\); color: var\(--accent-fg\);/m, "a pill (v0.4.0 final)");
 });
 
 test("Continue rows: the › (Details) button is at least a 24 × 24 target (round 3: 32 × 32)", () => {
@@ -1876,7 +1876,8 @@ test("Overview: two columns where it has room (≥ 1,336 px of its own width), o
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /pageEl\.replaceChildren\(h\("div", \{ class: "ov-wrap" \}, ovEl\)\);/, "a wrapper is the size container");
   assert.match(css, /^\.ov-wrap \{ container-type: inline-size; \}/m, "only the Overview is contained");
-  assert.strictEqual(1600 - 216 - 48, 1336, "1,336 px: a 1,600 px window, the default sidebar, main's padding, the panel closed");
+  assert.strictEqual(1600 - 216 - 48, 1336, "1,336 px: a 1,600 px window with round 3's 216 px sidebar, main's padding, the panel closed");
+  assert.strictEqual(1656 - 272 - 48, 1336, "with v0.4.0's 272 px default sidebar: a 1,656 px window");
   const block = css.match(/@container \(min-width: 1336px\) \{([\s\S]*?)\n\}/)[1];
   assert.match(block, /\.ov:has\(> \.ov-dirty\):has\(> \.ov-waiting, > \.ov-work\) \{ grid-template-columns: minmax\(0, 3fr\) minmax\(0, 2fr\);/, "both sides filled");
   assert.match(block, /> \.ov-waiting, [^{]*> \.ov-work \{ grid-column: 1; \}/, "left: Waiting for me and Working");
@@ -2072,4 +2073,40 @@ test("the panel's header stays in view while it scrolls; beside the panel the se
   assert.match(css, /^\.act-menu \{ display: none; \}/m, "the menu only beside the panel");
   assert.match(js, /const activityBtn = menuButton\("activity", /, "a menu button with the shared keyboard model");
   assert.match(js, /onclick: \(\) => \{ activityMenu\.hidePopover\(\); chooseActivity\(v\); \}/, "the same action as the segment");
+});
+
+test("the sidebar (v0.4.0 final): 15 px items in 40 px rows ~3 px apart, the current page's accent edge, the Waiting pill, Settings at the foot, one status card", () => {
+  const css = polishCss();
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  const { SIDE_W: S } = require("../../web/app.js");
+  assert.strictEqual(S.def, 272);
+  assert.ok(S.min < S.def && S.def < S.max, "still resizable both ways");
+  assert.match(css, /^\.nav \{[^}]*gap: 3px; \}/m);
+  assert.match(css, /^\.nav-link \{[^}]*min-height: 40px;[^}]*font-size: var\(--t-nav\);/m, "15 px, 40 px rows");
+  assert.match(css, /^\.ico \{ width: 18px; height: 18px;/m, "18 px icons");
+  assert.match(css, /^\.nav-link\[aria-current="page"\] \{[^}]*box-shadow: inset 3px 0 0 var\(--accent\); \}/m, "the accent edge");
+  assert.match(css, /^\.nav-end \{ margin-top: auto; \}/m, "Settings at the foot");
+  assert.doesNotMatch(css, /^\.svc \{[^}]*margin-top: auto/m, "the status card follows Settings");
+  assert.match(css, /^\.svc \{[^}]*background: var\(--raised\); border: 1px solid var\(--line\); border-radius: var\(--r-panel\);/m, "one card");
+  const side = js.match(/  function buildSide\(\) \{[\s\S]*?\n  \}\n/)[0];
+  assert.ok(side.indexOf('item("settings"') > side.indexOf('item("missing"') && side.indexOf('item("settings"') < side.indexOf('class: "svc"'), "Settings between the items and the status card, nothing new between");
+  // The pill's text on the attention colour, both themes (≥ 4.5:1).
+  const tok = (theme) => {
+    const block = theme === "light" ? css.match(/^:root \{([\s\S]*?)\n\}/m)[1] : css.match(/^:root\[data-theme="dark"\] \{([\s\S]*?)\n\}/m)[1];
+    const v = (n) => block.match(new RegExp(`--${n}: (#[0-9a-f]{6})`))[1];
+    return [v("accent-fg"), v("live-approval")];
+  };
+  for (const theme of ["light", "dark"]) {
+    const [fg, bg] = tok(theme);
+    assert.ok(contrast(fg, bg) >= 4.5, `${theme}: ${fg} on ${bg} = ${contrast(fg, bg).toFixed(2)}`);
+  }
+});
+
+test("the toolbar keeps one line beside the wider sidebar: the activity segment gives way to its menu below 940 px of toolbar (v0.4.0 final)", () => {
+  const css = polishCss();
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /pageEl\.replaceChildren\(h\("div", \{ class: "tb-wrap" \}, tools\.bar\), tools\.meta, content\);/);
+  assert.match(css, /^\.tb-wrap \{ container-type: inline-size; \}/m);
+  assert.match(css, /@container \(max-width: 939px\) \{\n  \.seg-activity \{ display: none; \}\n  \.act-menu \{ display: inline-flex; \}\n\}/);
+  assert.ok(1200 - 272 - 48 < 940 && 1280 - 272 - 48 >= 940, "1,200 px with the sidebar: the menu; 1,280 px: the segment");
 });

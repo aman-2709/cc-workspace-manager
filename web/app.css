@@ -24,6 +24,7 @@
      body again in the polish round: metadata — paths, times, counts — and the sidebar's status block are 13 px;
      headings stay a step above the body). */
   --t-xs: 0.8125rem; --t-sm: 0.875rem; --t-base: 1rem; --t-md: 1.125rem; --t-lg: 1.375rem;
+  --t-nav: 0.9375rem; /* 15 px: the sidebar's items only (v0.4.0 final) */
   /* Spacing on a 4 px grid; radii by role. */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
   --r-ctl: 6px; --r-panel: 10px; --r-pill: 999px;
@@ -58,8 +59,8 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-size: var(--t-ba
 .spacer { flex: 1; }
 
 /* ---- the app shell (REQUIREMENTS.md §23.2): sidebar | page ---- */
-/* --side-w and --panel-w: 216 px and 400 px, or the widths the user dragged them to (app.js `applyWidths`). */
-.app { display: grid; grid-template-columns: var(--side-w, 216px) minmax(0, 1fr); min-height: 100vh; }
+/* --side-w and --panel-w: 272 px and 384 px, or the widths the user dragged them to (app.js `applyWidths`). */
+.app { display: grid; grid-template-columns: var(--side-w, 272px) minmax(0, 1fr); min-height: 100vh; }
 .app.rail { grid-template-columns: 56px minmax(0, 1fr); }
 .app.signed-out { grid-template-columns: minmax(0, 1fr); }
 .main-col { display: flex; flex-direction: column; min-width: 0; }
@@ -84,27 +85,30 @@ main:focus { outline: none; }
 
 /* The sidebar: navigation, then the status block at its foot. */
 .side { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); border-right: 1px solid var(--line); background: var(--panel); }
-/* 14 px bold: the whole name fits the 216 px sidebar beside a 16 px body. */
-.brand { display: flex; align-items: center; gap: var(--s1); padding: 0 0 var(--s2) var(--s2); font-size: var(--t-sm); font-weight: 700; white-space: nowrap; }
+/* 18 px bold (v0.4.0 final): the name reads as the product's, beside a 16 px body; it wraps rather than being cut. */
+.brand { display: flex; align-items: center; gap: var(--s1); padding: 0 0 var(--s2) var(--s2); font-size: var(--t-md); font-weight: 700; white-space: nowrap; }
 .brand-name { flex: 1; min-width: 0; display: flex; }
 /* The name wraps rather than being cut beside the fold button (round 3; the sidebar may be 184 px). */
 .brand .full { flex: 1; min-width: 0; white-space: normal; line-height: 1.25; }
 .brand .fold { flex: none; } /* round 3: the fold control beside the name; under "ccwm" on the rail */
 .brand .short { display: none; }
-.nav { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.nav-end { padding-top: var(--s2); border-top: 1px solid var(--line); }
-.nav-link { display: flex; align-items: center; gap: var(--s2); min-height: 32px; padding: 0 var(--s2); border-radius: var(--r-ctl); color: var(--muted); text-decoration: none; font-weight: 500; }
+/* Items (v0.4.0 final): 15 px text, 40 px rows about 3 px apart, 18 px icons; the current page carries the accent on
+   its left edge. Settings sits at the foot, above the status card. */
+.nav { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.nav-end { margin-top: auto; }
+.nav-link { display: flex; align-items: center; gap: var(--s2); min-height: 40px; padding: 0 var(--s2); border-radius: var(--r-ctl); color: var(--muted); text-decoration: none; font-size: var(--t-nav); font-weight: 500; }
 .nav-link:hover { background: var(--hover); color: var(--fg); }
-.nav-link[aria-current="page"] { background: var(--sel); color: var(--fg); }
+.nav-link[aria-current="page"] { background: var(--sel); color: var(--fg); box-shadow: inset 3px 0 0 var(--accent); }
 .nav-link .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-link .count { font-size: var(--t-xs); font-variant-numeric: tabular-nums; color: var(--muted); }
-.nav-link .count.hot { color: var(--live-approval); font-weight: 700; }
+/* Waiting for me above 0: a pill in the attention colour (the text pair of the primary button's: ≥ 4.5:1). */
+.nav-link .count.hot { padding: 0 7px; border-radius: var(--r-pill); background: var(--live-approval); color: var(--accent-fg); font-weight: 700; }
 .ico { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 /* The status block: what the daemon reports, in its words; text wraps rather than hides. Status lines only (the
-   tools are in the heading row and Settings), at 14 px so they read at a glance (polish round 2). */
-.svc { margin-top: auto; display: grid; gap: var(--s2); padding: var(--s3) var(--s1) 0; border-top: 1px solid var(--line); font-size: var(--t-sm); color: var(--muted); }
-.svc .rows { display: grid; gap: var(--s2); }
+   tools are in the heading row and Settings), as one compact card at 13 px (v0.4.0 final). */
+.svc { display: grid; gap: 6px; padding: var(--s2) var(--s3); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-panel); font-size: var(--t-xs); color: var(--muted); }
+.svc .rows { display: grid; gap: 6px; }
 .svc .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .svc .txt { min-width: 0; overflow-wrap: anywhere; }
 .svc .mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
@@ -112,7 +116,7 @@ main:focus { outline: none; }
 .svc .mark[data-state="bad"] { background: var(--dirty); }
 .svc .mark[data-state="wait"] { background: transparent; border: 2px solid var(--muted); }
 .faint { color: var(--faint); }
-.why { flex: none; border: none; background: none; padding: 4px 2px; font-size: var(--t-sm); color: var(--accent); text-decoration: underline dotted; }
+.why { flex: none; border: none; background: none; padding: 4px 2px; font-size: var(--t-xs); color: var(--accent); text-decoration: underline dotted; }
 .why:hover { background: none; }
 .why-note { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: var(--s2); color: var(--fg); }
 .why-note p { margin: 0 0 var(--s1); }
@@ -141,7 +145,7 @@ button.nav-link:hover { background: var(--hover); }
 }
 .app.rail .nav-link:has(.count.hot) { color: var(--live-approval); }
 .app.rail .why, .app.rail .why-note, .app.rail .jump .kbd { display: none; }
-.app.rail .svc { padding: var(--s3) 0 0; }
+.app.rail .svc { padding: var(--s2) 0; background: none; border: none; } /* the rail: the dots only, no card */
 .app.rail .svc .row { justify-content: center; min-height: 24px; } /* the row carries the tooltip too: a 24 px target */
 
 .muted { color: var(--muted); }
@@ -209,6 +213,13 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .act-menu { display: none; }
 .menu .menu-item.act-item { display: flex; gap: var(--s4); justify-content: space-between; }
 .act-item .n { color: var(--muted); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
+/* v0.4.0 final: also wherever the toolbar has less than 940 px (a 1,200 px window beside the 272 px sidebar), so the
+   row never wraps. */
+.tb-wrap { container-type: inline-size; }
+@container (max-width: 939px) {
+  .seg-activity { display: none; }
+  .act-menu { display: inline-flex; }
+}
 @media (min-width: 1200px) {
   .app.panel-open .seg-activity { display: none; }
   .app.panel-open .act-menu { display: inline-flex; }
@@ -425,7 +436,7 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .dirty-tile .tile-1 > :not(b) { flex: none; }
 .dirty-tile .tag { margin-left: var(--s1); }
 /* Two columns where the Overview has room (round 3): from 1,336 px of its own width — a 1,600 px window with the
-   default sidebar and the panel closed — and only when both sides have something: Waiting for me and Working on the
+   216 px sidebar of round 3, 1,656 px with the 272 px default of v0.4.0, the panel closed — and only when both sides have something: Waiting for me and Working on the
    left, Uncommitted changes as a list on the right, Continue where you left off across both below. */
 .ov-wrap { container-type: inline-size; }
 @container (min-width: 1336px) {
@@ -453,7 +464,7 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 /* ---- The details panel (§23.5): non-modal, beside the list from 1,200 px (the sidebar a rail below 1,600 px),
    over it below. It scrolls on its own; the list keeps its place. No slide (reduced motion or not). ---- */
 .app { --panel-w: 384px; }
-.app.panel-open { grid-template-columns: var(--side-w, 216px) minmax(0, 1fr) var(--panel-w); }
+.app.panel-open { grid-template-columns: var(--side-w, 272px) minmax(0, 1fr) var(--panel-w); }
 .app.rail.panel-open { grid-template-columns: 56px minmax(0, 1fr) var(--panel-w); }
 .panel { position: sticky; top: 0; height: 100vh; overflow-y: auto; scroll-padding-top: 4.5rem; /* focus never under its sticky header */ border-left: 1px solid var(--line); background: var(--panel); }
 @media (max-width: 1199px) {
@@ -467,7 +478,7 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .resizer:hover::after, .resizer:focus-visible::after, .resizer:active::after { background: var(--accent); }
 .resizer:focus-visible { outline: none; }
 .resizer:focus-visible::after { left: 2px; width: 4px; } /* the focus indicator: a 4 px accent line */
-.resizer-side { left: calc(var(--side-w, 216px) - 4px); }
+.resizer-side { left: calc(var(--side-w, 272px) - 4px); }
 .resizer-panel { right: calc(var(--panel-w) - 4px); }
 .app.rail .resizer-side, .app:not(.panel-open) .resizer-panel, .app.signed-out .resizer { display: none; }
 body.resizing { cursor: col-resize; user-select: none; }

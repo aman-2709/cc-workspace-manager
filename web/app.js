@@ -799,7 +799,7 @@ function isRail(width, folded, panelOpen) {
 // ---- polish round 2: the resizable sidebar and details panel, and the table's column widths ----------------
 
 // The sidebar's and the panel's widths (px): the default, and the range a drag or the keys may set.
-const SIDE_W = { def: 216, min: 184, max: 320, rail: 56 };
+const SIDE_W = { def: 272, min: 184, max: 320, rail: 56 }; // 272 (v0.4.0 final): an 18 px name, 15 px items
 const PANEL_W = { def: 384, min: 340, max: 640 }; // 384 (round 3): the longest Claude label fits at 1,280 px beside it
 // Each table column's minimum width (px): below it a column's text would no longer say anything. `when` and `acts`
 // are fixed (8.5rem and 5rem in app.css; a node test keeps them equal). The list never gets narrower than its
@@ -1555,6 +1555,7 @@ function startApp() {
         item("open", "terminal", "Open sessions", "#/projects?live=open"),
         item("uncommitted", "diff", "Uncommitted", "#/projects"),
         item("missing", "folder", "Missing", "#/projects")),
+      // Settings at the foot, above the status card (v0.4.0 final); nothing new in between.
       h("ul", { class: "nav nav-end" }, item("settings", "gear", "Settings", "#/settings")),
       h("div", { class: "svc", "aria-label": "Service" },
         row(serviceMark, service),
@@ -2682,7 +2683,9 @@ function startApp() {
     // A waiting order shows once the pointer and focus have left the list (§23.6).
     content.addEventListener("mouseleave", () => applyPending());
     content.addEventListener("focusout", () => setTimeout(() => applyPending(), 0)); // after focus has moved
-    pageEl.replaceChildren(tools.bar, tools.meta, content);
+    // The toolbar's wrapper is a size container: the activity segment gives way to the Activity menu when the row is
+    // narrow, not only beside the panel (v0.4.0 final: the wider sidebar).
+    pageEl.replaceChildren(h("div", { class: "tb-wrap" }, tools.bar), tools.meta, content);
     ui = { tools, content, frame: null };
     refitOnResize(content, () => { sizeColumns(); fitGit(content); });
     syncToolbar();
