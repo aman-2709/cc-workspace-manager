@@ -443,11 +443,12 @@ dialog.keys-sheet { padding: var(--s4) var(--s5); }
 .dirty-tile .tile-1 > b { flex: 0 1 auto; min-width: 0; }
 .dirty-tile .tile-1 > :not(b) { flex: none; }
 .dirty-tile .tag { margin-left: var(--s1); }
-/* Two columns where the Overview has room (round 3): from 1,336 px of its own width — a 1,600 px window with the
-   216 px sidebar of round 3, 1,656 px with the 272 px default of v0.4.0, the panel closed — and only when both sides have something: Waiting for me and Working on the
+/* Two columns where the Overview has room (round 3): from 1,280 px of its own width — a 1,600 px window with the 272 px
+   default sidebar of v0.4.0 and the panel closed (1,336 px with round 3's 216 px sidebar; lowered so the 1,600 px intent
+   holds) — and only when both sides have something: Waiting for me and Working on the
    left, Uncommitted changes as a list on the right, Continue where you left off across both below. */
 .ov-wrap { container-type: inline-size; }
-@container (min-width: 1336px) {
+@container (min-width: 1280px) {
   .ov:has(> .ov-dirty):has(> .ov-waiting, > .ov-work) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
   .ov:has(> .ov-dirty):has(> .ov-waiting, > .ov-work) > .ov-waiting, .ov:has(> .ov-dirty):has(> .ov-waiting, > .ov-work) > .ov-work { grid-column: 1; }
   .ov:has(> .ov-dirty):has(> .ov-waiting, > .ov-work) > .ov-dirty { grid-column: 2; grid-row: 1; }

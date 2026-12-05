@@ -1871,14 +1871,14 @@ test("the product name wraps beside the fold button instead of being cut (round 
   assert.match(polishCss(), /^\.brand \.full \{ flex: 1; min-width: 0; white-space: normal; line-height: 1\.25; \}/m);
 });
 
-test("Overview: two columns where it has room (≥ 1,336 px of its own width), only with both sides filled; one column below (round 3)", () => {
+test("Overview: two columns where it has room (≥ 1,280 px of its own width; 1,336 in round 3), only with both sides filled; one column below", () => {
   const css = polishCss();
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /pageEl\.replaceChildren\(h\("div", \{ class: "ov-wrap" \}, ovEl\)\);/, "a wrapper is the size container");
   assert.match(css, /^\.ov-wrap \{ container-type: inline-size; \}/m, "only the Overview is contained");
-  assert.strictEqual(1600 - 216 - 48, 1336, "1,336 px: a 1,600 px window with round 3's 216 px sidebar, main's padding, the panel closed");
-  assert.strictEqual(1656 - 272 - 48, 1336, "with v0.4.0's 272 px default sidebar: a 1,656 px window");
-  const block = css.match(/@container \(min-width: 1336px\) \{([\s\S]*?)\n\}/)[1];
+  assert.strictEqual(1600 - 272 - 48, 1280, "1,280 px: a 1,600 px window with v0.4.0's 272 px default sidebar, main's padding, the panel closed");
+  assert.strictEqual(1600 - 216 - 48, 1336, "round 3's 1,336 px was the same window with the 216 px sidebar");
+  const block = css.match(/@container \(min-width: 1280px\) \{([\s\S]*?)\n\}/)[1];
   assert.match(block, /\.ov:has\(> \.ov-dirty\):has\(> \.ov-waiting, > \.ov-work\) \{ grid-template-columns: minmax\(0, 3fr\) minmax\(0, 2fr\);/, "both sides filled");
   assert.match(block, /> \.ov-waiting, [^{]*> \.ov-work \{ grid-column: 1; \}/, "left: Waiting for me and Working");
   assert.match(block, /> \.ov-dirty \{ grid-column: 2; grid-row: 1; \}/, "right: Uncommitted");
