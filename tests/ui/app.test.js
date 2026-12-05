@@ -1986,3 +1986,30 @@ test("Copy resume names its target and copies only that session; a Waiting row o
   assert.match(js, /parts\.push\(h\("p", \{ class: "resume-target" \}, "Resumes "/, "the panel names the session above the command");
   assert.doesNotMatch(js, /resume[^\n]*open-sessions|open\.map\(\(x\) => [^\n]*resume/, "no resume for open sessions");
 });
+
+test("the palette: every project whatever the filter; an exact name first; a short path for duplicate names unless private (round 4)", () => {
+  const { paletteItems: items, paletteMatch: match, PALETTE_PATH: max } = require("../../web/app.js");
+  const projects = [
+    { id: "a", name: "api-gateway", display_path: "~/dev/api-gateway", path: "/h/dev/api-gateway", sessions: { count: 1 } },
+    { id: "b", name: "api", display_path: "~/work/clients/acme/services/backend/src/api", path: "/h/work/clients/acme/services/backend/src/api", sessions: { count: 1 } },
+    { id: "c", name: "api", display_path: "~/dev/api", path: "/h/dev/api", sessions: { count: 0 } },
+  ];
+  const all = items(projects, { privacy: false, liveAvailable: false, missing: 0 });
+  // "api": the two exact names before "api-gateway", which only starts with it.
+  const got = match("api", all).filter((i) => i.kind === "Open details").map((i) => i.id);
+  assert.deepStrictEqual(got, ["details:b", "details:c", "details:a"]);
+  assert.strictEqual(match("api", all)[0].id, "details:b", "Enter opens the details of the first exact match");
+  // Duplicates carry a short path; a unique name none.
+  const detail = Object.fromEntries(all.filter((i) => i.kind === "Open details").map((i) => [i.id, i.detail]));
+  assert.strictEqual(detail["details:a"], null);
+  assert.strictEqual(detail["details:c"], "~/dev/api");
+  assert.ok(detail["details:b"].length <= max && detail["details:b"].endsWith("/backend/src/api") && detail["details:b"].startsWith("…"), detail["details:b"]);
+  assert.deepStrictEqual(match("api backend", all).map((i) => i.id), ["details:b", "copy:b", "path:b"], "the shown path's words match too");
+  // Privacy mode: no path at all (the server sends none; the palette adds none).
+  const priv = items(projects.map((p) => ({ ...p, display_path: "~/x/api", path: undefined })), { privacy: true, liveAvailable: false, missing: 0 });
+  assert.ok(priv.every((i) => !i.detail), "no paths in privacy mode");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.match(js, /const all = await loadAll\(DEFAULT_QUERY\);/, "the unfiltered list, whatever the page shows");
+  assert.match(js, /async function loadAll\(query\) \{[\s\S]*?buildQuery\(query, PAGE_LIMIT, cursor, priv\(\)\)/, "in this tab's privacy mode");
+  assert.match(js, /const p = paletteProject\(arg\);/, "a choice acts on the project from that list");
+});

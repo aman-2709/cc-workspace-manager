@@ -1128,27 +1128,32 @@ function paletteItems(projects, o) {
     ...(o.liveAvailable ? LIVE_FILTERS.map(([v, l]) => ({ id: `live:${v}`, label: `Show ${l === "Open" ? "open sessions" : l.toLowerCase()}`, kind: "Filter" })) : []),
     ...THEMES.map(([v, l]) => ({ id: `theme:${v}`, label: `Theme: ${l}`, kind: "Theme" })),
   ].filter(Boolean);
+  // Round 4: two projects with the same name are told apart by a short path (`detail`), when privacy mode allows.
+  const named = new Map();
+  for (const p of projects) named.set(p.name, (named.get(p.name) || 0) + 1);
   for (const p of projects) {
-    items.push({ id: `details:${p.id}`, label: `${p.name}`, kind: "Open details" });
-    if (!o.privacy && p.sessions && p.sessions.count) items.push({ id: `copy:${p.id}`, label: `${p.name}`, kind: "Copy resume command" });
-    if (!o.privacy && p.path) items.push({ id: `path:${p.id}`, label: `${p.name}`, kind: "Copy path" });
+    const detail = !o.privacy && named.get(p.name) > 1 && p.display_path ? truncatePath(p.display_path, PALETTE_PATH) : null;
+    items.push({ id: `details:${p.id}`, label: `${p.name}`, kind: "Open details", detail });
+    if (!o.privacy && p.sessions && p.sessions.count) items.push({ id: `copy:${p.id}`, label: `${p.name}`, kind: "Copy resume command", detail });
+    if (!o.privacy && p.path) items.push({ id: `path:${p.id}`, label: `${p.name}`, kind: "Copy path", detail });
   }
   return items;
 }
+const PALETTE_PATH = 40; // characters of a duplicate name's path in the palette, cut at a "/" from the start
 
-// The entries that match `query` (every word, in the label or the kind), best first: a label starting with
-// the query, then a word starting with it, then anywhere; at most `limit`. Matching happens here, in the page:
-// the query never reaches the server.
+// The entries that match `query` (every word, in the label, the kind or a duplicate's path), best first: the label
+// exactly (round 4: an exact project name first), a label starting with the query, then a word starting with it,
+// then anywhere; at most `limit`. Matching happens here, in the page: the query never reaches the server.
 function paletteMatch(query, items, limit = 50) {
   const words = (query || "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return items.filter((i) => i.kind === "Page").slice(0, limit);
   const q = words.join(" ");
   const scored = [];
   for (const [n, i] of items.entries()) {
-    const text = `${i.label} ${i.kind}`.toLowerCase();
+    const text = `${i.label} ${i.kind} ${i.detail || ""}`.toLowerCase();
     if (!words.every((w) => text.includes(w))) continue;
     const label = i.label.toLowerCase();
-    const rank = label.startsWith(q) ? 0 : label.split(/[\s\-_/.]+/).some((w) => w.startsWith(words[0])) ? 1 : 2;
+    const rank = label === q ? 0 : label.startsWith(q) ? 1 : label.split(/[\s\-_/.]+/).some((w) => w.startsWith(words[0])) ? 2 : 3;
     scored.push([rank, n, i]);
   }
   return scored.sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, limit).map((x) => x[2]);
@@ -1348,7 +1353,7 @@ if (typeof module !== "undefined") {
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
     copyResumeBlocked, copyResumeShown, copyResumeWhyNot, resumeTargetText, sameResumeTarget, latestIn, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, focusLabel, filterFocus, otherStates, listHeading, LIST_HEADINGS, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
-    KEYS, shortcutFor, paletteItems, paletteMatch, THEMES,
+    KEYS, shortcutFor, paletteItems, paletteMatch, THEMES, PALETTE_PATH,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
     plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
@@ -3594,6 +3599,10 @@ function startApp() {
   let paletteFrom = null;
   let paletteShown = [];
   let paletteAt = 0;
+  // Round 4: the palette searches every project, whatever the page's filter: the unfiltered list (present, not
+  // hidden), read in this tab's privacy mode at each opening. Until it arrives, the loaded list.
+  let palettePool = null;
+  let paletteLoad = 0;
 
   function openPalette() {
     if (!session || paletteDlg.open) return;
@@ -3601,26 +3610,43 @@ function startApp() {
     closeMenu();
     hideTip(0);
     paletteInput.value = "";
+    palettePool = null;
     paletteDlg.showModal();
     renderPalette();
     paletteInput.focus();
+    loadPalettePool();
   }
 
+  async function loadPalettePool() {
+    const seq = ++paletteLoad;
+    try {
+      const all = await loadAll(DEFAULT_QUERY);
+      if (seq !== paletteLoad || !paletteDlg.open) return;
+      palettePool = new Map(all.map((p) => [p.id, p]));
+      renderPalette();
+    } catch (_) { /* the loaded list stays; a 401 signs out */ }
+  }
+  const paletteProject = (id) => (palettePool && palettePool.get(id)) || store.get(id);
+
   function renderPalette() {
-    const items = paletteItems(listed(), { privacy: priv(), liveAvailable: liveAvailable(), missing: stats ? stats.missing : 0 });
+    const items = paletteItems(palettePool ? [...palettePool.values()] : listed(),
+      { privacy: priv(), liveAvailable: liveAvailable(), missing: stats ? stats.missing : 0 });
+    const was = paletteShown[paletteAt] && paletteShown[paletteAt].id; // the choice stays when the full list arrives
     paletteShown = paletteMatch(paletteInput.value, items);
-    paletteAt = Math.min(paletteAt, Math.max(0, paletteShown.length - 1));
+    const again = paletteShown.findIndex((it) => it.id === was);
+    paletteAt = again >= 0 ? again : Math.min(paletteAt, Math.max(0, paletteShown.length - 1));
     if (paletteInput.value === "") paletteAt = 0;
     paletteList.replaceChildren(...(paletteShown.length ? paletteShown.map((it, i) => h("li", {
       id: `pal-${i}`, role: "option", class: "pal-opt", "aria-selected": i === paletteAt ? "true" : "false",
-      onclick: () => runPalette(it) }, h("span", { class: "pal-label", text: it.label }), h("span", { class: "pal-kind", text: it.kind })))
+      onclick: () => runPalette(it) }, h("span", { class: "pal-label", text: it.label }),
+      it.detail ? h("bdi", { class: "pal-detail path", text: it.detail }) : null, h("span", { class: "pal-kind", text: it.kind })))
       : [h("li", { class: "pal-none", role: "presentation", text: "Nothing matches." })]));
     paletteInput.setAttribute("aria-activedescendant", paletteShown.length ? `pal-${paletteAt}` : "");
     const active = paletteList.querySelector('[aria-selected="true"]');
     if (active) active.scrollIntoView({ block: "nearest" });
   }
 
-  paletteInput.addEventListener("input", () => { paletteAt = 0; renderPalette(); });
+  paletteInput.addEventListener("input", () => { paletteAt = 0; paletteShown = []; renderPalette(); });
   paletteInput.addEventListener("keydown", (ev) => {
     const move = (d) => { ev.preventDefault(); if (paletteShown.length) { paletteAt = (paletteAt + d + paletteShown.length) % paletteShown.length; renderPalette(); } };
     if (ev.key === "ArrowDown") move(1);
@@ -3637,7 +3663,7 @@ function startApp() {
 
   async function runPalette(it) {
     const [kind, arg] = it.id.split(/:(.*)/s);
-    const p = store.get(arg);
+    const p = paletteProject(arg);
     paletteFrom = null; // where focus goes is the choice's business
     paletteDlg.close();
     const toProjects = () => navigate({ page: "projects", live: state.live });

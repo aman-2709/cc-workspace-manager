@@ -362,6 +362,7 @@ dialog.palette::backdrop, dialog.keys-sheet::backdrop { background: rgb(0 0 0 / 
 .pal-opt:hover { background: var(--hover); }
 .pal-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pal-kind { flex: none; color: var(--muted); font-size: var(--t-xs); }
+.pal-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--t-xs); } /* a duplicate name's path (round 4) */
 .pal-none { padding: var(--s3); color: var(--muted); }
 .pal-ft { margin: 0; padding: var(--s2) var(--s3); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--t-xs); }
 dialog.keys-sheet { padding: var(--s4) var(--s5); }
