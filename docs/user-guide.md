@@ -387,8 +387,10 @@ the edge and use ← and →; double-click it to go back to the default. Both wi
 and neither grows so far that the table stops fitting.
 
 At the right of every page's heading are **Scan now**, the privacy switch, which says whether privacy mode is
-on ("Privacy on", in yellow) or off, then the **theme** menu (Dark, Light, System) and **Sign out**. The theme is
-also in Settings → This browser and in the command palette ("Theme: Light"); Sign out is also in Settings. To fold
+on ("Privacy on", in yellow) or off, then the **Dark** switch (on: dark, off: light) and **Sign out**. To follow your
+desktop, choose System in Settings → This browser (or "Theme: System" in the command palette); the switch then shows
+the desktop's theme, and flipping it chooses Dark or Light again. Sign out is also in Settings. Settings sits at the
+foot of the sidebar, above the status card. To fold
 the sidebar to a rail of icons, use the button beside its name. Each page has its own
 address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and Forward and a reload keep it.
 
@@ -505,8 +507,8 @@ command; **Esc** closes the palette, the details or a menu. Single keys never ac
 Settings → "Keyboard shortcuts" (or the switch in the **?** list) turns them off in this browser; Ctrl K and the
 arrow keys keep working. Everything is also reachable with the pointer and Tab.
 
-**Theme.** The dashboard is dark by default. Choose Dark, Light or System (follows your desktop) from the theme
-menu in the page's heading row, in Settings → This browser, or in the command palette ("Theme: Light"); your
+**Theme.** The dashboard is dark by default. The **Dark** switch in the page's heading row chooses Dark or Light;
+Settings → This browser and the command palette ("Theme: Light") also offer System, which follows your desktop. Your
 choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
 chosen get.
 

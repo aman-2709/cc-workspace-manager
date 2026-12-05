@@ -551,6 +551,11 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   for duplicates, a heading per kind, Esc back to the invoker); "Live session" and "No open session"; cards with the
   session context first and the selected card marked; the panel's header in view; search a field beside the panel;
   images re-shot. Deferred: empty-palette suggestions, shrinking card rows, the "View session" label.
+- [x] **v0.4.0 final** (2026-12-05, the freeze lifted for this only; frontend only): the sidebar at 272 px (name 18 px
+  bold, 15 px items in 40 px rows, an accent bar on the current page, the Waiting pill, Settings at the foot above one
+  13 px status card); a labelled "Dark" theme switch instead of the theme menu (System in Settings, reflected); the
+  activity segment also folds into its menu below 1,024 px of toolbar; the 1,280 px table re-checked, both themes;
+  images re-shot.
 
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 

@@ -20,8 +20,9 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
 - **A sidebar** with Overview, Projects, Waiting for me, Uncommitted, Missing and Settings and their counts, folding
   to an icon rail (below 1,200 px, or by choice); at its foot what the daemon reports — the connection, the last
   scan, the sandbox in the daemon's own words, where live states come from (with **Why?** when they are degraded),
-  the version. **Scan now**, a **Privacy on/off** switch, the **theme** menu (Dark, Light, System) and **Sign out**
-  sit at the right of every page's heading (the theme and Sign out are in Settings too, the theme in the palette).
+  the version, in one compact card under Settings. **Scan now**, a **Privacy on/off** switch, a **Dark** switch
+  (on: dark, off: light; System is in Settings and the palette) and **Sign out** sit at the right of every page's
+  heading (Sign out is in Settings too).
   On a wide screen the Overview has two columns: what needs you and what is working, beside the uncommitted
   changes. The sidebar and the details panel can
   be resized (drag their edge, or ← → on it; double-click resets), remembered in this browser. Each page has its own address

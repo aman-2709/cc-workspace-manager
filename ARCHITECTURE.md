@@ -2918,3 +2918,30 @@ New commits, one per item; no backend, API or security change.
   added: `sandpiper-queue`, one waiting and one working session; `dunlin-reports`, an older session waiting)
   `round4.js` before (`2c71d7a`) and after, and `polish.js` at 1,280–2,560 px, panel and privacy both ways: no
   horizontal scroll, no console error, no live label or Git count cut.
+
+### v0.4.0 final (2026-12-05; the UI freeze lifted for this change only; frontend only)
+- **Sidebar** (`17cc105`): `SIDE_W.def` 272 (min 184, max 320 unchanged), the CSS fallbacks `var(--side-w, 272px)`;
+  `.brand` at `--t-md` (18 px) bold; `.nav-link` 40 px at `--t-nav` (15 px — a token for the sidebar's items only,
+  so the type-scale test still holds), `.nav` gap 3 px; the current page `box-shadow: inset 3px 0 0 var(--accent)`;
+  `.count.hot` a pill (`--live-approval` with `--accent-fg`, ≥ 4.5:1 in both themes, tested); `.nav-end`
+  (Settings) `margin-top: auto`, so Settings and `.svc` sit at the foot; `.svc` one `--raised` card at `--t-xs`, no
+  card on the rail. With 272 px a 1,200 px window left the toolbar 880 px and its row wrapped: `.tb-wrap` (a size
+  container around `.tb`) folds the activity segment into the Activity menu below 1,024 px of toolbar (`04f8190`; the
+  first cut at 940 px left search about 70 px of text at 1,280 px). The Overview's `@container (min-width: 1336px)`
+  is unchanged: now a 1,656 px window with the default sidebar.
+- **Theme switch** (`eaa8651`): `headTools.theme` is a `button.btn.quiet.switch` with `role="switch"` and
+  `aria-checked`, its name its label "Dark"; `themeSwitchOn(theme, systemDark)` sets `aria-checked`,
+  `themeAfterFlip(on)` the explicit choice a click stores (`setTheme`); `darkQuery`
+  (`matchMedia("(prefers-color-scheme: dark)")`) re-runs `applyTheme` while the choice is `system`. The menu
+  (`themeControl`, `#theme-menu`) and the sun/moon/monitor icons are gone; `THEMES` keeps value and label for
+  Settings' radios and the palette.
+- **Checked:** 676 Rust tests (`CCWM_REQUIRE_*`), 128 node tests, fmt and clippy, before each commit; all 39
+  Playwright scenarios (new `fit-1280`: the sidebar's sizes, the accent edge, the pill, Settings above the status
+  card; the table at 1,280 px with the panel open and closed in both themes — no sideways scroll, the longest live
+  label whole, one toolbar line, search ≥ 9rem; `light-1280` the switch by click, Space and Enter, System on a light
+  and a dark desktop, a flip under System). `polish.js` on the demo dataset, dark at 1,280–2,560 px and light
+  (`THEME=light`) at 1,280–1,844 px, panel and privacy both ways: no horizontal scroll, no console error, no live
+  label or Git count cut, one toolbar line. At 1,280 px with the panel open (the rail) the columns are as before
+  (Project 198, Live session 246, Last activity 136, Git 210 px); with it closed Project (212 → 171) and Git (189 →
+  174) gave way, Live session (252) and Latest session (145) did not. One `scale-500` run under the full suite's
+  load measured a 201 ms long task (limit 200); three reruns measured 126–136 ms.
