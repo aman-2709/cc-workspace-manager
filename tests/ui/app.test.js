@@ -2102,13 +2102,13 @@ test("the sidebar (v0.4.0 final): 15 px items in 40 px rows ~3 px apart, the cur
   }
 });
 
-test("the toolbar keeps one line beside the wider sidebar: the activity segment gives way to its menu below 940 px of toolbar (v0.4.0 final)", () => {
+test("the toolbar keeps one line beside the wider sidebar: the activity segment gives way to its menu below 1,024 px of toolbar (v0.4.0 final)", () => {
   const css = polishCss();
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /pageEl\.replaceChildren\(h\("div", \{ class: "tb-wrap" \}, tools\.bar\), tools\.meta, content\);/);
   assert.match(css, /^\.tb-wrap \{ container-type: inline-size; \}/m);
-  assert.match(css, /@container \(max-width: 939px\) \{\n  \.seg-activity \{ display: none; \}\n  \.act-menu \{ display: inline-flex; \}\n\}/);
-  assert.ok(1200 - 272 - 48 < 940 && 1280 - 272 - 48 >= 940, "1,200 px with the sidebar: the menu; 1,280 px: the segment");
+  assert.match(css, /@container \(max-width: 1023px\) \{\n  \.seg-activity \{ display: none; \}\n  \.act-menu \{ display: inline-flex; \}\n\}/);
+  assert.ok(1280 - 272 - 48 < 1024 && 1344 - 272 - 48 >= 1024, "up to a 1,343 px window with the default sidebar: the menu (search keeps room); from 1,344 px: the segment");
 });
 
 test("the theme switch: \"Dark\", on = dark; a flip is an explicit choice; under System it shows the system's theme (v0.4.0 final)", () => {

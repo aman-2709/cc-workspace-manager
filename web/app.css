@@ -221,10 +221,10 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .act-menu { display: none; }
 .menu .menu-item.act-item { display: flex; gap: var(--s4); justify-content: space-between; }
 .act-item .n { color: var(--muted); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
-/* v0.4.0 final: also wherever the toolbar has less than 940 px (a 1,200 px window beside the 272 px sidebar), so the
-   row never wraps. */
+/* v0.4.0 final: also wherever the toolbar has less than 1,024 px (up to a 1,343 px window beside the 272 px sidebar), so
+   the row never wraps and the search keeps room (at 1,280 px the full segment left it about 70 px of text). */
 .tb-wrap { container-type: inline-size; }
-@container (max-width: 939px) {
+@container (max-width: 1023px) {
   .seg-activity { display: none; }
   .act-menu { display: inline-flex; }
 }
