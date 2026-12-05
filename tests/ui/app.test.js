@@ -2013,3 +2013,24 @@ test("the palette: every project whatever the filter; an exact name first; a sho
   assert.match(js, /async function loadAll\(query\) \{[\s\S]*?buildQuery\(query, PAGE_LIMIT, cursor, priv\(\)\)/, "in this tab's privacy mode");
   assert.match(js, /const p = paletteProject\(arg\);/, "a choice acts on the project from that list");
 });
+
+test("the palette: a heading per kind instead of the kind on every row; the active row in the accent; Esc back to the invoker (round 4)", () => {
+  const { paletteItems: items, paletteMatch: match, paletteGroups: groups } = require("../../web/app.js");
+  const projects = [{ id: "a", name: "harbor-api", path: "/h/harbor-api", sessions: { count: 2 } }, { id: "b", name: "uncommitted-tools", path: "/h/u", sessions: { count: 0 } }];
+  const all = items(projects, { privacy: false, liveAvailable: true, missing: 0 });
+  const g = groups(match("", all));
+  assert.deepStrictEqual(g.map((x) => x.heading), ["Pages"], "empty: the pages under one heading");
+  const h = groups(match("harbor", all));
+  assert.deepStrictEqual(h.map((x) => [x.heading, x.items.map((i) => i.id)]), [["Projects", ["details:a"]], ["Copy resume command", ["copy:a"]], ["Copy path", ["path:a"]]]);
+  // Groups in the order of their best match: the Uncommitted page (an exact label) before the project that starts with it.
+  const u = groups(match("uncommitted", all));
+  assert.strictEqual(u[0].heading, "Pages");
+  assert.ok(u.flatMap((x) => x.items).length === match("uncommitted", all).length, "nothing lost");
+  const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
+  assert.doesNotMatch(js, /pal-kind/, "no kind on the rows");
+  assert.match(js, /paletteShown = groups\.flatMap\(\(g\) => g\.items\);/, "the keyboard follows the shown order");
+  assert.match(js, /h\("div", \{ role: "group", class: "pal-group", "aria-labelledby": `pal-g\$\{gi\}` \}/, "a labelled group in the listbox");
+  assert.match(polishCss(), /^\.pal-opt\[aria-selected="true"\], \.pal-opt\[aria-selected="true"\] \.path \{ background: var\(--accent\); color: var\(--accent-fg\); \}/m);
+  assert.match(js, /if \(!back\) return; \/\/ a choice moves focus where it acts/);
+  assert.match(js, /if \(again && again !== document\.body\) again\.focus\(\); else mainEl\.focus\(\);/, "Esc: focus back to the invoker, or its row");
+});

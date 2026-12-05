@@ -1139,7 +1139,20 @@ function paletteItems(projects, o) {
   }
   return items;
 }
-const PALETTE_PATH = 40; // characters of a duplicate name's path in the palette, cut at a "/" from the start
+const PALETTE_PATH = 40;
+
+// The palette's matches under a heading per kind (round 4: no kind repeated on every row): the groups in the order
+// of their best match, the matches in theirs. Keyboard order is this order.
+const PALETTE_GROUPS = { Page: "Pages", Filter: "Filters", Theme: "Theme", "Open details": "Projects",
+  "Copy resume command": "Copy resume command", "Copy path": "Copy path" };
+function paletteGroups(matches) {
+  const groups = new Map();
+  for (const it of matches) {
+    if (!groups.has(it.kind)) groups.set(it.kind, { heading: PALETTE_GROUPS[it.kind] || it.kind, items: [] });
+    groups.get(it.kind).items.push(it);
+  }
+  return [...groups.values()];
+} // characters of a duplicate name's path in the palette, cut at a "/" from the start
 
 // The entries that match `query` (every word, in the label, the kind or a duplicate's path), best first: the label
 // exactly (round 4: an exact project name first), a label starting with the query, then a word starting with it,
@@ -1353,7 +1366,7 @@ if (typeof module !== "undefined") {
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
     keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
     copyResumeBlocked, copyResumeShown, copyResumeWhyNot, resumeTargetText, sameResumeTarget, latestIn, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, focusLabel, filterFocus, otherStates, listHeading, LIST_HEADINGS, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
-    KEYS, shortcutFor, paletteItems, paletteMatch, THEMES, PALETTE_PATH,
+    KEYS, shortcutFor, paletteItems, paletteMatch, THEMES, PALETTE_PATH, PALETTE_GROUPS, paletteGroups,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
     readPrefs, buildQuery, withView, withSort, relativeTime, gitSummary, paginate, reconnectDelay, wsUrl,
     plural, describeUnreadable, discoveryTitle, degradedSummary, truncatePath, calendarDaysAgo,
@@ -3589,7 +3602,7 @@ function startApp() {
   const paletteInput = h("input", { type: "text", class: "pal-in", role: "combobox", "aria-expanded": "true", "aria-controls": "pal-list",
     "aria-autocomplete": "list", "aria-label": "Jump to a page, a filter or a project", placeholder: "Jump to a page, a filter or a project…",
     autocomplete: "off", spellcheck: "false" });
-  const paletteList = h("ul", { id: "pal-list", class: "pal-list", role: "listbox", "aria-label": "Results" });
+  const paletteList = h("div", { id: "pal-list", class: "pal-list", role: "listbox", "aria-label": "Results" });
   const paletteDlg = h("dialog", { class: "palette", "aria-label": "Command palette" },
     h("div", { class: "pal-h" }, icon("search"), paletteInput),
     paletteList,
@@ -3632,15 +3645,21 @@ function startApp() {
     const items = paletteItems(palettePool ? [...palettePool.values()] : listed(),
       { privacy: priv(), liveAvailable: liveAvailable(), missing: stats ? stats.missing : 0 });
     const was = paletteShown[paletteAt] && paletteShown[paletteAt].id; // the choice stays when the full list arrives
-    paletteShown = paletteMatch(paletteInput.value, items);
+    const groups = paletteGroups(paletteMatch(paletteInput.value, items));
+    paletteShown = groups.flatMap((g) => g.items);
     const again = paletteShown.findIndex((it) => it.id === was);
     paletteAt = again >= 0 ? again : Math.min(paletteAt, Math.max(0, paletteShown.length - 1));
     if (paletteInput.value === "") paletteAt = 0;
-    paletteList.replaceChildren(...(paletteShown.length ? paletteShown.map((it, i) => h("li", {
-      id: `pal-${i}`, role: "option", class: "pal-opt", "aria-selected": i === paletteAt ? "true" : "false",
-      onclick: () => runPalette(it) }, h("span", { class: "pal-label", text: it.label }),
-      it.detail ? h("bdi", { class: "pal-detail path", text: it.detail }) : null, h("span", { class: "pal-kind", text: it.kind })))
-      : [h("li", { class: "pal-none", role: "presentation", text: "Nothing matches." })]));
+    let i = 0;
+    const option = (it) => {
+      const n = i++;
+      return h("div", { id: `pal-${n}`, role: "option", class: "pal-opt", "aria-selected": n === paletteAt ? "true" : "false",
+        onclick: () => runPalette(it) }, h("span", { class: "pal-label", text: it.label }),
+      it.detail ? h("bdi", { class: "pal-detail path", text: it.detail }) : null);
+    };
+    paletteList.replaceChildren(...(paletteShown.length ? groups.map((g, gi) => h("div", { role: "group", class: "pal-group", "aria-labelledby": `pal-g${gi}` },
+      h("div", { id: `pal-g${gi}`, class: "pal-gh", role: "presentation", text: g.heading }), ...g.items.map(option)))
+      : [h("div", { class: "pal-none", role: "presentation", text: "Nothing matches." })]));
     paletteInput.setAttribute("aria-activedescendant", paletteShown.length ? `pal-${paletteAt}` : "");
     const active = paletteList.querySelector('[aria-selected="true"]');
     if (active) active.scrollIntoView({ block: "nearest" });
@@ -3653,10 +3672,16 @@ function startApp() {
     else if (ev.key === "ArrowUp") move(-1);
     else if (ev.key === "Enter") { ev.preventDefault(); if (paletteShown[paletteAt]) runPalette(paletteShown[paletteAt]); }
   });
+  // Closed without a choice (Esc, the backdrop): focus goes back to what opened it (round 4) — that element, or, when
+  // a live update replaced it, the same row or control; else the page.
   paletteDlg.addEventListener("close", () => {
     const back = paletteFrom;
     paletteFrom = null;
-    if (back && back.isConnected && back !== document.body && document.activeElement === document.body) back.focus();
+    if (!back) return; // a choice moves focus where it acts
+    const row = back.closest && back.closest("[data-key]");
+    const again = back.isConnected ? back
+      : (back.id && document.getElementById(back.id)) || (row && document.querySelector(`[data-key="${CSS.escape(row.dataset.key)}"]`));
+    if (again && again !== document.body) again.focus(); else mainEl.focus();
   });
   // A click outside the box (on the backdrop) closes it.
   paletteDlg.addEventListener("click", (ev) => { if (ev.target === paletteDlg) paletteDlg.close(); });
