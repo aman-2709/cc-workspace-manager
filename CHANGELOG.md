@@ -20,8 +20,10 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
 - **A sidebar** with Overview, Projects, Waiting for me, Uncommitted, Missing and Settings and their counts, folding
   to an icon rail (below 1,200 px, or by choice); at its foot what the daemon reports — the connection, the last
   scan, the sandbox in the daemon's own words, where live states come from (with **Why?** when they are degraded),
-  the version. **Scan now** and a **Privacy on/off** switch sit at the right of every page's heading; the theme
-  (Dark, Light, System) is in Settings and the palette, Sign out in Settings. The sidebar and the details panel can
+  the version. **Scan now**, a **Privacy on/off** switch, the **theme** menu (Dark, Light, System) and **Sign out**
+  sit at the right of every page's heading (the theme and Sign out are in Settings too, the theme in the palette).
+  On a wide screen the Overview has two columns: what needs you and what is working, beside the uncommitted
+  changes. The sidebar and the details panel can
   be resized (drag their edge, or ← → on it; double-click resets), remembered in this browser. Each page has its own address
   (`#/overview`, `#/projects`, `#/projects?live=waiting`, `#/settings`): Back, Forward and reload keep it.
 - **The details panel**, beside the list (over it on a narrow window): Right now (each open session with its title
@@ -40,7 +42,8 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
   `config.toml`, or a browser that chose cards, keeps them). The table never scrolls sideways: the columns it
   shows depend on the window and on the details panel. Columns: Project (the name over its path), Claude, Last
   activity (an estimated time says "estimated" under it), Git ("clean" or "N changed"; the counts per kind on a
-  wide window), Latest session. The Claude column is as wide as its longest state; Latest session takes the rest. Open sessions come first under "Open sessions · N".
+  wide window, where they fit), Latest session. The Claude column is as wide as its longest state; Latest session
+  takes the rest. Live states and Git counts are never cut off: they wrap instead. Open sessions come first under "Open sessions · N".
 - **The toolbar**: search; All · Today · This week · Inactive · Dormant with their counts; **Filters** and **Sort**
   menus; applied filters as removable chips with "Clear filters".
 - **Cards** are flat: name and last activity, the session's state, the path, the Git line (the latest commit in its
@@ -57,8 +60,8 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
 - Tooltips (times, live states, cut-off text) use one shared tooltip that keyboard focus shows too; text cut with
   "…" can be focused for it.
 - **Larger text:** the body is 16 px, nothing is smaller than 13 px.
-- **Copy resume** stays in place everywhere; with nothing to copy, or in privacy mode, it is disabled (greyed, with
-  a dashed border) and says why.
+- **Copy resume** shows only where there is a session to resume; in privacy mode it stays in place, disabled
+  (greyed, with a dashed border), and says why. **Details** is filled only where a session waits for you.
 - One timestamp format everywhere ("Dec 4, 2026, 2:43 AM"), without seconds.
 
 ### API

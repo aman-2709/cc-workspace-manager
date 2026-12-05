@@ -2837,3 +2837,37 @@ New commits, one per item:
   the panel open; status block 13 → 14 px; controls 28/33 → 32 px; icons 16 → 18 px.
 - **Seen, not changed (predates the round):** at 1,844 px with the per-kind Git counts, harbor-api's "1 staged 4
   modified 2 untracked ↑3" does not fit Git's 19 % share beside the branch's 2.5rem minimum, and "↑3" is clipped.
+
+### Polish round 3 (2026-12-04, frontend only)
+New commits, one per item (`545164e` amended before any push to fix its own test):
+- **Panel at 384 px** (`32bbe95`): `PANEL_W.def` and `.app { --panel-w }`; at 1,280 px beside the panel the table is
+  790 px and the longest demo label (324 px) fits.
+- **Git never clips** (`f6e28d4`): `gitParts(git, compact)`/`gitLine(git, compact)` ("N changed", tracking kept).
+  `gitAlt(el, full, short)` puts both forms in the table's `.git` and the card's line (`data-git-fit`, and
+  `data-git-alt` when they differ); `fitGit(root)` — after `sizeColumns` on every render and from the content's
+  `ResizeObserver` — measures with the full form, then sets `.short`, then `.wrap` (the table cell wraps, branch first;
+  the card's `.g-status` is an inline block so the line breaks between branch and counts). `gitLineNodes` builds the
+  card's line from the same parts and `GIT_SEP` as `gitLine`.
+- **Heading row** (`d295118`): `headTools` — Scan now, Privacy, `.head-gap`, the theme menu (`themeControl`, `#theme` /
+  `#theme-menu`, `menuKeys`, the moon/sun/monitor icons back) and Sign out (`#signout`); `.quiet` (no fill or border
+  until hovered); `applyTheme` keeps the button, the menu, Settings' radios in step; Settings' Sign out is
+  `#settings-signout`.
+- **Labels and names** (`f3977a6`): live labels wrap (`.live-label` `white-space: normal` in cards, `td.c-live`, Waiting
+  rows; the dot at `margin-top: calc((1lh - 0.6rem) / 2)`); `nameText(cls, name, tag, fit)` marks names
+  `data-tip-cut`, and `showTip` skips such an element unless it is cut (the tile's name inside its button: no
+  `data-fit`).
+- **Cards** (`bfad16e`): `minmax(20rem, 1fr)`.
+- **Details** (`7892098`): filled where `attentionState(p.live)` (cards) and on every Waiting for me row.
+- **Copy resume** (`8558d50`): `copyResumeShown(p, privacy)` → `copy` / `disabled` (privacy) / `space` (no recorded
+  session: `.placeholder`, `visibility: hidden`, `inert`, `aria-hidden`).
+- **Sidebar** (`ed8de8f`): the fold control is `.brand .fold` (an `icon-btn quiet`, `aria-label`/`data-tip` "Fold the
+  sidebar" / "Unfold the sidebar"), the name in `.brand-name` wraps; `hot` on the Waiting count when
+  `live.waiting_for_me > 0`. The Continue rows' › is an `icon-btn` (32 × 32; a test keeps it ≥ 24).
+- **Overview** (`545164e`): `.ov-wrap` (`container-type: inline-size`) around `.ov`; `@container (min-width: 1336px)`
+  with `:has()` so both sides must hold something; sections carry `ov-waiting`, `ov-work`, `ov-cont`, `ov-dirty`.
+- **Checked:** 676 Rust tests (`CCWM_REQUIRE_*`), 117 node tests, fmt and clippy; all 35 Playwright scenarios of
+  `e2e.js` (the theme menu by pointer and keyboard, both Sign outs, the fold beside the name, filled Details, the
+  no-session placeholder); `polish.js` before (`9f20ca7`) and after on the demo dataset at 1,280–2,560 px, panel and
+  privacy both ways: no horizontal scroll, no console error, no live label and no Git count cut anywhere, a name that
+  fits shows no tooltip (it did), Details filled on 3 cards (was 6), the Overview in two columns at 1,600 px and up
+  with the panel closed (and at 2,560 px with it open).

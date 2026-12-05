@@ -540,6 +540,11 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   Scan now and a labelled privacy toggle in the heading row, the theme in Settings and the palette, Sign out in
   Settings; resizable sidebar and details panel (separators, clamped so the table fits, remembered); the Claude column
   sized to its longest label; the page a step darker than its panels, 18 px icons, 32 px controls; images re-shot.
+- [x] **Polish round 3** (2026-12-04, frontend only): the panel at 384 px; Git counts never clip ("N changed", then
+  wrap); theme menu and Sign out in the heading row (quiet) and in Settings; live labels wrap; name tooltips only when
+  cut; cards ≥ 20rem; Details filled only where a session waits for the user; no Copy resume without a session (space
+  kept); the Overview in two columns where it has room; the fold control beside the name; the Waiting count coloured
+  when above 0; images re-shot.
 
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 

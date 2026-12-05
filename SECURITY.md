@@ -31,7 +31,7 @@ search text, project id or token) and exchanges it for a 32-byte session token (
 constant time, sliding 30-day expiry). Rotation is **enforced**: after 24 h (+60 s slack) a token is
 accepted only by `POST /api/v1/auth/rotate`; the previous token stays valid for 60 s. At most 10
 browser sessions are live; an 11th revokes the least recently used. Expired sessions are purged
-hourly. "Sign out" (in Settings) and `ccwm auth revoke-all` revoke sessions.
+hourly. "Sign out" (in every page's heading row, and in Settings) and `ccwm auth revoke-all` revoke sessions.
 
 **TCP peer-UID check.** For every accepted loopback connection the daemon finds the socket of the
 client's end of the connection and serves it only if that socket belongs to the daemon's effective UID.

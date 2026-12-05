@@ -229,7 +229,7 @@ Keep `127.0.0.1` as it is: `localhost` is a different origin, and the sign-in do
 so anyone who can reach the forwarded port could use a leaked sign-in link or token through it
 ([SECURITY.md](../SECURITY.md#residual-risks)).
 
-To sign out a browser, use **Sign out** in Settings. `ccwm auth revoke-all` signs out every browser.
+To sign out a browser, use **Sign out** (the last icon in the page's heading row, or in Settings). `ccwm auth revoke-all` signs out every browser.
 
 ## 6. Live sessions
 
@@ -386,9 +386,10 @@ it says. Drag the sidebar's right edge (or the details panel's left edge) to mak
 the edge and use ← and →; double-click it to go back to the default. Both widths are remembered in this browser,
 and neither grows so far that the table stops fitting.
 
-At the right of every page's heading are **Scan now** and the privacy switch, which says whether privacy mode is
-on ("Privacy on", in yellow) or off. The theme (Dark, Light, System) is in Settings → This browser, and in the
-command palette ("Theme: Light"); **Sign out** is in Settings. Each page has its own
+At the right of every page's heading are **Scan now**, the privacy switch, which says whether privacy mode is
+on ("Privacy on", in yellow) or off, then the **theme** menu (Dark, Light, System) and **Sign out**. The theme is
+also in Settings → This browser and in the command palette ("Theme: Light"); Sign out is also in Settings. To fold
+the sidebar to a rail of icons, use the button beside its name. Each page has its own
 address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and Forward and a reload keep it.
 
 **The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
@@ -456,8 +457,8 @@ Code session on its own line (only while one is open), the path, then:
 - the session line: the latest session's title, when it was last active and the number of recorded sessions ("24
   recorded sessions"); "No Claude Code sessions yet" otherwise.
 
-At the bottom of every card: **Details** (highlighted while a session is open), **Copy resume** (greyed out, with
-the reason when you point at it, when there is no session to resume or in privacy mode) and **⋯** with more
+At the bottom of every card: **Details** (filled while a session waits for you), **Copy resume** (only when there
+is a session to resume; greyed out, with the reason when you point at it, in privacy mode) and **⋯** with more
 actions. All cards in a row have the same height. How a project was found and whether it is
 fully watched are in **Details** ("Found from", "Watching").
 
@@ -489,8 +490,9 @@ command; **Esc** closes the palette, the details or a menu. Single keys never ac
 Settings → "Keyboard shortcuts" (or the switch in the **?** list) turns them off in this browser; Ctrl K and the
 arrow keys keep working. Everything is also reachable with the pointer and Tab.
 
-**Theme.** The dashboard is dark by default. Choose Dark, Light or System (follows your desktop) in Settings → This
-browser, or in the command palette ("Theme: Light"); your choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
+**Theme.** The dashboard is dark by default. Choose Dark, Light or System (follows your desktop) from the theme
+menu in the page's heading row, in Settings → This browser, or in the command palette ("Theme: Light"); your
+choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
 chosen get.
 
 **Privacy mode.** The **Privacy off/on** switch at the right of the page's heading hides paths, user names, remote URLs, session titles,
