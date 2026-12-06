@@ -64,8 +64,12 @@ date and the result.
 - [ ] The **Release** workflow builds the musl binary and `THIRD_PARTY_LICENSES`, packages
   `ccwm-<version>-x86_64-unknown-linux-musl.tar.gz` + `SHA256SUMS`, and creates a **draft** release
   (`environment: release`; add a required reviewer in the repository settings for a further gate).
-- [ ] 👤 Download the draft's assets, run `sha256sum -c SHA256SUMS`, and compare with the local build (the
-  archive is reproducible for the same commit, toolchain and `SOURCE_DATE_EPOCH`).
+- [ ] 👤 Download the draft's assets, run `sha256sum -c SHA256SUMS`, and compare with the local build. For the
+  same commit, toolchain and `SOURCE_DATE_EPOCH` every file in the archive is identical **except the binary**: it
+  embeds the build host's toolchain and cargo registry paths (`/home/runner/…` on GitHub), so its hash differs from
+  a local build's (seen for 0.4.0). Compare the file list and every other file (`diff -r` of the two unpacked
+  archives), and smoke test the draft's binary in a synthetic environment (`serve`, `status`, `open --print`,
+  `scan`, `doctor`; its version line names the tagged commit).
 - [ ] 👤 Write the release notes: the CHANGELOG section, the tested environments (only those actually
   tested), the history audit, known limitations. Then publish the draft.
 - [ ] 👤 Publish the security contact in `SECURITY.md` (or enable private vulnerability reporting).
