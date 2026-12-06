@@ -3,7 +3,7 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.4.0] — 2026-12-03
+## [0.4.0] — 2026-12-06
 
 A redesigned dashboard (REQUIREMENTS.md §23): it opens on an Overview of what needs you and where you left off,
 Projects is a table that fits the window, and a project's details open beside the list instead of over it. The
