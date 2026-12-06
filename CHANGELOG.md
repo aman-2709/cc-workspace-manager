@@ -101,9 +101,10 @@ systemd 255, Git 2.43.0) with synthetic data in a real Chromium; the maintainer 
 - Scripts that read prompts from `GET /projects/{id}/sessions` must add `prompts=1`.
 
 ### Not run
-- CI, a release build of the archive, the release workflow, and the check on the maintainer's real data — the
-  maintainer's steps. Screen readers were not run; the accessibility checks are what a browser can verify
-  (`docs/design/v0.4/`, ARCHITECTURE.md §17).
+- The fresh-account install and the two-user check (install scripts, systemd unit, authentication, peer checks
+  and sandbox unchanged since 0.3.0). Screen readers were not run; the accessibility checks are what a browser can
+  verify (`docs/design/v0.4/`, ARCHITECTURE.md §17). CI, the release workflow and the maintainer's check on real
+  data ran before the release (this list said otherwise in the 0.4.0 archive, written before them).
 
 ## [0.3.0] — 2026-12-02
 

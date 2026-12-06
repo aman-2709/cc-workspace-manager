@@ -22,11 +22,9 @@ If you use Claude Code across many projects, it gets hard to remember where each
 - **Privacy mode**, enforced by the server: it hides paths, user names, remote URLs, session titles, prompts and resume commands, for screen sharing.
 - **Sandboxed and local**: read-only on your projects, loopback only, no telemetry. Landlock and a seccomp filter keep the daemon to what it needs.
 
-| Overview | Projects (table) |
+| Overview | Projects (cards) |
 |---|---|
-| ![The Overview: Waiting for me (needs approval, needs your answer, waiting for input), Working and Also open as chips, Continue where you left off, Uncommitted changes](docs/images/overview-dark.png) | ![The Projects table: open sessions first, with the Live session column, last activity, Git and the latest session](docs/images/table-dark.png) |
-| **Details** | **Cards** |
-| ![The details panel: Right now with the open session, the resume command and its second-copy warning, the latest session, Git and the project](docs/images/detail-dark.png) | ![The card view: each card shows its live state and latest session, then Git and path, with Details highlighted when a session needs you](docs/images/cards-dark.png) |
+| ![The Overview: Waiting for me (needs approval, needs your answer, waiting for input), Working and Also open as chips, Continue where you left off, Uncommitted changes](docs/images/overview-dark.png) | ![The card view: each card shows its live state and latest session, then Git and path, with Details highlighted when a session needs you](docs/images/cards-dark.png) |
 
 ## Quick start
 
