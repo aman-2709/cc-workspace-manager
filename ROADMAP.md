@@ -484,6 +484,79 @@ Step 0 (2026-11-29): the registry verified on the real home with `scripts/inspec
 
 ---
 
+## v0.4.0 — dashboard redesign (REQUIREMENTS.md §23, ARCHITECTURE.md §17; approved 2026-12-03; in progress)
+
+Branch `v0.4-ui` from `main` (`316a6a4`); one local commit per reviewable step, signed off, no AI attribution;
+never on `main`, never pushed or tagged by the agent. **Review stops:** stop 1 (Phase 1, approved 2026-12-03),
+stop 2 after step 3, stop 3 after step 9, stop 4 after step 11. The Playwright script (outside the repository) is
+re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: `docs/design/v0.4/`.
+
+- [x] **Stop 1 — Phase 1:** re-audit, concept C, mockups, the re-check against the brief; approved 2026-12-03.
+- [x] **Step 0 — re-read** of README, ARCHITECTURE.md, SECURITY.md, `docs/`, the UI tests (2026-12-03); findings in
+  the design record §16, decisions §17.
+- [x] **Step 1 — spec** (`327144c`): REQUIREMENTS.md §23 (+ §0, §7.3, §9, §10, §11, §12, §21.8, §22.10, Appendix A);
+  ARCHITECTURE.md §17 (+ two stale lines); this section; the plan; `docs/design/v0.4/`; `docs/design/` out of the
+  release archive (`package-release.sh`, `tests/service.rs`); the user guide's broken `#turn-it-off` link.
+- [x] **Step 2 — tokens:** the design tokens in `app.css` (surfaces, lines, text, accent, focus, state colours, type,
+  spacing, radii, fonts) and every existing rule moved onto them; every text colour ≥ 4.5:1 on every surface and every
+  font size a token ≥ 12 px (node tests); no layout change. The icon builder and new components come with their first
+  use (step 3 on).
+- [x] **Step 3 — app shell:** sidebar (counts, the rail, the fold remembered), status block (service, discovery,
+  sandbox, live-source line with "Why?", version, Theme menu, Privacy, Scan now, Sign out), notice slot (one notice by
+  severity, deferred while the pointer or focus is in the page), hash router (only `#bt=` removed), Settings in the
+  shell (Sign out), footer; the slot keeps its height and "disconnected" never waits (stop 2 review). The `table`
+  default moved to step 6 (stop 2 review). "Jump to… Ctrl K" and the Keyboard shortcuts switch
+  come with the palette and the shortcuts (step 10): until then they would control nothing. **→ Review stop 2.**
+- [x] **Step 4 — B1:** `prompts=0|1` (default `0`) with its tests; `not_requested`; Copy resume reads no session
+  file; the v0.3.0 details dialog asks `prompts=1` until step 7. B2 and B3 each their own commit, only if approved.
+- [x] **Step 5 — keyed rendering:** the store by id, in-place patches, reconciliation, deferred reordering
+  ("Order updated · Apply"), delegated actions and tooltips, the disconnected labels ("as of HH:MM", muted).
+- [x] **Step 6 — Projects table:** toolbar, Filters and Sort menus, chips, column sets, row keyboard, widths;
+  `ui.default_view` default `table` (from step 3, stop 2 review).
+- [x] **Step 7 — details panel:** non-modal beside the list (over it below 1,200 px), §23.5's sections, Show last
+  prompt (B1), open sessions matched by id with "started HH:MM", the second-copy warning, Esc with focus return.
+  No pid (B3 declined at stop 3). **→ Review stop 3** (moved here from after step 9 by the maintainer, 2026-12-03),
+  approved with two fixes: "N more open sessions"; the toolbar stays on one line with the panel open.
+- [x] **Step 8 — Overview:** the default route; Waiting for me, Working and Also open, Continue where you left
+  off, Uncommitted changes; the subtitle's tooltips. **→ Review stop 3a** (added at stop 3, 2026-12-03).
+- [x] **B2 — is the latest recorded session open** (approved at stop 3a): `sessions.latest.live` (a state, no id),
+  the title in Waiting for me rows only then, the definite second-copy note; a privacy-mode test.
+- [x] **Step 9 — cards:** flat, the live line, Details first while open, equal heights; content tooltips through the
+  shared popover. (Steps 9–11 run to stop 4.)
+- [x] **Step 10 — palette and shortcuts** (with "Jump to… Ctrl K" and the Keyboard shortcuts switch, moved from step 3).
+- [x] **Step 11 — validation and docs:** the full Playwright run, timings, `bench.py`, README and user-guide images,
+  docs, CHANGELOG 0.4.0, version 0.4.0. **→ Review stop 4** (before/after screenshots). Stop 4 (2026-12-04): fixes
+  (notice slot in the heading row, expanding search beside the panel, steady card footers, one timestamp format, one
+  live-time convention, named rail status dots, icon tools), images from a demo dataset, the archive built locally,
+  token rotation tested. Real-data review (2026-12-04): larger type, Open sessions in the sidebar, every waiting
+  project on the Overview (with "since"), Copy resume never copies in privacy mode, images in a neutral home → the
+  maintainer pushes `v0.4-ui` and opens the PR.
+- [x] **Polish round** (2026-12-04, the maintainer's real-data review of `4fb04b8`; new commits on the pushed branch):
+  the width up to the details panel and cards in more columns, a disabled-looking Copy resume, one-line Uncommitted
+  tiles, compact Waiting rows (the title only for the session in the row's state), no underline on relative times,
+  no activity value selected under a sidebar filter, the panel's hierarchy, no commit line on cards, a 16 px body;
+  a page overflow from a cut path's screen-reader copy fixed; images re-shot.
+- [x] **Polish round 2** (2026-12-04, the maintainer's real-data use): the status block at 14 px, status lines only;
+  Scan now and a labelled privacy toggle in the heading row, the theme in Settings and the palette, Sign out in
+  Settings; resizable sidebar and details panel (separators, clamped so the table fits, remembered); the Claude column
+  sized to its longest label; the page a step darker than its panels, 18 px icons, 32 px controls; images re-shot.
+- [x] **Polish round 3** (2026-12-04, frontend only): the panel at 384 px; Git counts never clip ("N changed", then
+  wrap); theme menu and Sign out in the heading row (quiet) and in Settings; live labels wrap; name tooltips only when
+  cut; cards ≥ 20rem; Details filled only where a session waits for the user; no Copy resume without a session (space
+  kept); the Overview in two columns where it has room; the fold control beside the name; the Waiting count coloured
+  when above 0; images re-shot.
+- [x] **Polish round 4** (2026-12-04, an external review; frontend only): filtered views lead with the matching state
+  and are headed by the filter; every Copy resume names the session it resumes and copies only it, none on a Waiting
+  row whose waiting session is not the latest; the palette searches every project (exact names first, short paths
+  for duplicates, a heading per kind, Esc back to the invoker); "Live session" and "No open session"; cards with the
+  session context first and the selected card marked; the panel's header in view; search a field beside the panel;
+  images re-shot. Deferred: empty-palette suggestions, shrinking card rows, the "View session" label.
+- [x] **v0.4.0 final** (2026-12-05, the freeze lifted for this only; frontend only): the sidebar at 272 px (name 18 px
+  bold, 15 px items in 40 px rows, an accent bar on the current page, the Waiting pill, Settings at the foot above one
+  13 px status card); a labelled "Dark" theme switch instead of the theme menu (System in Settings, reflected); the
+  activity segment also folds into its menu below 1,024 px of toolbar; the 1,280 px table re-checked, both themes;
+  images re-shot.
+
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 
 - [ ] Full session history, expandable conversations, resume for older sessions

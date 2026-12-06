@@ -150,7 +150,7 @@ pub struct SessionsConfig {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct UiConfig {
-    /// `cards` or `table` (a browser's own choice wins).
+    /// `cards` or `table` (a browser's own choice wins). Default `table` (v0.4).
     pub default_view: String,
     /// `system`, `light` or `dark` (a browser's own choice wins). Default `dark` (v0.2.2).
     pub theme: String,
@@ -161,7 +161,7 @@ pub struct UiConfig {
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
-            default_view: "cards".into(),
+            default_view: "table".into(),
             theme: "dark".into(),
             privacy: false,
         }
@@ -351,7 +351,7 @@ mod tests {
                 c.ui.theme.as_str(),
                 c.ui.privacy
             ),
-            ("cards", "dark", false)
+            ("table", "dark", false)
         );
     }
 

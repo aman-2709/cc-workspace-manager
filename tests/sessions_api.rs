@@ -129,8 +129,11 @@ async fn the_last_prompt_is_read_on_demand_and_the_resume_command_uses_the_first
     .await;
 
     let (s, v) = json(
-        e.get(&format!("/api/v1/projects/{id}/sessions"), Some(&token))
-            .await,
+        e.get(
+            &format!("/api/v1/projects/{id}/sessions?prompts=1"),
+            Some(&token),
+        )
+        .await,
     )
     .await;
     assert_eq!(s, 200, "{v}");
@@ -189,7 +192,17 @@ async fn the_last_prompt_is_read_on_demand_and_the_resume_command_uses_the_first
     assert_eq!(st["total_sessions"], 1);
 
     // Validation.
-    for bad in ["limit=0", "limit=11", "limit=x", "privacy=maybe", "other=1"] {
+    for bad in [
+        "limit=0",
+        "limit=11",
+        "limit=x",
+        "privacy=maybe",
+        "other=1",
+        "prompts=2",
+        "prompts=yes",
+        "prompts=",
+        "prompts=1&prompts=1",
+    ] {
         let (s, v) = json(
             e.get(
                 &format!("/api/v1/projects/{id}/sessions?{bad}"),
@@ -463,6 +476,7 @@ async fn privacy_mode_removes_paths_names_urls_titles_prompts_and_commands_from_
         "/api/v1/projects?privacy=1".to_string(),
         format!("/api/v1/projects/{id}?privacy=1"),
         format!("/api/v1/projects/{id}/sessions?privacy=1"),
+        format!("/api/v1/projects/{id}/sessions?privacy=1&prompts=1"),
         "/api/v1/discovery/status?privacy=1".to_string(),
         "/api/v1/service/status?privacy=1".to_string(),
         "/api/v1/settings?privacy=1".to_string(),
@@ -477,7 +491,7 @@ async fn privacy_mode_removes_paths_names_urls_titles_prompts_and_commands_from_
         "{}{}{}",
         private_get("/api/v1/projects".into()).await,
         private_get(format!("/api/v1/projects/{id}")).await,
-        private_get(format!("/api/v1/projects/{id}/sessions")).await
+        private_get(format!("/api/v1/projects/{id}/sessions?prompts=1")).await
     );
     for c in canaries.iter().filter(|c| !c.starts_with('~')) {
         assert!(full.contains(c), "{c} missing without privacy mode");
@@ -729,8 +743,11 @@ async fn store_prompt_text_caches_redacted_prompts_and_turning_it_off_deletes_th
     .await;
     assert_eq!(s, 200);
     let _ = json(
-        e.get(&format!("/api/v1/projects/{id}/sessions"), Some(&token))
-            .await,
+        e.get(
+            &format!("/api/v1/projects/{id}/sessions?prompts=1"),
+            Some(&token),
+        )
+        .await,
     )
     .await;
     e.writer.flush().await.unwrap();
@@ -739,8 +756,11 @@ async fn store_prompt_text_caches_redacted_prompts_and_turning_it_off_deletes_th
     // Served from the cache even when the file is gone.
     std::fs::remove_file(t.path().join(format!("{S1}.jsonl"))).unwrap();
     let (_, v) = json(
-        e.get(&format!("/api/v1/projects/{id}/sessions"), Some(&token))
-            .await,
+        e.get(
+            &format!("/api/v1/projects/{id}/sessions?prompts=1"),
+            Some(&token),
+        )
+        .await,
     )
     .await;
     assert_eq!(
@@ -760,8 +780,11 @@ async fn store_prompt_text_caches_redacted_prompts_and_turning_it_off_deletes_th
     assert_eq!(s, 200);
     e.writer.flush().await.unwrap();
     let (_, v) = json(
-        e.get(&format!("/api/v1/projects/{id}/sessions"), Some(&token))
-            .await,
+        e.get(
+            &format!("/api/v1/projects/{id}/sessions?prompts=1"),
+            Some(&token),
+        )
+        .await,
     )
     .await;
     assert_eq!(
@@ -1004,7 +1027,7 @@ async fn a_stale_settings_form_cannot_re_enable_prompt_storage_or_revert_other_f
     for (i, body) in [
         r#"{"activity":{"inactive_after_days":8}}"#,
         r#"{"discovery":{"missing_retention_days":45}}"#,
-        r#"{"ui":{"default_view":"table"}}"#,
+        r#"{"ui":{"default_view":"cards"}}"#, // not the default (v0.4: table)
         r#"{"discovery":{"full_scan":true}}"#,
     ]
     .into_iter()
@@ -1030,7 +1053,7 @@ async fn a_stale_settings_form_cannot_re_enable_prompt_storage_or_revert_other_f
     .unwrap();
     assert_eq!(saved.activity.inactive_after_days, 8);
     assert_eq!(saved.discovery.missing_retention_days, 45);
-    assert_eq!(saved.ui.default_view, "table");
+    assert_eq!(saved.ui.default_view, "cards");
     assert!(saved.discovery.full_scan);
     assert_eq!(saved.ui.theme, "dark");
 }
@@ -1064,7 +1087,7 @@ async fn a_prompt_read_in_flight_while_storage_turns_off_stores_nothing() {
     let read = {
         let router = e.router.clone();
         let req = axum::http::Request::builder()
-            .uri(format!("/api/v1/projects/{id}/sessions"))
+            .uri(format!("/api/v1/projects/{id}/sessions?prompts=1"))
             .header("host", format!("127.0.0.1:{}", common::PORT))
             .header("authorization", format!("Bearer {token}"))
             .body(axum::body::Body::empty())
@@ -1411,7 +1434,7 @@ async fn privacy_mode_hides_sandbox_notes_and_the_path_in_a_failed_settings_save
     blocked.push(".tmp");
     std::fs::create_dir(&blocked).unwrap();
     let dir = e.config_path.parent().unwrap().to_str().unwrap();
-    let body = r#"{"ui":{"default_view":"table"}}"#;
+    let body = r#"{"ui":{"default_view":"cards"}}"#;
     let (s, private) = put_settings(&e, &token, "?privacy=1", body).await;
     assert_eq!(s, 400, "{private}");
     assert!(
@@ -1421,4 +1444,163 @@ async fn privacy_mode_hides_sandbox_notes_and_the_path_in_a_failed_settings_save
     let (s, full) = put_settings(&e, &token, "", body).await;
     assert_eq!(s, 400, "{full}");
     assert!(full.to_string().contains(dir), "{full}");
+}
+
+// ---- v0.4, §23.9 B1: prompt text only with `prompts=1` -------------------------------------
+
+/// An untitled session (so the first prompt applies too) with canary prompts, in project "app".
+async fn b1_env() -> (Env, String, String, tempfile::TempDir) {
+    let e = env().await;
+    let token = e.login().await;
+    e.seed(&["app"]).await;
+    let id = project_id(&e, &token, "app").await;
+    let t = common::tempdir();
+    let cwd = t.path().join("work");
+    std::fs::create_dir(&cwd).unwrap();
+    add_session(
+        &e,
+        t.path(),
+        NewSession {
+            id: S1,
+            project: &id,
+            cwd: cwd.to_str().unwrap(),
+            title: None,
+            continued_in: None,
+            lines: vec![
+                prompt(S1, "2026-01-01T10:00:00.000Z", "CANARY-B1-FIRST"),
+                prompt(S1, "2026-01-01T10:02:00.000Z", "CANARY-B1-LAST"),
+            ],
+        },
+    )
+    .await;
+    (e, token, id, t)
+}
+
+async fn sessions_with(e: &Env, token: &str, id: &str, query: &str) -> serde_json::Value {
+    let (s, v) = json(
+        e.get(
+            &format!("/api/v1/projects/{id}/sessions{query}"),
+            Some(token),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(s, 200, "{query}: {v}");
+    v
+}
+
+#[tokio::test]
+async fn without_prompts_1_no_prompt_text_is_in_any_response() {
+    let (e, token, id, _t) = b1_env().await;
+    for query in [
+        "",
+        "?prompts=0",
+        "?prompts=false",
+        "?limit=1",
+        "?limit=10",
+        "?limit=10&prompts=0",
+    ] {
+        let v = sessions_with(&e, &token, &id, query).await;
+        assert!(!v.to_string().contains("CANARY-B1"), "{query}: {v}");
+        let item = &v["items"][0];
+        assert_eq!(item["last_prompt"]["state"], "not_requested", "{query}");
+        assert_eq!(
+            item["first_prompt"]["state"], "not_requested",
+            "{query}: untitled"
+        );
+        assert!(item["last_prompt"].get("text").is_none(), "{query}");
+        assert!(
+            item["resume"]["command"]
+                .as_str()
+                .is_some_and(|c| c.contains(S1)),
+            "{query}: the resume command needs no prompt"
+        );
+    }
+    for query in ["?prompts=1", "?prompts=true", "?limit=10&prompts=1"] {
+        let v = sessions_with(&e, &token, &id, query).await;
+        let item = &v["items"][0];
+        assert_eq!(item["last_prompt"]["text"], "CANARY-B1-LAST", "{query}");
+        assert_eq!(item["first_prompt"]["text"], "CANARY-B1-FIRST", "{query}");
+    }
+}
+
+#[tokio::test]
+async fn privacy_mode_hides_prompts_even_with_prompts_1() {
+    let (e, token, id, _t) = b1_env().await;
+    for query in ["?privacy=1&prompts=1", "?prompts=1&privacy=1", "?privacy=1"] {
+        let v = sessions_with(&e, &token, &id, query).await;
+        assert!(!v.to_string().contains("CANARY-B1"), "{query}: {v}");
+        assert_eq!(v["items"][0]["last_prompt"]["state"], "hidden", "{query}");
+        assert_eq!(v["items"][0]["first_prompt"]["state"], "hidden", "{query}");
+    }
+}
+
+#[tokio::test]
+async fn with_store_prompt_text_on_nothing_is_cached_without_prompts_1() {
+    let (e, token, id, _t) = b1_env().await;
+    let (s, _) = put_settings(&e, &token, "", r#"{"sessions":{"store_prompt_text":true}}"#).await;
+    assert_eq!(s, 200);
+    let cached = |e: &Env| -> i64 {
+        rusqlite::Connection::open(&e.db)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM sessions WHERE prompt_text IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let has = |e: &Env| e.db_bytes().windows(14).any(|w| w == b"CANARY-B1-LAST");
+    for query in ["", "?prompts=0", "?limit=10"] {
+        sessions_with(&e, &token, &id, query).await;
+    }
+    e.writer.flush().await.unwrap();
+    assert_eq!(cached(&e), 0, "cached without prompts=1");
+    assert!(!has(&e));
+
+    // With prompts=1 it is cached (the setting works), and a later listing without the flag still
+    // shows no text, not even the cached one.
+    sessions_with(&e, &token, &id, "?prompts=1").await;
+    e.writer.flush().await.unwrap();
+    assert_eq!(cached(&e), 1, "cached with prompts=1");
+    let v = sessions_with(&e, &token, &id, "").await;
+    assert!(!v.to_string().contains("CANARY-B1"), "{v}");
+    assert_eq!(v["items"][0]["last_prompt"]["state"], "not_requested");
+}
+
+#[tokio::test]
+async fn without_prompts_1_the_session_file_is_not_opened() {
+    let (e, token, id, t) = b1_env().await;
+    let file = t.path().join(format!("{S1}.jsonl"));
+
+    // A FIFO in its place. The prompt reader opens with `O_NONBLOCK` and refuses anything but a
+    // regular file, so a read shows "unreadable" (checked: the test fails that way when the flag
+    // is ignored). Bounded anyway: a reader that blocked on the FIFO would hang the listing; on a
+    // timeout a writer is opened to release it (the runtime waits for blocking tasks when it
+    // drops), so such a regression fails instead of hanging the suite.
+    std::fs::remove_file(&file).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let listed = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        sessions_with(&e, &token, &id, "?limit=10"),
+    )
+    .await;
+    let Ok(v) = listed else {
+        drop(std::fs::OpenOptions::new().write(true).open(&file));
+        panic!("the listing opened the session file (a FIFO) without prompts=1");
+    };
+    assert_eq!(v["items"][0]["last_prompt"]["state"], "not_requested");
+    assert_eq!(v["items"][0]["first_prompt"]["state"], "not_requested");
+
+    // A removed file: no "unreadable" (it was never read) ...
+    std::fs::remove_file(&file).unwrap();
+    let v = sessions_with(&e, &token, &id, "").await;
+    assert_eq!(v["items"][0]["last_prompt"]["state"], "not_requested");
+    // ... while a read does see it (the check above would prove nothing otherwise).
+    let v = sessions_with(&e, &token, &id, "?prompts=1").await;
+    assert_eq!(v["items"][0]["last_prompt"]["state"], "unreadable");
 }

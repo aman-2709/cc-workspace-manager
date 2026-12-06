@@ -93,6 +93,9 @@ impl PrivacyQuery {
 pub struct SessionsQuery {
     pub limit: Option<String>,
     pub privacy: Option<String>,
+    /// v0.4 (§23.9 B1): `1` reads the prompts from the session files; default `0`, which opens no
+    /// session file and caches nothing (`not_requested`).
+    pub prompts: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -481,6 +484,13 @@ impl Service {
             privacy,
         );
         v.live = self.presence.live(&row.id);
+        // B2: whether the latest recorded session is one of the open ones (by its state only).
+        if let (Some(latest), Some(id)) = (
+            v.sessions.latest.as_mut(),
+            row.sessions.latest_id.as_deref(),
+        ) {
+            latest.live = self.presence.session_live(id);
+        }
         v
     }
 
@@ -534,14 +544,16 @@ impl Service {
         })
     }
 
-    /// A project's latest sessions with resume commands; the last prompt (and, for an untitled
-    /// session, the first prompt) are read **now** from the session file (§7.3).
+    /// A project's latest sessions with resume commands. Only with `prompts=1` are the last prompt
+    /// (and, for an untitled session, the first prompt) read **now** from the session file (§7.3,
+    /// §23.9 B1); without it no session file is opened and nothing is cached.
     pub async fn project_sessions(
         &self,
         id: &str,
         q: &SessionsQuery,
     ) -> Result<view::SessionList, ApiError> {
         let privacy = Privacy::from_flag(flag(q.privacy.as_deref(), "privacy")?);
+        let prompts = flag(q.prompts.as_deref(), "prompts")?;
         let limit = match q.limit.as_deref() {
             None => 1,
             Some(s) => match s.parse::<u32>() {
@@ -561,7 +573,7 @@ impl Service {
             .await?;
         let mut items = Vec::with_capacity(rows.len());
         for r in &rows {
-            items.push(self.session_view(r, privacy).await?);
+            items.push(self.session_view(r, privacy, prompts).await?);
         }
         Ok(view::SessionList {
             items,
@@ -573,6 +585,7 @@ impl Service {
         &self,
         r: &queries::SessionRow,
         privacy: Privacy,
+        prompts: bool,
     ) -> Result<SessionView, ApiError> {
         let resume = self.resume(r, privacy).await?;
         let store = self.store_prompts();
@@ -580,6 +593,12 @@ impl Service {
             (
                 PromptView::hidden(),
                 r.title.is_none().then(PromptView::hidden),
+            )
+        } else if !prompts {
+            // Not even the cached text: a prompt is shown only when it was asked for.
+            (
+                PromptView::not_requested(),
+                r.title.is_none().then(PromptView::not_requested),
             )
         } else {
             let (path, want_first) = (PathBuf::from(&r.file_path), r.title.is_none());

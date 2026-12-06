@@ -536,3 +536,115 @@ async fn clear_session_index_forgets_open_sessions() {
     t.hook(300, report(Event::Stop, A));
     assert_eq!(t.get("/api/v1/service/status").await["hooks"]["open"], 1);
 }
+
+/// v0.4, B2 (REQUIREMENTS.md §23.9): a project says whether its latest recorded session is one of
+/// the open ones — by that session's state alone. The payload holds no session id (§21.10), and it is
+/// the same in privacy mode, where the title is gone.
+#[tokio::test]
+async fn the_latest_session_says_whether_it_is_open_by_its_state_only() {
+    use cc_workspace_manager::claude::parse::{Aggregate, Checkpoint};
+    use cc_workspace_manager::db::writer::SessionStore;
+    let t = T::new().await;
+    let alpha = t.id("alpha").await;
+    let dir = common::tempdir();
+    // A is older, B the latest recorded session of alpha.
+    for (sid, at, title) in [
+        (A, START - 3600, "SYNTHETIC-TITLE-OLDER"),
+        (B, START - 60, "SYNTHETIC-TITLE-LATEST"),
+    ] {
+        t.e.writer
+            .store_sessions(vec![SessionStore {
+                id: sid.into(),
+                file_path: dir
+                    .path()
+                    .join(format!("{sid}.jsonl"))
+                    .to_string_lossy()
+                    .into_owned(),
+                project_id: Some(alpha.clone()),
+                unassigned: None,
+                aggregate: Aggregate {
+                    first_cwd: Some("/home/u/dev/alpha".into()),
+                    started_at: Some(at - 600),
+                    last_activity_at: Some(at),
+                    title: Some(title.into()),
+                    ..Aggregate::default()
+                },
+                checkpoint: Checkpoint::default(),
+            }])
+            .await
+            .unwrap();
+    }
+    let latest = |privacy: bool| {
+        let t = &t;
+        async move {
+            let q = if privacy { "&privacy=1" } else { "" };
+            t.projects(q)
+                .await
+                .into_iter()
+                .find(|p| p["name"] == "alpha")
+                .unwrap()["sessions"]["latest"]
+                .clone()
+        }
+    };
+    assert_eq!(latest(false).await["live"], Value::Null, "nothing open");
+
+    // The older session opens: the project is live, its latest recorded session is not.
+    t.hook(300, report(Event::UserPromptSubmit, A));
+    assign(&t.e.presence, vec![(100, Ok(alpha.clone()))]);
+    assert_eq!(t.live("alpha").await["state"], "working");
+    assert_eq!(
+        latest(false).await["live"],
+        Value::Null,
+        "the open session is not the latest"
+    );
+
+    // The latest one opens too: its state, the same in privacy mode, without its title there.
+    t.hook(
+        520,
+        report(Event::Notification(Notice::PermissionPrompt), B),
+    );
+    assign(&t.e.presence, vec![(500, Ok(alpha.clone()))]);
+    let plain = latest(false).await;
+    let private = latest(true).await;
+    assert_eq!(plain["live"]["state"], "needs_approval", "{plain}");
+    assert_eq!(plain["live"]["provenance"], "hook");
+    assert!(plain["live"]["since"].is_i64());
+    assert_eq!(plain["live"], private["live"], "the same in privacy mode");
+    assert_eq!(plain["title"], "SYNTHETIC-TITLE-LATEST");
+    assert!(private.get("title").is_none(), "{private}");
+    let keys: Vec<&String> = plain["live"].as_object().unwrap().keys().collect();
+    assert_eq!(
+        keys,
+        ["provenance", "since", "state"],
+        "states and times only"
+    );
+
+    // No session id, no pid, no cwd anywhere in the listings or a project, in either mode.
+    let all = format!(
+        "{} {} {} {}",
+        t.get("/api/v1/projects").await,
+        t.get("/api/v1/projects?privacy=1").await,
+        t.get(&format!("/api/v1/projects/{alpha}")).await,
+        t.get(&format!("/api/v1/projects/{alpha}?privacy=1")).await,
+    );
+    for leak in [
+        A,
+        B,
+        "\"pid\"",
+        "\"500\"",
+        "/home/u/dev/alpha\"",
+        "SYNTHETIC-TITLE-OLDER",
+    ] {
+        assert!(!all.contains(leak), "{leak} in {all}");
+    }
+    let private_all = format!(
+        "{} {}",
+        t.get("/api/v1/projects?privacy=1").await,
+        t.get(&format!("/api/v1/projects/{alpha}?privacy=1")).await
+    );
+    assert!(!private_all.contains("SYNTHETIC-TITLE"), "{private_all}");
+
+    // It closes: null again.
+    t.hook(520, report(Event::SessionEnd, B));
+    assert_eq!(latest(false).await["live"], Value::Null, "closed");
+}

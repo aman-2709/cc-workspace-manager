@@ -312,7 +312,8 @@ same_file_system = true
 `watch.debounce_ms` (2000), `activity.inactive_after_days` (7), `activity.dormant_after_days` (30),
 `activity.events_per_project` (200), `git.allow_unhardened_status` (false).
 M3 keys: `discovery.full_scan` (false), `sessions.dir` (unset: `$CLAUDE_CONFIG_DIR`, else `~/.claude`; absolute),
-`sessions.store_prompt_text` (false), `ui.default_view` (`cards`), `ui.theme` (`system`), `ui.privacy` (false).
+`sessions.store_prompt_text` (false), `ui.default_view` (`cards`; `table` from v0.4), `ui.theme` (`system`; `dark` from
+v0.2.2), `ui.privacy` (false).
 `PUT /settings` accepts only the Settings page's keys (M3.1, review L7: `server.port`; `discovery.roots`, `exclude`,
 `max_depth`, `same_file_system`, `scan_interval_secs`, `missing_retention_days`, `full_scan`; `watch.budget`;
 `activity.inactive_after_days`, `dormant_after_days`; `sessions.dir`, `store_prompt_text`; `ui.*`), rejects port 0
@@ -546,7 +547,7 @@ Errors: `{"error":{"code":"…","message":"…"}}` — codes `invalid_argument 4
 | `POST /auth/exchange` | Public + Origin | `{"bootstrap_token"}` → `{"session_token","expires_at","rotate_after"}`; bad/used/expired ⇒ identical 401 |
 | `POST /auth/rotate` | Bearer (authenticated by the service; the only route an overdue token may use) | → new `session_token` (+ times); the old token stays valid 60 s |
 | `POST /auth/logout` | Session | revokes the session → 204 |
-| `GET /projects` | Session | `q` (name, path, branch), `sort` (`activity` default \| `name` \| `commit`), `order` (default `desc` for times, `asc` for names), `activity` (`all`\|`today`\|`week`\|`inactive`\|`dormant`\|`unknown`), `dirty`, `include_missing`, `include_ignored` (`1`\|`0`\|`true`\|`false`), `limit` 1–200 (default 50), `cursor` → `{"items":[project],"next_cursor","total"}`; `has_sessions`, `sort=session`, `privacy` are rejected until M3 |
+| `GET /projects` | Session | (v0.2/v0.3 additions: `has_sessions`, `missing_only`, `live`, the leading `live_rank` key with `indicator.live_first`) `q` (name, path, branch), `sort` (`activity` default \| `file` \| `name` \| `commit` \| `session`), `order` (default `desc` for times, `asc` for names), `activity` (`all`\|`today`\|`week`\|`inactive`\|`dormant`\|`unknown`), `dirty`, `include_missing`, `include_ignored` (`1`\|`0`\|`true`\|`false`), `limit` 1–200 (default 50), `cursor` → `{"items":[project],"next_cursor","total"}`; `has_sessions`, `sort=session`, `privacy` are rejected until M3 |
 | `GET /projects/{id}` | Session | project + `git_detail{head{hash,short,subject,author,time},remote_url,files{staged,modified,untracked}}`; malformed or unknown id ⇒ 404 |
 | `PUT` / `DELETE /projects/{id}/ignore` | Session + Origin | ignore / un-ignore (by canonical path; idempotent) → the project |
 | `POST /refresh` | Session + Origin | 202 `{"status":"accepted","done_at_scans_finished":n}` |
@@ -574,7 +575,8 @@ unhardened_status_allowed}`, `queues{git_in_flight,websocket_clients}`.
 `{"type":"auth","token":…}` (unknown fields rejected) within 5 s else close 4401; then `{"type":"ready"}` and events
 `project` (`{"project":…}`), `project_removed` (`{"id"}`), `stats`, `discovery`, `monitoring`, `resync` (a lagging
 client, or lost changes: fetch a fresh snapshot). Revalidation on revocation (logout, revoke-all, hourly purge) and
-every 10 s ⇒ 4401. The UI reconnects with back-off 1 s…30 s and refetches after every `ready`.
+every 10 s ⇒ 4401. The UI reconnects with back-off 1 s…30 s and refetches after every `ready`. (v0.4: a `project`
+message patches the project in place and a new order may wait while the list is engaged; §17 step 5.)
 v0.1.1: the session's `select!` is `biased` — revocation, the periodic check, client messages, then events —
 so nothing is forwarded once a revocation is signalled; every send (events, `ready`, the close frame) has
 `ws::SEND_TIMEOUT` (5 s), after which the session ends.
@@ -594,7 +596,9 @@ client receives the variant of its subscription.
   untitled), resume{session_id, command, cwd, via_continuation, warnings[]}}`. Prompts are read from the session
   file at request time (4 MiB window, redacted, 2,000 characters) unless "Store prompt text" is on and a cached
   prompt exists. Warning codes: `claude_not_found`, `claude_unverified`, `resume_unsupported`, `cwd_missing`,
-  `no_cwd`, `continuation_not_indexed`.
+  `no_cwd`, `continuation_not_indexed`. **v0.4 (§23.9 B1):** `prompts=0|1`, default `0`: without `prompts=1` no
+  session file is opened, nothing is cached and both prompts are `{state: "not_requested"}` (not even a cached
+  prompt is returned); another value is a 400; privacy mode keeps `hidden` whatever the flag.
 - `GET /settings?privacy=` → `{config, restart_required[], effective{roots, session_dir, config_path,
   default_exclusions, home_only_exclusions, hidden_excluded, max_depth, same_file_system}, ignored[{id, name,
   display_path}]}`; `PUT /settings` (Origin) with a partial config object → the same; 400 with the validation
@@ -2120,7 +2124,8 @@ against a socket that never answers, the 1 s watchdog, the guarded snippet with 
 - **UI:** `--live-approval` magenta (`#bf3989` / dark `#f778ba`), new `--live-waiting` cyan teal (`#0b7285` /
   `#2bb3c0`; first `#0f766e` / `#2ea89a`, changed after the browser check, below), `--live-idle` gray only for the "Session open" ring; the card's `.live` moved out of `.head` into a
   `p.line.live-line` right under it; the Settings checkbox `s-livefirst`; `settingsPatch` sends
-  `indicator.live_first`. The UI loads every page (`loadAll`), so the server's order is the order shown.
+  `indicator.live_first`. The UI loads every page (`loadAll`), so the server's order is the order shown (v0.4: once
+the pointer and focus leave the list, §23.6).
 - **I1** `guarded_command` adds `>/dev/null` to the ccwm call; **I2** `cli::hooks_path_warning` (another binary, or
   a symlinked `~/.local/bin/ccwm`); **I4** the listen-queue test calls `send_hook` on a thread and fails after 2 s;
   **I7** `hooks_events` waits up to 5 s (`retry_while_starting`) when a poll finds no daemon, after one retry that
@@ -2342,3 +2347,604 @@ to screen's own expansion and started a plain `claude` that was ended at its tru
   (6); refusing to open it`, the database byte for byte unchanged (SHA-256 before and after). The directories
   were removed afterwards. `tests/process.rs::a_database_from_a_newer_ccwm_is_refused_and_left_alone` checks the
   same path for this build (schema 99).
+
+## 17. v0.4 design — dashboard redesign (approved 2026-12-03; in progress)
+
+The spec is REQUIREMENTS.md §23; the steps are in ROADMAP.md "v0.4.0" and `docs/plans/v0.4.0.md`; the design
+record (proposal, decisions, six synthetic screenshots) is `docs/design/v0.4/`, kept out of the release archive like
+`docs/plans/`. This is the design in short; the as-built notes follow each step.
+
+**What stays.** Three embedded files (`web/index.html`, `app.css`, `app.js`; `include_str!`, §2), no framework, no
+dependency, no subdirectory in `web/` (`tests/http.rs` reads every entry there as a file), the CSP byte for byte, the
+no-`innerHTML` grep, server-side privacy, `loadAll` paging, the WebSocket client and its 4401 handling, the auth
+helpers and the `ccwm.session` storage key, and the pure helpers the node tests cover (live labels, wording, Git,
+settings diff). The API is unchanged except B1 (`prompts=0|1` on the sessions listing, default `0`).
+
+**Shell and routing.** A sidebar (navigation with `/stats` counts, a status block from `/service/status`: the
+sandbox's `status`/`seccomp`, the registry's `state` with `config_dir.rule` for the "Why?" text, `hooks.received`)
+and one page region. A hash router: `#/overview`, `#/projects` (optionally `?live=`), `#/settings`. The sign-in code
+removes the fragment only when it starts with `#bt=`, before the router reads `location.hash`; the router never
+reads `#bt=`. A route never carries search text or a project id.
+
+**Keyed rendering.** The loaded projects live in a `Map` by id. A WebSocket `project` message (the full privacy-aware
+`ProjectView`, `live` included) replaces that project's element in every place it is shown; the debounced refetch
+returns the server's order, and a reconciliation by key moves, adds and removes elements without recreating the
+unchanged ones (focus, hover, an open menu, the selection and the panel survive). The decision whether to apply a new
+order now or offer "Order updated · Apply" is a pure function of (pointer in list, focus in list, menu open). The
+notice slot shows one notice by severity (disconnected > degraded > Git) in a box of constant height; "disconnected"
+shows and leaves at once, a change of the other two waits while the pointer or focus is in the page.
+
+**Column sets.** A pure function maps (window width, panel open, live available) to the list of table columns; the
+renderer builds only those and sets the group rows' `colspan` from their number. A `matchMedia` listener re-renders
+the header and rows when the set changes. CSS gives widths (`table-layout: fixed`, Claude 15rem, Last activity
+8.5rem) and never hides cells: a group row spanning more columns than are shown hands their width to columns that do
+not exist (measured on the mockups: 68 px lost at 1,280 px).
+
+**Details panel.** A non-modal `<aside>` (an overlay below 1,200 px). It fetches `GET /projects/{id}` and the sessions
+listing without prompts on open; "Show last prompt" asks `prompts=1` for one session. Open sessions are matched to
+listed sessions by id (`SessionView.live`).
+
+**Tests.** Node tests stay pure (no DOM harness, no new dependency): the route parser, column sets, reconciliation
+operations, the reorder and notice decisions, the disconnected label, the toolbar's query mapping, copy outcomes,
+the token contrast and hue rules. `tests/ui.rs` runs every `tests/ui/*.test.js`. DOM behaviour (focus kept across
+patches, no horizontal scroll, the shell's states) is checked with a Playwright script outside the repository,
+against the real daemon in `ccwm-synth`, re-run at every review stop.
+
+
+### Steps 2 and 3 as built (2026-12-03)
+
+- **Tokens (step 2, `85ffae9`).** `app.css` defines surfaces (`--bg`, `--panel`, `--raised`, `--sel`, `--hover`), lines,
+  text (`--fg`, `--muted`, `--faint`), `--accent`/`--focus`, the Git, availability, activity and live colours, the
+  type scale `--t-xs`…`--t-lg` (12–20 px), `--s1`…`--s6`, radii by role and the two font stacks, in the light block
+  and both dark blocks. Every rule uses them; the node contrast test checks every text colour on all five surfaces in
+  both themes, and a type test that every `font-size` is a token of at least 12 px.
+- **Shell (step 3).** `index.html` is `#app` (a grid: `nav#side` | the page column with `main` — `#page-head`, the
+  notice slot `#banners`, `#page` — and the footer) plus the details dialog (until step 7). The sidebar is built once
+  by `buildSide()` and updated in place by `updateSide()` (counts, visibility, `aria-current`, the status block), so an
+  open theme menu or a focused item survives every update. `isRail(width, folded, panelOpen)` sets `.rail`; the fold
+  is the `folded` preference (`ccwm.prefs`). The router is `parseRoute`/`routeHash` on `hashchange`; a sidebar item
+  that is a filter (Waiting for me, Uncommitted, Missing) goes through `withSideFilter`, so the list shows that
+  filter alone and matches the item's count; the live filter is the only filter in a route. A `#bt=` fragment is
+  removed before anything else, at load and on `hashchange` (a sign-in link opened in a signed-in tab signs in
+  again); a malformed one is removed too, any other fragment is left alone. Until step 8 the default route is
+  Projects (`DEFAULT_ROUTE`); `#/overview` shows its subtitle (`overviewSubtitle`) and the summary.
+- **Status block.** `SERVICE_TEXT[link]` (`connecting` until the first `ready`, then `live` or `lost`),
+  `describeDiscovery(status, now)` ("Scanned 4 min ago"; `discoveryTitle` holds the exact time and the unreadable
+  folders), `sandboxLines` (Landlock's `status` in its words, an unknown value as "unverified"; a second line unless
+  seccomp is `socket_denied`), `liveSource` (the three lines of §23.2; "Why?" opens `noOpenSessionsHint`'s text),
+  the version, then Theme (a `popover` menu of three `menuitemradio`s sharing `menuKeys` with the ⋯ menus; sidebar
+  menus are placed left-aligned), Privacy, Scan now, Sign out.
+- **Notices.** `noticeList(link, monitoring, git)` orders them; the slot shows the first, the rest inside its
+  `<details>`. The slot is `height: 2.5rem` whether empty or not; the notice is positioned in it (`absolute`), one line
+  with an ellipsis, and an opened one drops over the page (shadow, at most 60vh) — nothing below ever moves.
+  `renderBanners` compares a key of the list; `noticeWaits(shown, next, engaged)` lets a change in or out of
+  "disconnected" through at once and holds any other while `#page` is hovered or holds focus; `mouseleave` and
+  `focusout` on `#page` apply a held one (stop 2 review).
+- **Fixed on the way:** the sign-in opened the WebSocket twice (`saveSession` reconnected before `start` did; it now
+  rebinds only an open socket); the browser's `favicon.ico` request got a 404 (`<link rel="icon" href="data:,">`,
+  allowed by `img-src data:`); the table's screen-reader "Actions" text (`position: absolute` with no positioned
+  ancestor) widened the document wherever the table scrolled (`.table-wrap { position: relative }`).
+- **Default view.** Still `cards` (`DEFAULT_PREFS.view`, read by `readPrefs` and `withView`): the `table` default lands
+  with the new table in step 6 (stop 2 review), because the v0.3.0 table (`min-width: 76.5rem`) scrolls inside its box
+  beside the sidebar below about 1,500 px.
+- **Checked:** node tests (route parser incl. `#bt=` and history-unsafe forms, sidebar filters and the current item,
+  the rail rule, the live-source line, the sandbox words, notice order, the subtitle, the discovery line); the
+  Playwright script (scratch, against the real daemon in `ccwm-synth`): 14 scenarios at 900–3,440 px, every
+  live-source state (registry read, absent, unreadable, hooks only), privacy, disconnect and reconnect (the
+  disconnected notice at once with the pointer over the list, the list and the slot not moving), notice order with a degraded
+  monitor, routes across clicks, Back and reload, the theme menu by mouse and keyboard, the fold remembered.
+
+### Step 4 as built (2026-12-03): B1
+- **API.** `SessionsQuery.prompts`, parsed by the same `flag` as `privacy` (`1`/`true`, `0`/`false`, absent = `0`;
+  anything else, an empty value or a repeated key is a 400). `session_view(r, privacy, prompts)` decides in this
+  order: privacy mode → `hidden`; no `prompts=1` → `PromptView::not_requested()` for the last prompt and, for an
+  untitled session, the first, without opening the file, reading the cache or offering one to the writer; otherwise
+  the v0.3.0 path (cached text, else a bounded read, cached when "Store prompt text" is on).
+- **UI.** Copy resume asks without the flag, so copying a command no longer reads a session file. The v0.3.0
+  details dialog asks `prompts=1` as it opens until step 7's "Show last prompt" replaces it. `promptStateText` says
+  "The last prompt is read only when you ask for it." for `not_requested`.
+- **Checked:** `tests/sessions_api.rs`: no canary prompt in any response without `prompts=1` (absent, `0`, `false`,
+  `limit` 1 and 10) and both prompts in the ones with it; privacy wins over `prompts=1`; with "Store prompt text"
+  on, listings without the flag cache nothing, a `prompts=1` listing caches, and a later listing without it shows
+  no text; a FIFO in the session file's place gives `not_requested` (the reader's `O_NONBLOCK` and regular-file
+  check make a read show `unreadable`; a 5 s bound and a releasing writer keep a blocking regression from hanging);
+  a removed file gives `not_requested`, and `unreadable` with the flag; `prompts=2`, `yes`, empty and repeated are
+  400. Breaking the flag (always reading) fails three of the four new tests. Existing prompt tests, test 5's
+  traced reads and acceptance 8's prompt read ask `prompts=1`. Node: `not_requested`. Playwright (`prompts-b1`):
+  Copy resume sends no `prompts` and copies the command; the dialog asks `prompts=1` and shows the last prompt
+  (failing when the dialog's flag is removed); all 15 scenarios pass.
+
+### Step 5 as built (2026-12-03): keyed rendering
+- **Store.** `store` (a `Map` by id) and `order` (the listed ids in the server's order) replace the `items` array.
+  `reload({ live })` stores the listing; a refetch the user did not ask for (`live`: a WebSocket change, a
+  `resync`, the snapshot after `ready`) that changes the order or membership while the list is engaged keeps the
+  shown order and parks the new one in `pendingOrder` — its data still applies at once. A search, filter, sort or
+  page the user chose applies at once.
+- **Patching.** A `project` message replaces the stored project and re-renders the list at once (`patchProject`);
+  the debounced refetch follows. `reconcile(container, entries)` builds every entry fresh and `morph`s it into the
+  element with the same key (attributes and text that differ, children pairwise; a different child count or tag
+  replaces that subtree), leaving `open`, `style` and `aria-expanded` to the user and the popovers. Elements are
+  moved only outside `keepInPlace(current, next)` — the longest run of ids that keeps its relative order — so a
+  focused or hovered element that stays is never removed from the document. Every element is built fresh, so
+  relative times and the disconnected state need no cache invalidation; the 30 s timer re-renders the list too.
+- **No stale handlers.** Kept elements keep their listeners, so list actions are one delegated listener
+  (`data-act`, `data-id`) that reads the project from the store at click time; tooltips are delegated too
+  (`[data-tip]`: hover, focus, click); ids derived from the place and the project (`menu-t-<id>`, `tip-c-<id>`)
+  keep a kept button pointing at its own menu or description.
+- **The order note.** `reorderNow(pointer, focus, menu)` decides; while it says no, the count line reads
+  "N projects · Order updated · Apply". "Apply", or the pointer and focus leaving the list (`mouseleave`,
+  `focusout`) or a menu closing, applies it.
+- **Disconnected.** `liveDescriptor(live, now, asOf)` with `asOf` (the last time live data arrived, `liveAsOf`)
+  gives `staleLiveLabel`: the label counted to `asOf` and "· as of HH:MM", the class `live--stale` (the muted
+  colour, a hollow dot, no pulse, no opacity) and a tooltip that starts "Disconnected:". The minute counter stops
+  while disconnected; `ready` brings a fresh snapshot, which re-renders the labels from the server.
+- **Checked:** node — `keepInPlace` on fixed cases (moves counted) and 300 random lists (a simulated
+  reconciliation always reaches the new order), `sameOrder`, `reorderNow`, the disconnected label (stops at 4 min
+  an hour later, `live--stale`, the tooltip). Playwright `keyed` (registry sessions written by the script for fake
+  `claude` processes): focus on a row's button survives a live patch of that row, the order waits while focus is in
+  the list, a reorder under the pointer offers "Order updated · Apply" (2.7 s after the file change) and applies
+  when the pointer leaves, disconnected labels are `live--stale` with "· as of", in the muted colour, opacity 1.
+  Replacing rows instead of morphing them fails the focus check; never waiting fails the order checks.
+
+### Step 6 as built (2026-12-03): the Projects table
+- **Columns in code.** `columnSet(width, panelOpen, liveAvailable)` (`COLUMNS`: name, live, when, git, session, acts)
+  decides; `listFrame` keys the frame by the set, so a new set builds a new `<table class="pt">` (a `colgroup` with
+  `w-<col>` widths, the header row), and `reconcile` fills its `tbody`. The group rows ("Open sessions · N",
+  "Everything else · N", `withGroups`: only while the list really leads with its open sessions, N over the whole
+  list) take `colspan` = the number of columns built. Three `matchMedia` listeners (1,100, 1,200, 1,600 px)
+  re-render. `panelOpen()` is `false` until step 7. `liveAvailable()` is `liveSource(…).available` (before the
+  service status: any listed open session).
+- **Widths.** `table-layout: fixed`, no `min-width`; name 22 % (25 % without Latest session), Claude 15rem, Last
+  activity 8.5rem, Git 19 % (`auto` without Latest session: `.pt.no-session`), actions 4.5rem, Latest session the
+  rest. The wrapper is `overflow: clip` (not a scroll container: the header row is `position: sticky` to the
+  window; `html { scroll-padding-top: 3rem }` keeps a focused row out from under it).
+- **Cells.** `gitCell(git, wide)` (`GIT_SPECIAL_STATES` worded by `gitParts`; tokens clean / N changed / per kind
+  from 1,600 px with the panel closed; ↑N ↓M apart, with "N ahead"/"N behind" as accessible names),
+  `lastActivityCell` (the newer of file and session; "estimated" on a second line only for an inferred file time;
+  the tooltip: exact time, the note, the bucket, the last changed file, both times), `latestSessionCell` (the title
+  as a quotation, "Untitled session", "Title hidden" in privacy mode, "No sessions"). Text that may be cut short
+  (`data-fit`: the name, the session title, paths) carries its whole text in the shared tooltip and is focusable
+  only while cut short (`fitFocus`; `morph` leaves their `tabindex` to it); paths keep the whole path as screen-reader
+  text beside the visible, shortened one. The actions (Copy resume as an icon button, ⋯) are `clip-path`-hidden
+  until the row is hovered, focused or selected, so Tab still reaches them. Copy feedback in an icon button is its
+  tooltip ("Copied", "No command", "Open details to copy"); every outcome also goes to one polite status region.
+- **Rows.** A click on a row outside its controls, or Enter on it, opens the details; ↑/↓ (j/k), Home and End move
+  between rows and `c` copies the row's resume command — handled on the `tbody` only when the event's target is a
+  row (§23.7: only while focus is in the list). One row has `tabindex="0"` (`rowFocusKey`, roving). The header
+  row is morphed on every render so `aria-sort` follows the sort; sortable: Project, Last activity, Latest session.
+- **Toolbar.** Search; the activity segment (All, Today, This week, Inactive, Dormant with their `/stats` counts);
+  **Filters** (`menuitemcheckbox` items that stay open: Uncommitted changes, Has sessions, Show missing, Missing only,
+  Unknown activity, Show hidden; then the live filters as `menuitemradio`, hidden without live states, part of
+  the route); **Sort** (`menuitemradio`, closes on choice) and a direction button; the view toggle. Below: the
+  count ("· live sessions first" with `indicator.live_first`, read from `GET /settings?privacy=1` at every start
+  and after a save), the chips (`filterChips`, `withoutChip`) and "Clear filters" (`clearFilters`: filters and
+  activity; search, sort and view stay). A live update waits only for a menu inside the list, not the toolbar's.
+  The summary statistics row is gone from Projects (its counts are in the segment, the sidebar and the Overview).
+- **Default view.** `ui.default_view` defaults to `table` (moved here from step 3 at the stop 2 review):
+  `config.rs`, `config.example.toml`, `DEFAULT_PREFS`, docs/configuration.md; three settings tests save `cards`.
+- **Not changed:** the dated run records of earlier versions (§13, §15, §16: the v0.3.0 table's `min-width`, its
+  `.col-*` widths) describe what was checked then.
+- **Checked:** node — `columnSet` at 1,099/1,100/1,199/1,200/1,280/3,440 px open and closed, with and without live
+  states; `gitWide`; `gitCell` (narrow, wide, clean, not Git, unavailable, unchecked, detached; the tooltip);
+  `lastActivityCell`; `latestSessionCell`; `withGroups` (pages, setting off, a list not led by open sessions);
+  the query mapping (one activity at a time, chips, `buildQuery`, Clear filters keeps search, sort and view); the
+  pinning tests of the v0.3.0 table now pin the v0.4 rules. Playwright: `table` (three registry sessions:
+  "Open sessions · 3", `colspan` = headers = cells per row at 1,280, 1,099 and 900 px, 6/5/5 columns, neither the
+  page nor the table wider than its box; `aria-sort`; Down, roving `tabindex`, `c` copies, Enter opens; Filters →
+  chip → × ; the segment); every scenario now fails on a table that scrolls; without live states no Claude column
+  and no live filters.
+
+### Step 7 as built (2026-12-03): the details panel
+- **Shell.** `<aside id="panel">` is the app grid's third column (`.app.panel-open`: 216 px | list | 400 px; with the
+  rail 56 px), `position: sticky` and scrolling on its own; below 1,200 px it is `position: fixed` over the list
+  (85vw at most, a shadow). `isRail(width, folded, panelOpen())` folds the sidebar below 1,600 px while it is open
+  (the fold control hides then). The modal `<dialog>` is gone.
+- **Open and close.** `openDetail(p, from)`: one project at a time (`panel`), the row selected (`selectedId`:
+  `aria-selected`, the accent edge), the list re-rendered (`columnSet` drops Latest session and the actions beside
+  the panel), focus to the panel's heading. It loads `GET /projects/{id}` and `…/sessions?limit=10` — no prompts.
+  `closePanel()` on Close, or Esc (not while a menu is open, a tooltip shows or the search box has focus): focus
+  returns to where it came from, else to the project's row, else `main`.
+- **Sections (§23.5's order).** Header (name, the full path, Copy path — none in privacy mode; the missing
+  banner); **Right now** (only with `d.live`: the label, `liveCounts`, the provenance, the hook approval note; one
+  line per listed session with `live` — its state, title, `startedText` ("started HH:MM", with the date when not
+  today) and provenance; "N more open sessions" for the rest — they may be older than the listing or not recorded yet: fixed at stop 3); **Resume** (the command with Copy —
+  "Copied", or the text selected and "Press Ctrl+C" — the never-runs note, every warning and continuation note, and
+  "This session is open in another terminal; resuming starts a second copy." when the session the command resumes is
+  open); **Latest session** (title and source, started, last activity and duration, version, the cwd note, the
+  recorded count; **Show last prompt** → `…/sessions?limit=1&prompts=1` for that session only, B1; a newer latest
+  session reloads the panel instead); **Git** (status, the why line, tracking "(local refs; ccwm never fetches)",
+  ahead/behind, the latest commit, the remote, the file lists); **Project** (last change and file, found from,
+  watching, hidden, Hide/Unhide or Forget).
+- **Live updates.** A `project` message for the open project reloads it after 400 ms; `renderPanel` morphs the new
+  view into the old one. `morph` now matches children by `data-key` when every new child has one (`syncKeyed`,
+  shared with `reconcile`), so a section that appears or leaves does not shift the others onto the wrong elements:
+  focus, an open file list and a shown prompt survive. Switching privacy mode on drops a prompt already read
+  (`panel.prompts`) and reloads the panel.
+- **B3 (undecided).** Built without a pid: "started HH:MM" alone, which §21.10 allows as written. A pid would need
+  §21.10 amended and `SessionView.live.pid` (B3, REQUIREMENTS.md §23.9) — restated at stop 3.
+- **Checked:** node — `startedText` (today, another day, none) and the panel's source (no `.pid`, opened without
+  prompts, Show last prompt with `prompts=1` for one session, the second-copy wording). Playwright `panel` (two
+  registry sessions in alpha, one under alpha's latest recorded session id): Enter on the row opens the panel
+  beside the list at 1,280 px with the sidebar a rail, the columns Project/Claude/Last activity/Git, no sideways
+  scroll, focus on the heading, alpha selected; the sections in order; "2 open sessions: 1 needs approval, 1
+  working", the matched session's title and start time, the unlisted open session counted, no pid, the second-copy
+  warning, the full path; Esc closes with focus back on the row and six columns; at 1,100 px the panel is fixed over
+  a list that keeps six columns; a registry change to idle updates the open panel in place with focus kept on its
+  Copy button and the shown prompt kept; privacy mode removes the prompt and the path. `prompts-b1`: the panel asks
+  without prompts and Show last prompt asks `prompts=1&limit=1`. `stop3-shots`: the Overview, the table at 1,280
+  with the panel closed and open, and the panel, in both themes.
+
+### Stop 3 review fixes (2026-12-03)
+- **B3 declined** (REQUIREMENTS.md §23.9): no pid; the panel's "started HH:MM" (with the date when not today) stays.
+- **"N more open sessions".** The panel's listing holds the newest 10 recorded sessions, so an open session outside
+  it may be recorded but older: the count reads `moreOpenText(n)` ("1 more open session"), its tooltip says both
+  cases. ("not recorded yet" claimed what the listing cannot know.)
+- **One toolbar line beside the panel.** With the panel open at 1,200 px and up, the activity counts are hidden,
+  the search box's basis drops to 6rem, and below 1,280 px the Sort button shows "Sort" alone (`aria-label` and
+  tooltip "Sort: <name>"). The search input has `width: 0` and its box `min-width: 6rem`: the input's intrinsic
+  width had been the box's automatic minimum (238 px), so the toolbar wrapped instead of the box shrinking — at
+  1,200 px it wrapped even with the panel closed. Playwright `panel-steady`: at 1,200, 1,280, 1,440, 1,599, 1,600
+  and 1,920 px the toolbar is one line with the panel closed and open, and the table's top does not move (it moved
+  40 px at 1,280, 1,440 and 1,600 before the fix).
+
+### Step 8 as built (2026-12-03): the Overview
+- **Route.** `DEFAULT_ROUTE` is `#/overview`. `reload` loads `OVERVIEW_QUERY` (the plain list: present, not hidden,
+  by last activity) on the Overview and the Projects state elsewhere, into the same store; the Overview changes at
+  once (no waiting order, §23.6). `renderPage()` re-renders whichever page shows (a `project` message, the
+  disconnect, the 30 s timer).
+- **Sections.** `overviewSections(list, liveAvailable)` (pure): Waiting for me (`ATTENTION`: needs approval, needs
+  input, waiting; the longest waiting first in each, an unknown time last), Working (working, background task), Also
+  open (unknown), Continue (up to six with a recorded session, not shown above, not missing, newest latest session
+  first), Uncommitted (up to four present projects with changes not in the live sections, newest activity first;
+  `dirtyTotal` counts all of them for "Show all N"). The live sections only with live states available.
+- **Rows.** An attention row: the name, `liveEl` (the state with its time), `sinceText` ("since HH:MM": the earliest
+  entry into a timed state, else the one session's `since`; none with several waiting), Details (`.btn.primary` for
+  the urgent group) and Copy resume, whose tooltip and description carry the second-copy note — no session title
+  (B2). A chip: the dot, the name and `chipText` (only the timed part: "background task · 3 h"); muted with "as of
+  HH:MM" while disconnected. Continue: the name and path, the title as a quotation (never a prompt), "Last session
+  … · N recorded", the Git state (`gitCell`), Copy resume and Details. Uncommitted: tiles that open the details,
+  with a *dormant* tag. No projects: "How projects are found" (`howFound`, shared with the Projects empty state).
+  Sections and rows are keyed (`reconcile`, `keyedBox`), so a live update keeps focus.
+- **Subtitle.** `overviewSub()`: the three statistics with §9's tooltips and screen-reader text (the "—" of an
+  unknown uncommitted count, `RECORDED_STAT_TIP`). The statistics row (`statsList`) is gone.
+- **Fixed on the way:** `actionButton` dropped its children, so the table's Copy resume button (step 6) had no icon.
+- **Checked:** node — `overviewSections` (order within and across groups, unknown times last, six and four at most,
+  nothing shown twice, no missing project, `dirtyTotal`, no live sections without live states, an empty list),
+  `chipText`, `sinceText`, `elapsedText`, the default route. Playwright `overview` (six registry sessions: needs
+  approval, needs input, waiting, background task, working, a process with no status): the three section headings,
+  urgent rows first with a primary Details, "since" on every row, no title in an attention row, the chip lines
+  ("beta · background task", plain "monorepo", "Also open nested-plain"), Continue without the live projects, the
+  Uncommitted note when all are above, the subtitle; Copy resume from a row copies, Details opens the panel and Esc
+  returns focus to it; "Show all 2" opens Projects with the uncommitted chip; disconnected rows and chips read "as
+  of". Every Projects scenario now starts from the Overview (the page opens there).
+
+### Stop 3a review (2026-12-03)
+- **Uncommitted, all shown above:** one compact line (`.ov-line`: "Uncommitted changes · All N shown above · Show
+  all"), no section heading or tile area. Playwright `overview`: the line's text, under 30 px high, no tiles.
+- **First run:** Playwright `empty-home` empties the synthetic home (and Claude Code's projects folder) before the
+  daemon starts: the Overview shows "No projects found" with the discovery rules and the folder searched, no
+  section, the subtitle "0 projects · 0 with uncommitted changes · 0 recorded sessions in projects", the sidebar's
+  0; Projects shows the same state with "0 projects".
+
+### B2 as built (2026-12-03): is the latest recorded session open?
+- **API.** `PROJECT_COLUMNS` gains the latest session's id (the same order as its title; `AFTER_COLUMNS` 30);
+  `SessionSummary::latest_id` stays on the server. `Service::view` sets `LatestSessionView::live` to
+  `Presence::session_live(latest_id)`: `{state, since, provenance}` when that session is open and shown, else `null`
+  — the same in privacy mode; no id in any payload (§21.10). Every project payload (listings, a project, WebSocket
+  `project` messages) carries it, since all go through `view`.
+- **UI.** `latestIsOpen(p)`, `waitingTitle(p)` (the title only then), `secondCopyNote(p)` (`SECOND_COPY`, definite,
+  shared with the panel). A Waiting for me row shows the title under the name; its Copy resume and the table's
+  carry the note in the tooltip and the accessible description.
+- **Checked:** `tests/live_api.rs::the_latest_session_says_whether_it_is_open_by_its_state_only` (two recorded
+  sessions; `null` with nothing open and with only the older one open; the latest's hook state
+  `needs_approval`/`hook`/`since`, the keys exactly those three, equal in privacy mode, the title only outside it;
+  neither session id, a pid, the cwd nor a title in privacy mode in any listing or project payload; `null` after
+  `SessionEnd`); node (`waitingTitle`, `secondCopyNote`, the definite wording); Playwright `overview` (alpha's open
+  session is its latest: title and note; gamma's and delta's are not: neither).
+
+### Step 9 as built (2026-12-03): the cards
+- **Markup.** `card(p)` (§23.4): the head (the name, `data-fit`; the last activity as a time — `activityBadge(…,
+  text)` with `lastActivityCell`'s text, the bucket and both times in its tooltip), the live line (only with an open
+  session), the path, a body under a rule (the Git line `gitLine` with `gitSummary` in its tooltip; the latest
+  commit's subject unless not Git; the session line `titledLine` with "· N recorded sessions"), the footer
+  (Details as `.btn` first while a session is open, else `.btn.ghost` after a spacer; Copy resume with the B2 note;
+  the state tags; ⋯). No section boxes or labels (`section()` and `.card .sec` gone), no activity stripe. A flex
+  column with the footer at `margin-top: auto` in a `grid-auto-rows: 1fr` grid: equal heights in a row.
+- **Tooltips.** The last native `title`s on content (`timeEl`, `liveEl`, `titledLine`) are `data-tip`s now (the
+  shared tooltip: keyboard focus too); a live indicator is `data-fit`, focusable while its label is cut short
+  (`fitFocus` measures the label). `sessionLine` (unused since step 6) is gone.
+- **Not changed yet:** the README's card screenshot and its alt text (step 11 regenerates the images).
+- **Checked:** node — the card pins now check no section labels, Details first while open, no boxed or uppercase
+  sections, the badge's text. Playwright `cards` (two registry sessions): alpha has the live line and Details first,
+  gamma neither and Details last, no `.sec`, equal heights per row, alpha's Copy resume carries the definite note,
+  focus on a card's button survives a registry change, no sideways scroll at 900 and 1,920 px; screenshots in both
+  themes.
+
+### Step 10 as built (2026-12-03): keyboard and the command palette
+- **Keys.** One `keydown` listener on the document asks `shortcutFor(key, mods, typing, enabled, pending)`: Ctrl/⌘ K
+  opens the palette always (also while typing — it is not a single-key shortcut); `/`, `?` and the sequences
+  `g o`/`g p`/`g u` (the pending `g` expires after 1.5 s) only while no editable field has focus and the
+  "Keyboard shortcuts" switch is on (`prefs.shortcuts`, default on; WCAG 2.1.4). The table's `j`/`k`/`c` follow the
+  switch too; the arrow keys, Enter and Esc do not. `/` from another page goes to Projects and focuses the search
+  box (which shows a `/` hint while the switch is on; `aria-keyshortcuts`). Esc: a menu first, the palette or the
+  keys sheet next (modal dialogs), then the panel.
+- **Palette.** A modal `<dialog>` with a combobox input (`aria-activedescendant`) and a listbox. `paletteItems`
+  builds the entries from the loaded store (pages; the activity, Filters and live filters; per project Open
+  details, Copy resume command — with a session, not in privacy mode — and Copy path — not in privacy mode);
+  `paletteMatch` keeps those whose label or kind holds every word, best first (label start, word start, anywhere), at
+  most 50. Choosing runs `goTo`/`navigate`, sets a filter, opens the panel, or copies (`copyResumeOf`, shared with
+  the buttons; the outcome in the status region). Nothing typed is sent; a backdrop click or Esc closes it and focus
+  returns. "Jump to… Ctrl K" in the sidebar opens it by pointer (moved here from step 3).
+- **The keys sheet** (`?`): `KEYS` and the switch; Settings → This browser has the same switch.
+- **Checked:** node — `shortcutFor` (Ctrl K while typing and switched off, ⌘K, Alt+Ctrl K ignored, `/` and `?`, off
+  while typing and switched off, the `g` sequences and a stray key), the `shortcuts` preference, `paletteItems`
+  (pages, filters, the project actions, none to copy in privacy mode or without a session, live entries only with
+  live states, Missing only with missing projects), `paletteMatch` (empty, prefix, every word, a word start, none,
+  the limit). Playwright `keys`: Ctrl K, no request carries the typed text, Enter on a project opens its panel, Esc
+  closes the palette before the panel, a filter from the palette (its chip), `g o`, `g u`, `/` (Projects, search
+  focused), "g" and "o" typed into the search box type, `?`, the switch off (g o and / do nothing, remembered, no
+  hint; Ctrl K works) and back on from Settings, Jump to…, no copies in privacy mode.
+
+### Step 11 as built (2026-12-03): validation, docs, version 0.4.0
+- **Found and fixed by the validation run:** a long name or path ran out of its table cell without an ellipsis or a
+  focus stop (an inner grid's track grew to its text; every inner grid that holds cut text has
+  `grid-template-columns: minmax(0, 1fr)` now); Tab walked every row's controls before reaching the list's current
+  row — rows are now a roving tab stop: only the current row's controls are in the Tab order (`row`, `fitFocus`;
+  the `focusin` of a row re-renders so the order follows).
+- **Playwright (§23.11; `scratch/v0.4-design/e2e.js`, 31 scenarios):** 0 (`empty-home`), 21, 109 and 509 projects
+  (`scale-100`, `scale-500`: pagination at 100, the timings in docs/benchmarks.md); every live state from registry
+  files; the registry absent and unreadable; hooks only; privacy (no path, title, prompt or command in the text, any
+  attribute, localStorage or the palette, on the Overview, the table, the cards and the open panel); disconnect and
+  reconnect; long strings; 900–3,440 px; keyboard only (Tab into the list, Enter, Esc back); reduced motion (no
+  pulse); 200 % text (no sideways scroll); focus never under the sticky header; sign-in by `#bt=`, Sign out, a
+  revoked token (the tab signs itself out); the selection and the panel across live updates; the CSP header byte
+  for byte; no request outside the page's origin in any scenario; §23.10 walked (`carried-over`: the ⋯ menu by
+  keyboard, Hide / Show hidden / Unhide, Forget in two steps for a missing project, "Nothing changed.", Clear
+  session index arming first). Not run: token rotation (it needs the clock past `rotate_after`), screen readers.
+- **Benchmarks:** `scripts/bench.py` for v0.4.0 and v0.3.0 release builds on this host, and the ignore scenario
+  twice more each: no regression beyond noise (docs/benchmarks.md "v0.4.0").
+- **Images:** `scratch/v0.4-design/shots.js` serves one synthetic environment with the v0.3.0 daemon, then this
+  build's, for the before/after screenshots of stop 4; then `docs/images/overview-dark.png` (new), `table-dark.png`,
+  `detail-dark.png` (the panel), `cards-dark.png` and `demo.gif` (six frames, one palette, PIL) from it. README
+  shows Overview, table, details and cards with new alt texts.
+- **Version 0.4.0**, CHANGELOG 0.4.0. The install instructions and the README's status line still name v0.3.0, the
+  published release (they change after the v0.4.0 release, as for v0.3.0).
+
+### Stop 4 review fixes (2026-12-04)
+- **Heading row.** `index.html` puts `#page-head` and `#banners` in `.head-row` (a grid: the heading, then a `minmax(14rem,
+  1fr)` column for the slot, there with or without a notice); the slot is 2rem high, an opened notice drops over the
+  page. The band under the heading is gone.
+- **Search beside the panel.** The search box sits in `.search-wrap`; from 1,200 px with the panel open the wrap is a
+  32 px icon, and the box (`.expanded` on focus) is placed over the toolbar row (`.tb` is positioned), so nothing moves;
+  the input stays focusable while collapsed (clipped, not hidden), so Tab and `/` reach it. A query applied while
+  collapsed colours the icon and is its tooltip ("Search: …").
+- **Cards.** One footer: Details (`.btn`, `.primary` while a session is open), Copy resume (`aria-disabled` with the
+  reason — "No recorded session to resume", "Hidden in privacy mode" — when there is nothing to copy; the delegated
+  listener ignores it), the tags, ⋯. The session title has its own line; "11 min ago · 14 sessions" the next.
+- **Timestamps.** `clockHM` ("7:02 PM"), `dateText` ("Dec 3, 2026") and `stamp` (both) are the only formatters (a node
+  test counts the `toLocale*` calls); no seconds anywhere (the e2e checks the page text and every tooltip).
+- **Live times.** One convention: the label's own time (`liveLabel`: "· N min", "· N h"); the clock time only in the
+  tooltip. The Overview's "since HH:MM" column (`sinceText`) is gone. The table's timed labels were checked live
+  ("Needs approval · 1 min", "Working (background task) · 1 min" after the minute).
+- **Sidebar.** Theme, Privacy, Scan now and Sign out are icon buttons (`aria-label`, `data-tip`) in one row (a column
+  on the rail). `syncStatusMarks` makes each status dot on the rail a focusable `role="img"` named by its row, with the
+  row's tooltip (the rows' native titles are gone; their text is hidden from assistive technology there, so it is not
+  read twice); rail rows are 24 px high.
+- **Tooltips:** a click shows the tooltip only for the activity badge (`.has-tip`), not for every button.
+- **The demo dataset** (`scratch/v0.4-design/demo-env.js`, kept out of the repository like the other screenshot
+  scripts): 20 believable projects in a `ccwm-synth` home emptied of its fixture — every live state (fake `claude`
+  processes and their registry files; the open session is the latest recorded one where B2 shows a title), clean /
+  staged / modified / untracked, ahead and behind through local bare remotes, detached HEAD, not Git, today to dormant
+  through file and commit times, a missing project, 157 recorded sessions with titles. `shots.js` serves it with the
+  v0.3.0 daemon, then this build's (each after 4½ minutes, so the timed states read "· 4 min"), for the before/after
+  screenshots and the docs/images files and demo.gif.
+- **Token rotation** (Playwright `rotation`): the stored `rotate_after` set in the past and the tab reloaded — the page
+  rotates on its first request, the new token works, the old one works within the 60 s grace, the WebSocket rebinds,
+  the dashboard keeps working. (`ROTATE_AFTER_SECS` is a constant; the overdue path is not exercised.)
+
+### Real-data review (2026-12-04)
+- **History:** the stop 4 fix commit was rewritten without the four interim PNGs (approved, unpushed): `b44d3c1`
+  (fixes), `d4f277e` (images), `ccbb4a1` (records); the final tree was unchanged.
+- **Type:** tokens 13/14/15/17/22 px (`--t-xs` … `--t-lg`); the body 15 px, metadata and the sidebar's status block
+  13 px; the type test's floor 13 px. The search box's basis 8rem keeps the toolbar on one line at 1,200 px.
+- **Open sessions:** a sidebar item (`open`, the `terminal` icon) with `live.open` (projects with an open session),
+  shown with live states; `withSideFilter`/`currentNav` know it; it opens `#/projects?live=open`.
+- **Waiting for me:** `attentionState(live)` — the most urgent of needs approval, needs input, waiting among a
+  project's sessions, whatever its aggregate — decides the Overview's rows, so it lists what the sidebar's
+  `live.waiting_for_me` counts (projects with such a session); `attentionLabel` ("Waiting for input · 1 of 2 open");
+  `liveEl(live, focus)` shows that state with the full counts in the tooltip; Working and Also open take only
+  projects with nothing waiting. `sinceText` is back ("since HH:MM" where known: a timed state, or one session — the
+  server sends no waiting time for several).
+- **Copy resume:** `copyResumeBlocked(p, privacy)` and one control, `copyResumeControl`, for cards, the table and the
+  Overview: enabled, or `aria-disabled` with the reason. `copyResumeOf` refuses in privacy mode; `privacyChanged`
+  re-renders at once. Playwright `privacy-race` (privacy switched on and a click in the same task) copied the command
+  with neither safeguard (mutation check) and copies nothing with them; `privacy-1280` forces a click on every Copy
+  resume and presses `c` on a row: the clipboard keeps its sentinel.
+- **Images:** the demo dataset in a neutral home (`/tmp/home`, made only when absent or marked by the script) with
+  neutral remote URLs; `shots.js` `SKIP_BEFORE=1` for this build alone.
+- **Checked:** 676 Rust tests, 94 node tests, 34 Playwright scenarios (new: `privacy-race`; the Overview's mixed
+  project with the sidebar count; Open sessions in `table`).
+
+### Polish round (2026-12-04, the maintainer's real-data review of `4fb04b8`)
+New commits on the pushed `v0.4-ui` (no rewrite), one per item:
+- **Width** (`09960b3`): `main` has no `max-width` (the 80rem cap and `main:has(.table-wrap)` are gone), so the table
+  and the cards reach the details panel; `.cards` is `auto-fill` over 19rem, 5 columns at 1,844 px, 7 at 2,560 px (3 and
+  6 with the panel). `.ov` is 100rem, `max-width: none` with the panel open; `.cont-row` shares its width 1:2:1.
+- **Disabled Copy resume** (`7579dfa`): one rule `button[aria-disabled="true"]` (and `:hover`): `--faint`, transparent,
+  dashed `--line` border, `not-allowed`. The old `.btn[aria-disabled]` rule missed the table's `.icon-btn`.
+- **Uncommitted tiles** (`427382f`): `.tile-1` is `nowrap`; the name `flex: 0 1 auto`, the time and the tag `flex: none`.
+- **Waiting rows** (`1cf51d5`): `.attn` holds the columns (`minmax(0, 1fr) minmax(0, auto) auto`), each `.attn-row` is a
+  `subgrid`: `.who` (name over title), `.attn-state` (the label over "since", `.what`), `.acts` (right-aligned).
+  `waitingTitle(p, focus)` also requires `sessions.latest.live.state === focus`, so with one session waiting and the
+  latest working the row has no title. (Not `.state`: that class is the empty-state box.)
+- **Times** (`5906c07`): no `border-bottom: dotted` on `.has-tip`, `time[tabindex]` or `.when-1`; `cursor: help`, the tab
+  stop and the shared tooltip stay.
+- **Segment** (`76f6fe4`): `segmentPressed(state)` is `null` while `currentNav` names a sidebar item; `withActivity(state,
+  "all")` then applies `withSideFilter(…, "projects")` (and the route drops `live`), so All is pressed after its click.
+- **Panel** (`b79f3c5`): `.psec h3` is `--t-md` in `--fg`; `leadSection` adds `.lead` (raised block) to Right now and
+  Resume; the other sections have a top rule.
+- **Cards** (`a864d91`): no commit line; the Git line's tooltip is `gitCell(git, true).tip` (the subject included).
+- **Type** (`d00bee3`): 13/14/16/18/22 px, the body 16 px; `.brand` 14 px bold (at 16 px "CC Workspace Manager" did not
+  fit 216 px). At 1,200 and 1,280 px: no page or table scroll, the toolbar on one line with the panel open and closed.
+- **Overflow** (`3749b04`, found on the way): a card's cut path keeps its whole text in an `.sr-only` copy, absolutely
+  positioned; with the page as its containing block `.line`'s `overflow: hidden` did not clip it and the page scrolled
+  11 px at 1,200 px with a long name (4fb04b8 too). `.line` is `position: relative`.
+- **Re-fit** (`04ced7e`, found in the after shots): with the Continue rows in `1fr` columns, opening the panel narrowed
+  the name column after its path was fitted, and the path wrapped. `refitOnResize(root)` (the Projects list's
+  `ResizeObserver`, now shared) re-runs `fitPaths` and `fitFocus` for `#content` and `.ov`; `.cell-path` is one clipped,
+  positioned line.
+- **Demo dataset:** a long-named dormant project with changes (`customer-billing-reconciliation-service`, 34 days), so the
+  tile and the cut names show; heron-ml has no changes now, so the dormant one is among the four tiles.
+- **Checked:** 676 Rust tests (`CCWM_REQUIRE_*`), 104 node tests, fmt and clippy; the 34 Playwright scenarios of
+  `e2e.js` on the final build; `polish.js` before (`4fb04b8`) and after on the demo dataset — Overview, table, cards ×
+  panel closed/open × privacy off/on × 1,280/1,440/1,844/1,920/2,560 px: no horizontal scroll, no console error; the band
+  beside the open panel 0 everywhere (was up to 744 px); 5/7 card columns at 1,844/2,560 px (was 3); the Waiting rows'
+  state-to-actions gap 24 px (was 390); "All" unpressed under Waiting for me, Open sessions, Uncommitted, Missing.
+
+
+### Polish round 2 (2026-12-04, the maintainer's real-data use)
+New commits, one per item:
+- **Tools out of the sidebar** (`8e1bb09`): `headTools` (Scan now, `#refresh`; the privacy toggle `#privacy`,
+  `aria-pressed`, "Privacy on/off", warning colours when on) appended to `.head-row`, a third grid column after the
+  notice slot (hidden while signed out). `THEMES` is module-level: Settings → This browser has `input[name=theme]`
+  radios, the palette `theme:<v>` items; `setTheme`/`applyTheme` keep both in step. Sign out (`#signout`) only in
+  Settings. The theme menu, `themeControl`, `.tools`/`.tool` and the moon/sun/monitor icons are gone.
+- **Status block** (`3aa0455`): `.svc` and "Why?" at `--t-sm` (14 px), rows `--s2` apart; status lines only.
+- **Resizing** (`72e3567`): `SIDE_W` (216; 184–320), `PANEL_W` (400; 340–640), `COL_MIN` (each column's minimum),
+  `listMin(cols)` (+ 50 px of padding and border) and `fitWidths(win, want, {rail, panelOpen})`: the user's widths
+  clamped to their range, then the panel, then the sidebar give way while the list is under `listMin` of the column set
+  `columnSet` would show; `sideMax`/`panelMax` for `aria-valuemax`. `prefs.sideWidth`/`panelWidth` (validated in
+  `readPrefs`). Two fixed `.resizer` elements (`role="separator"`, `aria-orientation="vertical"`, `tabindex="0"`) on
+  the inner edges, positioned from `--side-w`/`--panel-w`, which `applyWidths` (from `updateRail`) sets on `.app`;
+  pointer capture while dragging (saved on release), ←/→ ±16 (Shift ±64), Home/End, double-click → `null` (the
+  default). Hidden for the rail, a closed panel and the signed-out page; the overlay panel's separator follows
+  `min(var(--panel-w), 85vw)`.
+- **Claude column** (`3fe482e`): `columnWidths(W, cols, need)` (pure) — `when` and `acts` fixed, Claude `need`, Project
+  and Git their `COL_SHARE` (the CSS fallbacks, tested equal), shrunk proportionally toward `COL_MIN` before the
+  remaining column (`session`, else `git`) would go under its minimum, then Claude. `sizeColumns()` measures the
+  longest `td.c-live > .live` (dot + gap + the label's `scrollWidth` + padding) and sets `<col>` widths; it runs after
+  every table render, from the content's `ResizeObserver` (`refitOnResize(content, sizeColumns)`) and after the 30 s
+  label refresh. Git's minimum (170) keeps "7 changed ↑3" whole.
+- **Surfaces and sizes** (`16526d5`): `--bg` dark `#0d1117`, light `#f1f3f6` (panel separation 1.06/1.07 → 1.11);
+  `--line`/`--line-strong` one step stronger; `.ico` 18 px; `button, select` 32 px (links, `.has-tip`, `.th-sort`,
+  `.why` exempt), `.icon-btn`/`.btn`/`.chip` 32 px; the actions column 5rem with 4 px left padding.
+- **Demo dataset:** wren-dashboard has two background sessions ("Working (background task) · N min · 2 open", the
+  longest label).
+- **Checked:** 676 Rust tests (`CCWM_REQUIRE_*`), 108 node tests, fmt and clippy; 35 Playwright scenarios of `e2e.js`
+  (new: `resize`; `light-1280` checks the moved tools, the Settings radios and the palette's theme); `polish.js` before
+  (`8f4d7d2`) and after on the demo dataset at 1,280/1,440/1,844/1,920/2,560 px, panel and privacy both ways: no
+  horizontal scroll of the page or the table, no console error; no Claude label cut except the longest at 1,280 px with
+  the panel open; status block 13 → 14 px; controls 28/33 → 32 px; icons 16 → 18 px.
+- **Seen, not changed (predates the round):** at 1,844 px with the per-kind Git counts, harbor-api's "1 staged 4
+  modified 2 untracked ↑3" does not fit Git's 19 % share beside the branch's 2.5rem minimum, and "↑3" is clipped.
+
+### Polish round 3 (2026-12-04, frontend only)
+New commits, one per item (`545164e` amended before any push to fix its own test):
+- **Panel at 384 px** (`32bbe95`): `PANEL_W.def` and `.app { --panel-w }`; at 1,280 px beside the panel the table is
+  790 px and the longest demo label (324 px) fits.
+- **Git never clips** (`f6e28d4`): `gitParts(git, compact)`/`gitLine(git, compact)` ("N changed", tracking kept).
+  `gitAlt(el, full, short)` puts both forms in the table's `.git` and the card's line (`data-git-fit`, and
+  `data-git-alt` when they differ); `fitGit(root)` — after `sizeColumns` on every render and from the content's
+  `ResizeObserver` — measures with the full form, then sets `.short`, then `.wrap` (the table cell wraps, branch first;
+  the card's `.g-status` is an inline block so the line breaks between branch and counts). `gitLineNodes` builds the
+  card's line from the same parts and `GIT_SEP` as `gitLine`.
+- **Heading row** (`d295118`): `headTools` — Scan now, Privacy, `.head-gap`, the theme menu (`themeControl`, `#theme` /
+  `#theme-menu`, `menuKeys`, the moon/sun/monitor icons back) and Sign out (`#signout`); `.quiet` (no fill or border
+  until hovered); `applyTheme` keeps the button, the menu, Settings' radios in step; Settings' Sign out is
+  `#settings-signout`.
+- **Labels and names** (`f3977a6`): live labels wrap (`.live-label` `white-space: normal` in cards, `td.c-live`, Waiting
+  rows; the dot at `margin-top: calc((1lh - 0.6rem) / 2)`); `nameText(cls, name, tag, fit)` marks names
+  `data-tip-cut`, and `showTip` skips such an element unless it is cut (the tile's name inside its button: no
+  `data-fit`).
+- **Cards** (`bfad16e`): `minmax(20rem, 1fr)`.
+- **Details** (`7892098`): filled where `attentionState(p.live)` (cards) and on every Waiting for me row.
+- **Copy resume** (`8558d50`): `copyResumeShown(p, privacy)` → `copy` / `disabled` (privacy) / `space` (no recorded
+  session: `.placeholder`, `visibility: hidden`, `inert`, `aria-hidden`).
+- **Sidebar** (`ed8de8f`): the fold control is `.brand .fold` (an `icon-btn quiet`, `aria-label`/`data-tip` "Fold the
+  sidebar" / "Unfold the sidebar"), the name in `.brand-name` wraps; `hot` on the Waiting count when
+  `live.waiting_for_me > 0`. The Continue rows' › is an `icon-btn` (32 × 32; a test keeps it ≥ 24).
+- **Overview** (`545164e`): `.ov-wrap` (`container-type: inline-size`) around `.ov`; `@container (min-width: 1336px)`
+  with `:has()` so both sides must hold something; sections carry `ov-waiting`, `ov-work`, `ov-cont`, `ov-dirty`.
+- **Checked:** 676 Rust tests (`CCWM_REQUIRE_*`), 117 node tests, fmt and clippy; all 35 Playwright scenarios of
+  `e2e.js` (the theme menu by pointer and keyboard, both Sign outs, the fold beside the name, filled Details, the
+  no-session placeholder); `polish.js` before (`9f20ca7`) and after on the demo dataset at 1,280–2,560 px, panel and
+  privacy both ways: no horizontal scroll, no console error, no live label and no Git count cut anywhere, a name that
+  fits shows no tooltip (it did), Details filled on 3 cards (was 6), the Overview in two columns at 1,600 px and up
+  with the panel closed (and at 2,560 px with it open).
+### Polish round 4 (2026-12-04, an external review; frontend only)
+New commits, one per item; no backend, API or security change.
+- **Filtered views** (`880b8fe`): `filterFocus(live, filter)` — under `live=waiting` the state that waits for you
+  (`attentionState`), under `live=working` working or a background task; `focusLabel(live, st, now)` builds any
+  state's label with "k of n open" (`attentionLabel` is it on the waiting state); `otherStates(live, focus)` the
+  secondary line ("also 1 working"), in `td.c-live .live-more`, after a card's live label, and after "since HH:MM"
+  on the Overview's rows. `listHeading(q)` (from `currentNav`) heads the Projects page; `syncHeading` runs from
+  `syncToolbar`.
+- **Resume targets** (`ab11529`): every list copy reads `/projects/{id}/sessions?limit=1` — the latest recorded
+  session, chosen with the same ordering (`coalesce(last_activity_at, …) DESC, id`) as `sessions.latest` — and
+  copies its `resume.command` (which, with `via_continuation`, resumes the session it was continued in).
+  `resumeTargetText` names it in the control's tooltip and accessible name; `copyResumeShown(p, privacy, focus)`
+  gives `space` on a Waiting for me row (`focus`) unless `latestIn(p, focus)` (the latest session open in the row's
+  state; `waitingTitle` uses the same test); `waitingFocus(p)` passes the focus in the table and on cards under
+  the filter, `data-focus` carries it to the click; `copyResumeWhyNot` answers `c`. `copyResumeOf(p, focus)` checks
+  `sameResumeTarget(p, item, focus)` (the title the list showed, and the row's state) **before** writing the
+  clipboard, else returns "Not copied" and schedules a refetch; it returns `{ said, detail, warn }`, and
+  `copyFeedback` shows the detail (the session copied) and the second-copy warning (`SECOND_COPY`, from the
+  listing's `live`) in the shared tooltip at the button (`.tip.warn`, 4 s). The panel's `resumeSection` names the
+  session above the command (`.resume-target`) and in Copy's accessible name.
+- **Palette inventory** (`95b900b`): `openPalette` starts `loadPalettePool` (`loadAll(DEFAULT_QUERY)` in the tab's
+  privacy mode); `renderPalette` uses the loaded list until it arrives and keeps the highlighted choice by id;
+  choices act on `paletteProject(id)`. `paletteMatch` ranks an exact label first; `paletteItems` adds `detail`
+  (`truncatePath(display_path, PALETTE_PATH)`) to projects whose name is shared, never in privacy mode.
+- **Palette groups** (`8642af8`): `paletteGroups(matches)` (headings in `PALETTE_GROUPS`, groups in the order of their
+  best match); the listbox is a `div` of `role="group"` sections labelled by their heading, `paletteShown` is the
+  flattened shown order; the active option takes `--accent`/`--accent-fg`. The dialog's `close` puts focus back on
+  the invoker, or the element with its id or row key when a live update replaced it, else `main`; a choice clears
+  `paletteFrom` and moves focus itself.
+- **Table labels** (`6cb804d`): the header "Live session", the group row "No open session · N"; the actions'
+  `:focus-within` rule (already there) is now tested.
+- **Cards** (`e2d4329`): `.sess` (the session lines) before `.body` (Git, path); `.card.selected` + `aria-current`
+  from `selectedId`.
+- **Panel and toolbar** (`79ae2c8`): `.panel-h` is sticky (opaque, covering the panel's padding), holding the name
+  and Close; the path and Copy path are `.where` below it; `.panel` has `scroll-padding-top: 4.5rem`. Beside the
+  panel (`min-width: 1200px` and `.panel-open`) `.seg-activity` is hidden and `#activity` (`menuButton`, the
+  `#activity-menu` popover, `chooseActivity`) shown; `.search-wrap` keeps `min-width: 9rem`. The expanding search
+  icon (`.expanded`, `.has-q`) is gone.
+- **Checked:** 676 Rust tests (`CCWM_REQUIRE_*`), 125 node tests, fmt and clippy, before each commit; all 38
+  Playwright scenarios of `e2e.js` (new: `filtered`, `resume-target` — every enabled Copy resume on the table, the
+  cards and the Continue rows clicked: the clipboard holds the listing's latest command and the label names that
+  session; a Waiting row whose older session waits offers none, `c` copies nothing — and `palette-inventory`; `keys`
+  checks the palette groups, the accent and Esc back to the search box, a row and Jump to…; `panel-steady` the
+  Activity menu and the sticky header at 1,200–1,920 px, one toolbar line). On the demo dataset (two projects
+  added: `sandpiper-queue`, one waiting and one working session; `dunlin-reports`, an older session waiting)
+  `round4.js` before (`2c71d7a`) and after, and `polish.js` at 1,280–2,560 px, panel and privacy both ways: no
+  horizontal scroll, no console error, no live label or Git count cut.
+
+### v0.4.0 final (2026-12-05; the UI freeze lifted for this change only; frontend only)
+- **Sidebar** (`17cc105`): `SIDE_W.def` 272 (min 184, max 320 unchanged), the CSS fallbacks `var(--side-w, 272px)`;
+  `.brand` at `--t-md` (18 px) bold; `.nav-link` 40 px at `--t-nav` (15 px — a token for the sidebar's items only,
+  so the type-scale test still holds), `.nav` gap 3 px; the current page `box-shadow: inset 3px 0 0 var(--accent)`;
+  `.count.hot` a pill (`--live-approval` with `--accent-fg`, ≥ 4.5:1 in both themes, tested); `.nav-end`
+  (Settings) `margin-top: auto`, so Settings and `.svc` sit at the foot; `.svc` one `--raised` card at `--t-xs`, no
+  card on the rail. With 272 px a 1,200 px window left the toolbar 880 px and its row wrapped: `.tb-wrap` (a size
+  container around `.tb`) folds the activity segment into the Activity menu below 1,024 px of toolbar (`04f8190`; the
+  first cut at 940 px left search about 70 px of text at 1,280 px). The Overview's container query is lowered from
+  1,336 to `@container (min-width: 1280px)`, so it still starts at a 1,600 px window with the default sidebar (the
+  maintainer, 2026-12-05; e2e `fit-1280` checks two columns at 1,600 px and one at 1,599).
+- **Theme switch** (`eaa8651`): `headTools.theme` is a `button.btn.quiet.switch` with `role="switch"` and
+  `aria-checked`, its name its label "Dark"; `themeSwitchOn(theme, systemDark)` sets `aria-checked`,
+  `themeAfterFlip(on)` the explicit choice a click stores (`setTheme`); `darkQuery`
+  (`matchMedia("(prefers-color-scheme: dark)")`) re-runs `applyTheme` while the choice is `system`. The menu
+  (`themeControl`, `#theme-menu`) and the sun/moon/monitor icons are gone; `THEMES` keeps value and label for
+  Settings' radios and the palette.
+- **Checked:** 676 Rust tests (`CCWM_REQUIRE_*`), 128 node tests, fmt and clippy, before each commit; all 39
+  Playwright scenarios (new `fit-1280`: the sidebar's sizes, the accent edge, the pill, Settings above the status
+  card; the table at 1,280 px with the panel open and closed in both themes — no sideways scroll, the longest live
+  label whole, one toolbar line, search ≥ 9rem; `light-1280` the switch by click, Space and Enter, System on a light
+  and a dark desktop, a flip under System). `polish.js` on the demo dataset, dark at 1,280–2,560 px and light
+  (`THEME=light`) at 1,280–1,844 px, panel and privacy both ways: no horizontal scroll, no console error, no live
+  label or Git count cut, one toolbar line. At 1,280 px with the panel open (the rail) the columns are as before
+  (Project 198, Live session 246, Last activity 136, Git 210 px); with it closed Project (212 → 171) and Git (189 →
+  174) gave way, Live session (252) and Latest session (145) did not. One `scale-500` run under the full suite's
+  load measured a 201 ms long task (limit 200); three reruns measured 126–136 ms. Since then `scale-100` and
+  `scale-500` apply three live patches and judge the **median** of their longest tasks against the unchanged 200 ms
+  limit (the maintainer, 2026-12-05; measured 114 and 129 ms).

@@ -61,7 +61,7 @@ not be read"). Discovery never stops because part of the tree fails.
   full `CLAUDE.md` walk. **Later launches** show the cached projects immediately and reconcile in the
   background.
 - **Reconciliation** runs every `scan_interval_secs` (default 10 minutes), never overlapping. `ccwm scan`
-  or the refresh button starts one now.
+  or **Scan now** (at the right of every page's heading) starts one now.
 - **New projects** appear live: a new `CLAUDE.md` in a watched folder, or a new session (the session
   folders are watched). Elsewhere they appear at the next reconciliation.
 - **Missing:** a project whose folder is gone is marked *missing* (the "Missing only" filter). It is
@@ -84,10 +84,11 @@ The *latest meaningful change* is the newest change to a file that is not exclud
 project, not under `.git/` and (for Git projects) not gitignored. It is computed in-process with the
 `ignore` crate's matcher, which approximates Git (the user's global `core.excludesFile` is not applied in
 v0.1). Hidden files count; creating or removing a folder counts as activity. The first value comes from a
-walk at discovery and is *inferred*: the page says so in words ("about 2 days ago", with the tooltip
-"Estimated from file times — not seen live"). Values seen live are *observed*.
+walk at discovery and is *inferred*: the page says so in words ("estimated" under the time in the table, "about
+2 days ago" on cards, with the tooltip "Estimated from file times — not seen live"). Values seen live are *observed*.
 
-The activity badge, the default sort, the activity filter and the summary counts use the **last activity**:
+The Last activity column (the activity badge on cards), the default sort, the activity buttons and their counts
+use the **last activity**:
 the latest meaningful change or the latest Claude Code session activity (from its session file), whichever is
 newer; a project without a session uses its file time. Buckets use local calendar days: **Today** (0),
 **Recent** (1–6), **Inactive** (7–29), **Dormant** (30+), **Unknown**. "This week" is Today + Recent. The
@@ -139,5 +140,5 @@ each.
 Session files are parsed incrementally (a checkpoint per file: device, inode, size, offset, mtime), with an
 8 MiB line cap. Only allowlisted fields are read (REQUIREMENTS.md §7.1). Stored: times, first and last
 cwd, the latest AI title (redacted), branch, Claude Code version, continuation links. Prompts are read
-from the file on demand and never stored unless you enable "Store prompt text". When a ccwm upgrade
+from the file only when the details ask for them (`prompts=1`, v0.4) and never stored unless you enable "Store prompt text". When a ccwm upgrade
 changes the parsing rules, the session index is rebuilt from the files on the next start.

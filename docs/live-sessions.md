@@ -11,20 +11,31 @@ ccwm shows, per project, whether a Claude Code session is open there and what it
 | teal, steady | **Waiting for input** | the session is open; Claude waits for your next prompt |
 | hollow gray ring | **Session open** | the session's process runs, what it is doing is not known |
 
-A label too long for its place (the table's "Claude" column, a narrow card) ends in "…"; the tooltip always
-holds the whole state. The label is text; the dot only repeats it (its colour and pulse carry no extra meaning, and the pulse stops
+A label too long for its place (the table's "Live session" column, a narrow card) wraps to a second line; the
+tooltip always holds the whole state. The label is text; the dot only repeats it (its colour and pulse carry no extra meaning, and the pulse stops
 when your system asks for reduced motion). Every colour has at least 4.5:1 contrast in both themes, and the
 magenta is kept well apart from the orange of uncommitted changes. On cards the state has a line of its own
 under the project name. With several sessions in one project the most urgent state is shown with the number of
 open sessions ("Working · 2 open"; "2 sessions open" while their state is unknown), and the tooltip counts them
 ("2 open sessions: 1 needs approval, 1 working"). The tooltip also says where the state comes from (below). The
-toolbar has three filters, each with its count: **Waiting for me** (needs approval, needs your answer, or
-waiting for input), **Working** (with or without a background task), **Open** (any state). The table has a
-"Claude" column; the detail panel lists the open sessions.
+toolbar's **Filters** menu has three live filters, each with its count: **Waiting for me** (needs approval, needs
+your answer, or waiting for input), **Working** (with or without a background task), **Open** (any state). Under one of these filters, a row leads with the state that matched ("Waiting for input · 1 of 2 open") and gives
+the other open sessions after it ("also 1 working"). The
+table has a "Live session" column; the details panel lists the open sessions, each with its title (when recorded),
+when it started and where its state comes from, and says when the session its resume command resumes is open. While ccwm has no live states (the
+sidebar's foot says "Live states unavailable"), the Live session column and these filters are not shown.
+
+**On the Overview** the projects that wait for you come first: needs approval, needs your answer, then waiting
+for input, each with when it began ("since 16:00"); the working and other open sessions follow as chips.
+
+**Disconnected.** While the page has lost its connection to the daemon, every state is muted, stops counting
+and reads "as of HH:MM" (the time of the last update): it is not live. After the page reconnects, the states come
+from the daemon again.
 
 **Live sessions first** (on by default): projects with an open session come first — needs approval or your
 answer, then working, then waiting, then open — and within each group, and after them, your chosen sort
-applies. Settings → "Show live sessions first" (`[indicator] live_first`) turns it off; it applies at once.
+applies. The table heads them "Open sessions · N" and the others "No open session · N". A new order waits while
+the pointer or keyboard focus is in the list ("Order updated · Apply"). Settings → "Show live sessions first" (`[indicator] live_first`) turns it off; it applies at once.
 
 ## Where the state comes from
 

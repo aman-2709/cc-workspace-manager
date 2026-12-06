@@ -143,6 +143,9 @@ pub struct SessionSummary {
     pub latest_at: Option<i64>,
     /// The most recent session's recorded (redacted) title.
     pub latest_title: Option<String>,
+    /// v0.4 (B2): the most recent session's id — never sent; the service asks the indicator
+    /// whether it is open (`LatestSessionView::live`).
+    pub latest_id: Option<String>,
 }
 
 /// Escape `%`, `_` and `\` so user text is matched literally.
@@ -167,16 +170,18 @@ const PROJECT_COLUMNS: &str = "p.id, p.name, p.canonical_path, p.first_seen_at,
     g.untracked, g.head_commit, g.head_subject, g.head_author, g.head_time, g.remote_url,
     p.session_count, p.session_at,
     (SELECT title FROM sessions s WHERE s.project_id = p.id
+       ORDER BY coalesce(s.last_activity_at, -9223372036854775807) DESC, s.id LIMIT 1),
+    (SELECT id FROM sessions s WHERE s.project_id = p.id
        ORDER BY coalesce(s.last_activity_at, -9223372036854775807) DESC, s.id LIMIT 1)";
 
 /// Index of `k1` (and then `files`) after [`PROJECT_COLUMNS`].
-const AFTER_COLUMNS: usize = 29;
+const AFTER_COLUMNS: usize = 30;
 
 const PROJECT_JOINS: &str = "FROM projects p
     LEFT JOIN git_cache g ON g.project_id = p.id
     LEFT JOIN ignored_paths i ON i.canonical_path = p.canonical_path";
 
-/// Rows are read with [`PROJECT_COLUMNS`] at indexes 0..29, then either `k1` and the live rank
+/// Rows are read with [`PROJECT_COLUMNS`] at indexes 0..30, then either `k1` and the live rank
 /// (a listing) or a placeholder and `files` (one project).
 fn project_from_row(
     r: &rusqlite::Row<'_>,
@@ -224,6 +229,7 @@ fn project_from_row(
             count: u64::try_from(r.get::<_, i64>(26)?).unwrap_or(0),
             latest_at: r.get(27)?,
             latest_title: r.get(28)?,
+            latest_id: r.get(29)?,
         },
         k1: k1_at.map(|i| r.get(i)).transpose()?.unwrap_or(0),
         live_rank: k1_at.map(|i| r.get(i + 1)).transpose()?.unwrap_or(NOT_LIVE),

@@ -25,12 +25,13 @@ is enforced and tested (see `ROADMAP.md` for what has been run).
 TCP `/health` answer as identity.
 
 **Browser sign-in.** `ccwm open` obtains a random, single-use bootstrap token (valid **30 s**) over the
-Unix socket and opens `http://127.0.0.1:<port>/#bt=<token>`. The page removes the fragment
-immediately and exchanges it for a 32-byte session token (stored hashed with SHA-256, compared in
+Unix socket and opens `http://127.0.0.1:<port>/#bt=<token>`. The page removes a `#bt=` fragment
+immediately (only that one: any other fragment, such as `#/projects`, is a page of the dashboard and holds no
+search text, project id or token) and exchanges it for a 32-byte session token (stored hashed with SHA-256, compared in
 constant time, sliding 30-day expiry). Rotation is **enforced**: after 24 h (+60 s slack) a token is
 accepted only by `POST /api/v1/auth/rotate`; the previous token stays valid for 60 s. At most 10
 browser sessions are live; an 11th revokes the least recently used. Expired sessions are purged
-hourly. "Sign out" and `ccwm auth revoke-all` revoke sessions.
+hourly. "Sign out" (in every page's heading row, and in Settings) and `ccwm auth revoke-all` revoke sessions.
 
 **TCP peer-UID check.** For every accepted loopback connection the daemon finds the socket of the
 client's end of the connection and serves it only if that socket belongs to the daemon's effective UID.
@@ -247,8 +248,9 @@ never watched, so its writes never count as activity.
 with `O_NOFOLLOW`. The parser declares only the fields it needs (REQUIREMENTS.md §7.1): tool results, API
 payloads, tool inputs, attachment bodies, queue contents and account/organization ids are skipped by the JSON
 parser without being materialized. ccwm stores aggregates only (times, first/last cwd, title, branch, version,
-continuation links); prompt text is read from the session file when you open a project's details (a bounded
-4 MiB window), redacted, cut to 2,000 characters and not stored — unless you turn on "Store prompt text", which
+continuation links); prompt text is read from the session file only when the sessions listing is asked for it
+(`prompts=1`, v0.4: only the details panel's "Show last prompt" asks, for one session; opening the panel or copying
+a resume command does not) (a bounded 4 MiB window), redacted, cut to 2,000 characters and not stored — unless you turn on "Store prompt text", which
 caches the redacted last prompt in ccwm's database. Turning it off first forbids caching inside the database
 writer (so a prompt read still in flight cannot be stored afterwards), then deletes the cache. Deletions of
 session data (turning the setting off, "Clear session index") overwrite the deleted content (`secure_delete`) and
@@ -277,7 +279,10 @@ remote URLs, session titles, prompts, cwds, resume commands, and the paths in th
 including the responses to ignore/un-ignore and to saving the settings), for REST and WebSocket alike. The
 sandbox notes of the service status can name paths too (the broad read rules, a rule that could not be added):
 in privacy mode only their number is sent, and a settings save that fails does not name the configuration file.
-It hides information from people looking at your screen; it is not access control.
+Switching it on makes the page fetch its projects and an open details panel again, and drops a prompt the panel
+had read (v0.4). The command palette (v0.4) matches every project in the page — the unfiltered list, fetched in the tab's privacy
+mode when it opens: its text is never sent or run, and in privacy mode it offers no copies and shows no paths (no
+paths or commands are loaded). It hides information from people looking at your screen; it is not access control.
 
 **Resume commands** are built from the session's first recorded cwd (POSIX single-quoted) and a strictly
 validated UUID, and are only shown for copying; ccwm never runs them. Running one starts Claude Code, which is
@@ -330,7 +335,8 @@ only through processes of your user that started no later than their child, to t
 (by `argv[0]`); `CLAUDE_PID` must name that same process. The sender itself must still be the process that
 connected, before and after that walk (same start time), or the report is refused (`client_gone`). Liveness reads `/proc/<pid>/stat` (pid + start time +
 boot id). The daemon starts no process, opens no socket and gets no new sandbox rule for any of it. The API
-payload of the indicator holds states, counts and times only (no path, pid, id or text), so privacy mode leaves it
+payload of the indicator holds states, counts and times only (no path, pid, id or text; v0.4's
+`sessions.latest.live`, whether a project's latest recorded session is open, is a state too), so privacy mode leaves it
 unchanged. From session files the ingest reads six more top-level fields (`promptId`, `rowSource`,
 `interruptedMessageId`, `toolDenialKind`, `isAbortedMidStream`, `subtype`) to see the ends of a turn no hook
 reports; no message text.
