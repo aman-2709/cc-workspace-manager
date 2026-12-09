@@ -1060,6 +1060,23 @@ test("routes carry the page and at most the live filter; a sign-in fragment is n
   assert.deepStrictEqual(DEFAULT_ROUTE, { page: "overview", live: "", filter: "" });
 });
 
+test("Esc leaves editable fields alone (v0.4.1, §24.6)", () => {
+  const { escClosesPanel } = require("../../web/app.js");
+  const el = (tagName, extra = {}) => ({ tagName, ...extra });
+  for (const type of ["text", "search", "number", "email", "url", "password", ""]) {
+    assert.strictEqual(escClosesPanel(el("INPUT", { type })), false, `input ${type}`);
+  }
+  assert.strictEqual(escClosesPanel(el("TEXTAREA")), false);
+  assert.strictEqual(escClosesPanel(el("SELECT")), false);
+  assert.strictEqual(escClosesPanel(el("DIV", { isContentEditable: true })), false);
+  for (const type of ["checkbox", "radio", "button", "range"]) {
+    assert.strictEqual(escClosesPanel(el("INPUT", { type })), true, `input ${type}`);
+  }
+  assert.strictEqual(escClosesPanel(el("BUTTON")), true);
+  assert.strictEqual(escClosesPanel(el("TR")), true);
+  assert.strictEqual(escClosesPanel(null), true);
+});
+
 test("parseRoute accepts the filter routes and refuses unknown values or two parameters (v0.4.1, §24.2)", () => {
   for (const filter of ["uncommitted", "missing"]) {
     assert.deepStrictEqual(parseRoute(`#/projects?filter=${filter}`), { page: "projects", live: "", filter });

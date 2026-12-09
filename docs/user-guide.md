@@ -483,7 +483,8 @@ last prompt (and for an untitled session its first) from its file only when you 
 **Git** has the branch, tracking ("local refs; ccwm never fetches"), the latest commit, the remote and the changed
 files; **Project** the last change, how it was found and watched, and **Hide** or **Forget**. **Copy path** copies
 the project's folder. The project's name and **×** stay at the top while the details scroll. **Esc** or **×** closes
-the details, and focus goes back to where it was. With the details open the toolbar keeps the search box and folds
+the details, and focus goes back to where it was (Esc in a field you are typing in stays with the field). Going to
+another page closes them too. With the details open the toolbar keeps the search box and folds
 the activity buttons into one **Activity** menu.
 
 **Resume a session.** The details show the resume command:

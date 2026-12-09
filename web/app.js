@@ -558,6 +558,16 @@ function gitPartsNamed(git, compact) {
   return { branch: where, status: parts.length ? parts.join(", ") : "clean" };
 }
 
+// Whether Esc on `target` may close the details panel (§24.6): never from a field you type in or choose from — Esc
+// there belongs to the field.
+const NOT_TYPED = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image"]);
+function escClosesPanel(target) {
+  if (!target) return true;
+  if (target.isContentEditable) return false;
+  if (target.tagName === "TEXTAREA" || target.tagName === "SELECT") return false;
+  return target.tagName !== "INPUT" || NOT_TYPED.has(target.type);
+}
+
 // The panel's tracking line: the upstream (local refs) and ahead/behind; in privacy mode (v0.4.1, §24.4) the
 // counts without the upstream's name. null when nothing is tracked.
 function trackingText(git) {
@@ -1456,7 +1466,7 @@ if (typeof module !== "undefined") {
     describeScope, settingsPatch, changedSettings, restartNote, commitText,
     timedLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, noOpenSessionsHint, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
-    changeTime, ESTIMATED_NOTE, trackingText, PRIVACY_TIP, searchPlaceholder, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
+    changeTime, ESTIMATED_NOTE, escClosesPanel, trackingText, PRIVACY_TIP, searchPlaceholder, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
     parseRoute, routeHash, routeOf, stateForRoute, withoutVisit, currentNav, withSideFilter, segmentPressed, withActivity, isRail, SIDE_W, PANEL_W, COL_MIN, LIST_CHROME, listMin, fitWidths, COL_SHARE, columnWidths, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
   };
@@ -3208,6 +3218,7 @@ function startApp() {
   function showRoute(route, external = false) {
     closeMenu();
     hideTip(0);
+    if (route.page !== page) closePanel(false); // the panel belongs to the page it was opened on (§24.6)
     if (page === "projects" && route.page !== "projects") state = withoutVisit(state); // leaving Projects ends the visit
     if (route.page === "settings") { showSettings(); return; }
     if (route.page === "overview") { showOverview(); return; }
@@ -3669,7 +3680,8 @@ function startApp() {
     loadPanel();
   }
 
-  function closePanel() {
+  // `refocus`: false when the page changes — focus stays where the navigation put it.
+  function closePanel(refocus = true) {
     if (!panel) return;
     const { from, id } = panel;
     panel = null;
@@ -3681,6 +3693,7 @@ function startApp() {
     appEl.classList.remove("panel-open");
     updateRail();
     if (page === "projects") renderContent();
+    if (!refocus) return;
     // Back to where it came from; else to the project's row; else the page.
     const row = document.querySelector(`tr[data-key="${CSS.escape(id)}"]`);
     const target = from && from.isConnected && from !== document.body ? from : row;
@@ -3697,7 +3710,7 @@ function startApp() {
   // Esc closes the panel, unless a menu, a tooltip or a field takes it first.
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || !panel || ev.defaultPrevented || paletteDlg.open || helpDlg.open) return;
-    if (openMenu || (ev.target instanceof HTMLInputElement && ev.target.type === "search")) return;
+    if (openMenu || !escClosesPanel(ev.target)) return;
     if (tipFor) return; // the first Esc hides the tooltip
     ev.preventDefault();
     closePanel();
