@@ -782,11 +782,12 @@ function routeHash(route) {
   return route.filter ? `#/projects?filter=${route.filter}` : "#/projects";
 }
 
-// The address of a Projects list: the sidebar item it is, else its live filter (§24.2).
+// The address of a Projects list (§24.2): its live filter, else the item filter it holds (Uncommitted, Missing),
+// whatever else is on top — the address keeps the item through a search, as it keeps a live filter.
 function routeOf(state) {
-  const item = currentNav("projects", state);
-  if (ROUTE_FILTERS.includes(item)) return { page: "projects", live: "", filter: item };
-  return { page: "projects", live: state.live || "", filter: "" };
+  if (state.live) return { page: "projects", live: state.live, filter: "" };
+  const filter = state.dirty ? "uncommitted" : state.activity === "missing" ? "missing" : "";
+  return { page: "projects", live: "", filter };
 }
 
 // The sidebar item an address names.
@@ -3218,7 +3219,7 @@ function startApp() {
   function showRoute(route, external = false) {
     closeMenu();
     hideTip(0);
-    if (route.page !== page) closePanel(false); // the panel belongs to the page it was opened on (§24.6)
+    if (route.page !== page) closePanel(true); // the panel belongs to the page it was opened on (§24.6)
     if (page === "projects" && route.page !== "projects") state = withoutVisit(state); // leaving Projects ends the visit
     if (route.page === "settings") { showSettings(); return; }
     if (route.page === "overview") { showOverview(); return; }
@@ -3234,8 +3235,11 @@ function startApp() {
   }
 
   // The address names the list shown (§24.2): a change of filter on Projects updates it in place (no history step).
+  // Only while the address is a Projects one and no move is under way (a move names its own address; a sign-in link
+  // or another page's address is never rewritten).
   function syncAddress() {
-    if (page !== "projects" || window.location.hash.startsWith("#bt=")) return;
+    if (page !== "projects" || pendingHash !== null) return;
+    if ((parseRoute(window.location.hash) || {}).page !== "projects") return;
     const hash = routeHash(routeOf(state));
     if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
   }
@@ -3680,9 +3684,11 @@ function startApp() {
     loadPanel();
   }
 
-  // `refocus`: false when the page changes — focus stays where the navigation put it.
-  function closePanel(refocus = true) {
+  // `leaving`: the page is being replaced (§24.6) — it is not rendered again (its render would rewrite the address),
+  // and focus that was in the panel goes to the page; focus elsewhere stays where the navigation put it.
+  function closePanel(leaving = false) {
     if (!panel) return;
+    const inPanel = panelEl.contains(document.activeElement);
     const { from, id } = panel;
     panel = null;
     panelProject = null;
@@ -3692,8 +3698,8 @@ function startApp() {
     panelEl.replaceChildren();
     appEl.classList.remove("panel-open");
     updateRail();
+    if (leaving) { if (inPanel) mainEl.focus(); return; }
     if (page === "projects") renderContent();
-    if (!refocus) return;
     // Back to where it came from; else to the project's row; else the page.
     const row = document.querySelector(`tr[data-key="${CSS.escape(id)}"]`);
     const target = from && from.isConnected && from !== document.body ? from : row;

@@ -18,11 +18,12 @@ Tested on the same environment as 0.4.0 (Linux x86_64, Ubuntu 24.04, systemd 255
 - **Submodules:** a submodule checked out at another commit than the one recorded counts as modified. Git still
   never looks inside a submodule, so nothing of the submodule's own configuration runs.
 - **Uncommitted and Missing have their own addresses** (`#/projects?filter=uncommitted`, `?filter=missing`): Back,
-  Forward and a reload keep them, and `#/projects` always shows every project. Search, the activity buttons and
+  Forward and a reload keep them (also with a search on top), and opening `#/projects` from another page shows every
+  project. Search, the activity buttons and
   the Filters menu last for one visit to Projects.
 - **The details panel lists every open session**, also one older than the ten newest recorded sessions.
-- **The details panel closes when you go to another page**, and Esc in a field you are typing in no longer closes
-  it.
+- **The details panel closes when you go to another page** (focus that was in it goes to the page), and Esc in a
+  field you are typing in no longer closes it.
 
 ### Changed
 - **Privacy mode hides more:** branch and upstream names, commit subjects and file names (their counts stay), and

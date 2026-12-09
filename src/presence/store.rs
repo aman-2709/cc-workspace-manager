@@ -1207,17 +1207,12 @@ impl Store {
         };
         let mut only_since = None;
         let mut first = true;
-        // The earliest entry of a timed state, and whether that time is a lower bound (a tie
-        // with a lower bound counts as one).
-        let earliest =
-            |slot: &mut Option<i64>, lower: &mut bool, since: i64, at_least: bool| match *slot {
-                Some(s) if s < since => {}
-                Some(s) if s == since => *lower |= at_least,
-                _ => {
-                    *slot = Some(since);
-                    *lower = at_least;
-                }
-            };
+        // The earliest entry of a timed state, and whether that time is a lower bound: any lower
+        // bound in the state makes it one, even a later one (its true start may be earlier).
+        let earliest = |slot: &mut Option<i64>, lower: &mut bool, since: i64, at_least: bool| {
+            *slot = Some(slot.map_or(since, |s| s.min(since)));
+            *lower |= at_least;
+        };
         // `since_at_least` is true only for a time the aggregate reports (§24.1).
         let (mut approval_lower, mut input_lower, mut background_lower) = (false, false, false);
         let mut only_lower = false;

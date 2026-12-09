@@ -1100,9 +1100,14 @@ test("routeHash round-trips every sidebar item (v0.4.1, §24.2)", () => {
     const back = stateForRoute(DEFAULT_QUERY, parseRoute(hash), true);
     assert.strictEqual(currentNav("projects", back), item, `${hash} shows ${item}`);
   }
-  // A list that is no sidebar item is named by its live filter, else plain Projects.
+  // A list is named by its live filter, else by an item's filter it holds — also with a search or another filter on
+  // top, so a reload keeps the item (second review, finding 3) — else plain Projects.
   assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, live: "working" })), "#/projects?live=working");
-  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, dirty: true, sessions: true })), "#/projects");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, dirty: true, sessions: true })), "#/projects?filter=uncommitted");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, dirty: true, q: "a" })), "#/projects?filter=uncommitted");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, activity: "missing", q: "a" })), "#/projects?filter=missing");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, live: "waiting", dirty: true })), "#/projects?live=waiting", "live first");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, sessions: true, q: "a", activity: "today" })), "#/projects");
 });
 
 test("arriving at Projects clears the visit's filters but keeps sort and view (v0.4.1, §24.2)", () => {

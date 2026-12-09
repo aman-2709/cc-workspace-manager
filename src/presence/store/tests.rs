@@ -1571,3 +1571,42 @@ fn a_stored_start_after_now_is_clamped_and_a_lower_bound() {
     let o = proc_of(&s, 10);
     assert_eq!((o.shown().1, o.shown_at_least()), (1_000, true));
 }
+
+/// A lower bound later than an exact time of the same state can still hide an earlier start:
+/// the reported time is then only a lower bound too (second review, finding 4).
+#[test]
+fn a_later_lower_bound_of_the_same_state_marks_the_reported_time() {
+    let mut s = Store::default();
+    // 10: an exact stored start at 900 (its file unchanged); 20: first seen now, a lower bound at
+    // its file's time, 950 (it may have waited since before 900).
+    s.load_starts(vec![StoredStart {
+        identity: id(10, 1),
+        state: State::NeedsApproval,
+        since: 900,
+        since_at_least: false,
+        file_mtime_ns: 800_000_000_000,
+    }]);
+    s.apply_registry(
+        vec![
+            reg_at(10, A, Some(State::NeedsApproval), 800_000_000_000),
+            reg_at(20, B, Some(State::NeedsApproval), 950_000_000_000),
+        ],
+        1_000_000,
+        ALIVE,
+    );
+    assign(
+        &mut s,
+        vec![(id(10, 1), Ok("p".into())), (id(20, 1), Ok("p".into()))],
+    );
+    assert_eq!(
+        (
+            proc_of(&s, 10).shown_at_least(),
+            proc_of(&s, 20).shown_at_least()
+        ),
+        (false, true),
+        "control: one exact, one a lower bound"
+    );
+    let v = s.live("p", true).unwrap();
+    assert_eq!(v.needs_approval_since, Some(900));
+    assert!(v.since_at_least, "20 may have waited longer than 900");
+}

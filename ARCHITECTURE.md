@@ -2990,12 +2990,17 @@ stay as they are:
   state, or the same state in a rewritten file). A project's `since_at_least` comes only from the times it reports
   (the one process's `since`, or the earliest process of each timed state). No boot id: no start stored or loaded.
   The review of steps 1–7 found a lower bound promoted to exact at the second restart: the `since_at_least` column.
-- **Routes (§24.2):** `parseRoute` → `{page, live, filter}`; `routeOf(state)` names a list by `currentNav`;
+- **Routes (§24.2):** `parseRoute` → `{page, live, filter}`; `routeOf(state)` names a list by its live filter, else the item filter it
+  holds (`dirty`, `activity = missing`) whatever is on top, so a search keeps Uncommitted's address;
   `stateForRoute(state, route, arriving)` = `withSideFilter` over `withoutVisit` when arriving. `navigate` records the
   hash it moves to (`pendingHash`): any other hashchange is external and applies the address. `syncAddress` (end of
-  `syncToolbar`) replaces the hash when a filter changes on Projects. Leaving Projects applies `withoutVisit`.
-- **Panel (§24.6):** `showRoute` calls `closePanel(false)` when the page changes (focus stays where the navigation
-  put it, not `main` as the plan said: a sidebar click keeps its link focused); `escClosesPanel(target)`.
+  `syncToolbar`) replaces the hash when a filter changes on Projects — only while the address is a Projects one and no
+  move is pending. Leaving Projects applies `withoutVisit`.
+- **Panel (§24.6):** `showRoute` calls `closePanel(true)` (`leaving`) when the page changes: the page being left is
+  not rendered again (its render rewrote the address to `#/projects` — found by the second review), focus that was in
+  the panel goes to `main`, focus elsewhere (the sidebar link clicked) stays; `escClosesPanel(target)`. The second
+  review also found a project's `since_at_least` dropping a later lower bound of the same state: every lower bound
+  in a timed state now marks its reported time.
 - **Privacy (§24.4):** `GitView.names_hidden`; `trackingText` keeps ahead/behind without the upstream;
   `searchPlaceholder`, `PRIVACY_TIP`.
 - **Checked:** 0.4.0 (built from its tag) refuses a database 0.4.1 migrated: exit 12, "database schema version 9 is
