@@ -427,8 +427,8 @@ default), last file change, name, latest commit and latest session; the arrow be
 
 **The table.** One row per project: the name over its path; **Claude**, the state of an open session (only
 while ccwm has live states); **Last activity**; **Git**, the branch and "clean" or "N changed" (on a window of
-1,600 px or more, "1 staged", "4 modified", "2 untracked"), with ↑ ahead and ↓ behind; **Latest session**, its
-title as a quotation. Text that does not fit ends in "…": point at it, or tab to it, for the whole text. **Copy
+1,600 px or more, "1 staged", "4 modified", "2 untracked"), with ↑ ahead and ↓ behind (a submodule checked out at another commit than the one recorded counts as modified;
+changes inside a submodule do not); **Latest session**, its title as a quotation. Text that does not fit ends in "…": point at it, or tab to it, for the whole text. **Copy
 resume** and **⋯** show when you point at a row or tab into it. Click a row (or press Enter on it) for its
 details; ↑ and ↓ (or j and k) move between rows and **c** copies the row's resume command. On a narrower window
 the table drops Latest session rather than scroll sideways.

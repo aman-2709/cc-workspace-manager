@@ -212,7 +212,8 @@ The rules behind the arrows:
 
 - **Your project folders:** directory entries and file times (inotify), `.gitignore` files, and `CLAUDE.md`
   (its SHA-256 recognises a moved project). Git state comes from allowlisted, hardened `git` commands that run
-  no repository-defined helpers and contact no remote.
+  no repository-defined helpers and contact no remote. A submodule counts as modified when it is checked out at
+  another commit than the one recorded; Git never looks inside it (nothing of the submodule's own runs).
 - **Claude Code's session files:** an allowlist of fields, such as the session id, working folder,
   timestamps, AI title, Git branch, Claude Code version, and the structural markers of an interrupt or a turn's
   end. Files are read incrementally. Tool results, Claude's replies and attachments are never read. The last

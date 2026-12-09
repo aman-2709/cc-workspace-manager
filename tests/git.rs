@@ -407,6 +407,111 @@ fn git_older_than_2_41_runs_safe_mode_and_older_than_2_26_is_disabled_unless_all
     assert_eq!(info.worktree.unwrap().untracked, 1);
 }
 
+// ---- v0.4.1: submodules (REQUIREMENTS.md §24.3) -----------------------------------------------
+
+impl Fx {
+    /// A superproject `name` with the submodule `vendor/lib` (two commits, checked out at the
+    /// newer), committed. Returns the superproject and the submodule's work tree.
+    fn with_submodule(&self, name: &str) -> (PathBuf, PathBuf) {
+        let lib = self.repo(&format!("{name}-lib-src"));
+        fs::write(lib.join("file.txt"), "two\n").unwrap();
+        self.git(&lib, &["commit", "-q", "-am", "second commit"]);
+        let r = self.repo(name);
+        // `protocol.file.allow` (2.38.1+) is ignored by older Git, which allows file clones anyway.
+        let src = lib.to_str().unwrap();
+        self.git(
+            &r,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                src,
+                "vendor/lib",
+            ],
+        );
+        self.git(&r, &["commit", "-q", "-m", "add vendor/lib"]);
+        let sub = r.join("vendor/lib");
+        (r, sub)
+    }
+}
+
+/// Every status mode's (modified count, modified files) for `r`.
+fn modified_in(f: &Fx, r: &Path) -> Vec<(StatusMode, u32, Vec<String>)> {
+    f.gits()
+        .into_iter()
+        .map(|g| {
+            let info = g.inspect(r);
+            assert_eq!(info.state, State::Ok, "{:?}", g.status_mode());
+            let wt = info.worktree.unwrap();
+            (g.status_mode(), wt.modified, wt.files.modified)
+        })
+        .collect()
+}
+
+#[test]
+fn a_submodule_at_another_commit_counts_as_modified() {
+    let Some(f) = fx() else { return };
+    let (r, sub) = f.with_submodule("r");
+    f.git(&sub, &["checkout", "-q", "HEAD~1"]);
+    for (mode, n, files) in modified_in(&f, &r) {
+        assert_eq!((n, files), (1, vec!["vendor/lib".to_string()]), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_submodule_with_only_work_tree_changes_stays_clean() {
+    let Some(f) = fx() else { return };
+    let (r, sub) = f.with_submodule("r");
+    fs::write(sub.join("file.txt"), "edited inside\n").unwrap();
+    fs::write(sub.join("new.txt"), "untracked inside\n").unwrap();
+    for (mode, n, files) in modified_in(&f, &r) {
+        assert_eq!((n, files), (0, Vec::<String>::new()), "{mode:?}");
+    }
+}
+
+#[test]
+fn an_uninitialized_submodule_stays_clean() {
+    let Some(f) = fx() else { return };
+    let (r, _) = f.with_submodule("r");
+    f.git(&r, &["submodule", "deinit", "-q", "-f", "vendor/lib"]);
+    for (mode, n, files) in modified_in(&f, &r) {
+        assert_eq!((n, files), (0, Vec::<String>::new()), "{mode:?}");
+    }
+}
+
+/// The submodule's own repository selects a clean filter for every file (its `info/attributes`)
+/// and defines it (its config). A `git status` inside the submodule — a child that plain
+/// `status` starts — would run it; ccwm's status must start none.
+#[test]
+fn a_submodule_runs_nothing_of_its_own() {
+    let Some(f) = fx() else { return };
+    let (r, sub) = f.with_submodule("r");
+    let (script, sentinel) = f.sentinel_script("submodule-filter");
+    f.git(
+        &sub,
+        &["config", "filter.subevil.clean", script.to_str().unwrap()],
+    );
+    let sub_git_dir = PathBuf::from(f.git(&sub, &["rev-parse", "--absolute-git-dir"]).trim());
+    fs::create_dir_all(sub_git_dir.join("info")).unwrap();
+    fs::write(sub_git_dir.join("info/attributes"), "* filter=subevil\n").unwrap();
+    f.git(&sub, &["checkout", "-q", "HEAD~1"]);
+    f.stat_dirty(&sub);
+    // Control: plain status looks inside the submodule and runs its filter.
+    f.git(&r, &["status", "--porcelain"]);
+    assert!(
+        sentinel.exists(),
+        "control: plain git status runs the submodule's filter"
+    );
+    fs::remove_file(&sentinel).unwrap();
+    f.stat_dirty(&sub);
+    for run in assert_not_executed(&f, &r, &sentinel, "a submodule's filter") {
+        assert_eq!(run.info.state, State::Ok, "{:?}", run.mode);
+        assert_eq!(run.info.worktree.unwrap().modified, 1, "{:?}", run.mode);
+    }
+}
+
 // ---- security acceptance test 3 -----------------------------------------------------------------
 
 #[test]
