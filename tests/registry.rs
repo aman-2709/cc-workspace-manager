@@ -822,11 +822,24 @@ fn a_waiting_session_keeps_its_start_across_a_daemon_restart() {
     assert_eq!(d.stop().0, Some(0));
     let rewritten = now - DAY;
     age(&reg, claude.pid(), 7 * DAY, rewritten);
+    // From here ccwm only reads: Claude Code's config folder (the registry file whose time it
+    // reads, the session files) and the project stay byte for byte as they were.
+    let untouched = || {
+        let mut s = common::snapshot(&env.claude_dir);
+        s.extend(common::snapshot(&alpha));
+        s
+    };
+    let before = untouched();
     let d = Daemon::start(&env, &[]);
     let token = d.login(&env);
     let v = live(&d, &token, "alpha");
     assert_eq!(v["needs_input_since"], rewritten, "{v}");
     assert_eq!(v["since_at_least"], true, "{v}");
-    drop(claude);
     assert_eq!(d.stop().0, Some(0));
+    assert_eq!(
+        untouched(),
+        before,
+        "ccwm changed nothing outside its own folders"
+    );
+    drop(claude);
 }

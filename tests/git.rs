@@ -455,9 +455,14 @@ fn a_submodule_at_another_commit_counts_as_modified() {
     let Some(f) = fx() else { return };
     let (r, sub) = f.with_submodule("r");
     f.git(&sub, &["checkout", "-q", "HEAD~1"]);
+    fs::write(sub.join("file.txt"), "edited inside\n").unwrap();
+    // ccwm only reads: the superproject, its `.git` (with the submodule's repository under
+    // `.git/modules`) and the submodule's work tree stay byte for byte as they were.
+    let before = snapshot(&r);
     for (mode, n, files) in modified_in(&f, &r) {
         assert_eq!((n, files), (1, vec!["vendor/lib".to_string()]), "{mode:?}");
     }
+    assert_eq!(snapshot(&r), before, "nothing in the repository changed");
 }
 
 #[test]
