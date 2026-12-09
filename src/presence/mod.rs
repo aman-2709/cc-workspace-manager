@@ -525,6 +525,12 @@ impl Presence {
             .session_live(session_id, self.show_noninteractive())
     }
 
+    /// The sessions open in `project` (the details panel's listing, v0.4.1).
+    pub fn open_session_ids(&self, project: &str) -> Vec<String> {
+        self.store()
+            .open_session_ids(project, self.show_noninteractive())
+    }
+
     /// The projects a toolbar filter keeps.
     pub fn projects_matching(&self, filter: LiveFilter) -> Vec<String> {
         self.store()

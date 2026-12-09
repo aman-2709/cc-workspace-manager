@@ -624,21 +624,43 @@ fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
     })
 }
 
-/// A project's sessions, most recent activity first (unknown last).
+/// A project's sessions, most recent activity first (unknown last): the newest `limit`, then those
+/// of `also` (session ids) that are not among them, in the same order (v0.4.1, §24.5: the open
+/// sessions the details panel lists). An id of `also` that is not one of the project's sessions
+/// is skipped.
 pub fn project_sessions(
     conn: &Connection,
     project_id: &str,
     limit: u32,
+    also: &[String],
 ) -> rusqlite::Result<Vec<SessionRow>> {
-    conn.prepare(&format!(
-        "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id = ?1
-         ORDER BY coalesce(last_activity_at, -9223372036854775807) DESC, id LIMIT ?2"
-    ))?
-    .query_map(
-        rusqlite::params![project_id, i64::from(limit)],
-        session_from_row,
-    )?
-    .collect()
+    const ORDER: &str = "ORDER BY coalesce(last_activity_at, -9223372036854775807) DESC, id";
+    let mut rows: Vec<SessionRow> = conn
+        .prepare(&format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id = ?1 {ORDER} LIMIT ?2"
+        ))?
+        .query_map(
+            rusqlite::params![project_id, i64::from(limit)],
+            session_from_row,
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    if also.is_empty() {
+        return Ok(rows);
+    }
+    let ids = serde_json::to_string(also).expect("a list of strings serializes");
+    let more: Vec<SessionRow> = conn
+        .prepare(&format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id = ?1
+             AND id IN (SELECT value FROM json_each(?2)) {ORDER}"
+        ))?
+        .query_map(rusqlite::params![project_id, ids], session_from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    for row in more {
+        if !rows.iter().any(|r| r.id == row.id) {
+            rows.push(row);
+        }
+    }
+    Ok(rows)
 }
 
 pub fn session_by_id(conn: &Connection, id: &str) -> rusqlite::Result<Option<SessionRow>> {

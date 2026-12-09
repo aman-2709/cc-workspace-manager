@@ -1137,6 +1137,20 @@ impl Store {
             })
     }
 
+    /// The ids of the sessions open in `project`'s shown processes, sorted, each once (v0.4.1,
+    /// §24.5).
+    pub fn open_session_ids(&self, project: &str, show_noninteractive: bool) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .processes
+            .values()
+            .filter(|o| o.visible(show_noninteractive) && o.project.as_deref() == Some(project))
+            .map(|o| o.session_id.clone())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// The projects with at least one shown process that `filter` matches, sorted.
     pub fn projects_matching(&self, filter: LiveFilter, show_noninteractive: bool) -> Vec<String> {
         let mut out: Vec<String> = self

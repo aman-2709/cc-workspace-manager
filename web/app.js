@@ -1231,7 +1231,8 @@ function sameResumeTarget(p, item, focus = null) {
   return !focus || Boolean(item.live && item.live.state === focus);
 }
 
-// The open sessions of a project the panel's listing does not hold (stop 3 review): "1 more open session".
+// The open sessions of a project the panel's listing does not hold (stop 3 review; from v0.4.1 only those not
+// recorded yet, or a second terminal on a listed one): "1 more open session".
 function moreOpenText(n) {
   return `${n} more open ${n === 1 ? "session" : "sessions"}`;
 }
@@ -3414,8 +3415,9 @@ function startApp() {
         x.title ? h("span", { class: "session-title", text: quotedTitle(x.title) }) : null,
         h("span", { class: "note", text: [startedText(x.started_at, now()),
           PROVENANCE[x.live.provenance]].filter(Boolean).join(" · ") })))) : null,
-      // Not among the listed (newest 10) recorded sessions: older, or not recorded yet — "more" is true either way.
-      unlisted ? h("p", { class: "note", "data-tip": "Open sessions that are not among the latest recorded sessions listed here (older ones, or not recorded yet)",
+      // The listing holds every recorded open session (`open=1`, v0.4.1): the rest are not recorded yet, or a second
+      // terminal on a session listed here (the count is of processes).
+      unlisted ? h("p", { class: "note", "data-tip": "Open sessions not listed here: not recorded yet, or a second terminal on a session listed above",
         text: moreOpenText(unlisted) }) : null);
   }
 
@@ -3537,7 +3539,7 @@ function startApp() {
     try {
       const [d, s] = await Promise.all([
         api(`/projects/${id}${privacySuffix(priv())}`),
-        api(`/projects/${id}/sessions?limit=10${privacySuffix(priv(), "&")}`),
+        api(`/projects/${id}/sessions?limit=10&open=1${privacySuffix(priv(), "&")}`),
       ]);
       if (!panel || seq !== panelSeq) return;
       panel = { ...panel, d, s, error: null };

@@ -566,7 +566,7 @@ Plan: `docs/plans/v0.4.1.md`. Branch `v0.4.1` from `main` `e88ac76`; one signed-
 - [x] 2 SECURITY.md: the private reporting route (item 11)
 - [x] 3 Submodules at another commit count as modified (item 3)
 - [x] 4 Privacy mode hides branches, commit subjects and file names (items 4, 8)
-- [ ] 5 The details panel lists every open session (item 5)
+- [x] 5 The details panel lists every open session (item 5)
 - [ ] 6 Days and dates for long waits (item 7)
 - [ ] 7 A state's start survives a restart, or says "at least" (item 1)
 - [ ] 8 The latest interactive session (item 10; gated on step 0)

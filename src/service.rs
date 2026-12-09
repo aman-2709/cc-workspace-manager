@@ -96,6 +96,9 @@ pub struct SessionsQuery {
     /// v0.4 (§23.9 B1): `1` reads the prompts from the session files; default `0`, which opens no
     /// session file and caches nothing (`not_requested`).
     pub prompts: Option<String>,
+    /// v0.4.1 (§24.5): `1` follows the newest `limit` sessions with the project's other open
+    /// ones; default `0`.
+    pub open: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -554,6 +557,7 @@ impl Service {
     ) -> Result<view::SessionList, ApiError> {
         let privacy = Privacy::from_flag(flag(q.privacy.as_deref(), "privacy")?);
         let prompts = flag(q.prompts.as_deref(), "prompts")?;
+        let open = flag(q.open.as_deref(), "open")?;
         let limit = match q.limit.as_deref() {
             None => 1,
             Some(s) => match s.parse::<u32>() {
@@ -567,9 +571,14 @@ impl Service {
         };
         let row = self.row(id).await?;
         let pid = row.id.clone();
+        let also = if open {
+            self.presence.open_session_ids(&row.id)
+        } else {
+            Vec::new()
+        };
         let rows = self
             .reader
-            .with(move |c| queries::project_sessions(c, &pid, limit))
+            .with(move |c| queries::project_sessions(c, &pid, limit, &also))
             .await?;
         let mut items = Vec::with_capacity(rows.len());
         for r in &rows {

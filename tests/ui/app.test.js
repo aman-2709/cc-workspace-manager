@@ -1374,7 +1374,7 @@ test("started HH:MM, with the date when it is not today; never a pid", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   const panel = js.slice(js.indexOf("// ---- the details panel"), js.indexOf("// ---- settings page"));
   assert.doesNotMatch(panel, /\.pid\b/, "§21.10: no pid in the panel (B3 undecided)");
-  assert.match(panel, /sessions\?limit=10\$\{privacySuffix/, "opened without prompts (B1)");
+  assert.match(panel, /sessions\?limit=10&open=1\$\{privacySuffix/, "opened without prompts (B1), with every open session (v0.4.1)");
   assert.match(panel, /sessions\?limit=1&prompts=1\$\{privacySuffix/, "Show last prompt: one session, with prompts");
   assert.match(panel, /h\("p", \{ class: "note warn", text: SECOND_COPY \}\)/, "the second-copy note (one wording, B2)");
 });
