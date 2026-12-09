@@ -1459,6 +1459,26 @@ mod tests {
         assert_eq!(start_of(&p, A), (960, true));
     }
 
+    /// Final review, important 1: a lower bound stored by one run stays a lower bound at the
+    /// next, even with the state and the file unchanged (the time was never known exactly).
+    #[tokio::test]
+    async fn a_lower_bound_stays_a_lower_bound_across_restarts() {
+        let e = env();
+        let reg = Registry::new();
+        reg.file_at(100, A, PERMISSION, 960);
+        let p = started(&e, &reg).await;
+        p.refresh_registry();
+        assert_eq!(start_of(&p, A), (960, true));
+        e.writer.flush().await.unwrap();
+        drop(p);
+        for _ in 0..2 {
+            let again = started(&e, &reg).await;
+            again.refresh_registry();
+            assert_eq!(start_of(&again, A), (960, true), "still only a lower bound");
+            e.writer.flush().await.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn an_mtime_outside_the_process_life_is_clamped() {
         let e = env();

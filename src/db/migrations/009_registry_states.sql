@@ -9,6 +9,7 @@ CREATE TABLE registry_states (
   boot_id TEXT NOT NULL,                             -- /proc/sys/kernel/random/boot_id
   state TEXT NOT NULL CHECK (length(state) <= 32),
   since INTEGER NOT NULL,
+  since_at_least INTEGER NOT NULL CHECK (since_at_least IN (0, 1)), -- `since` is only a lower bound
   file_mtime_ns INTEGER NOT NULL,
   PRIMARY KEY (pid, pid_start, boot_id)
 ) WITHOUT ROWID;

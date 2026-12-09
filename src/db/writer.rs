@@ -967,10 +967,11 @@ fn execute(tx: &rusqlite::Transaction<'_>, cmd: Cmd, store_prompts: &AtomicBool)
         Cmd::PutRegistryStart { start } => {
             let _ = savepoint(tx, |c| {
                 c.execute(
-                    "INSERT INTO registry_states (pid, pid_start, boot_id, state, since, file_mtime_ns)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    "INSERT INTO registry_states (pid, pid_start, boot_id, state, since, since_at_least, file_mtime_ns)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                      ON CONFLICT(pid, pid_start, boot_id) DO UPDATE SET
                        state = excluded.state, since = excluded.since,
+                       since_at_least = excluded.since_at_least,
                        file_mtime_ns = excluded.file_mtime_ns",
                     params![
                         start.identity.pid,
@@ -978,6 +979,7 @@ fn execute(tx: &rusqlite::Transaction<'_>, cmd: Cmd, store_prompts: &AtomicBool)
                         start.identity.boot_id,
                         start.state.as_str(),
                         start.since,
+                        start.since_at_least,
                         start.file_mtime_ns
                     ],
                 )

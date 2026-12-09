@@ -611,6 +611,12 @@ test("git line in privacy mode shows the status only (v0.4.1, §24.4)", () => {
   assert.strictEqual(gitLine({ ...hidden, detached: true, modified: 0 }), "clean");
   assert.strictEqual(gitLine({ state: "status_disabled_old_git", names_hidden: true }), "status unavailable");
   assert.strictEqual(gitLine({ state: "partial_clone", names_hidden: true }), "Git status unavailable (partial clone)");
+  // Final review, important 2: the table cell's tooltip names no branch, and never "null".
+  const { gitCell: cell } = require("../../web/app.js");
+  const tip = cell({ ...hidden, ahead: 1, commit: { time: 1 } }, true).tip;
+  assert.doesNotMatch(tip, /null|undefined/, tip);
+  assert.match(tip, /^2 modified/, tip);
+  assert.doesNotMatch(cell({ state: "status_disabled_old_git", names_hidden: true }, true).tip, /null|undefined/);
 });
 
 test("Git in two parts: branch · status on cards, branch: status elsewhere (unchanged)", () => {

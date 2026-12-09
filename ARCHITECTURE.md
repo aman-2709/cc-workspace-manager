@@ -277,8 +277,9 @@ written (`Open::hooked`); the registry is read again at start. A v0.2.x binary r
 6; CHANGELOG 0.3.0).
 
 ### Migration 9 (v0.4.1, REQUIREMENTS.md §24.1)
-`registry_states` keyed by process like `open_sessions`: the state, its start (`since`) and the registry file's
-modification time when it was last read (`file_mtime_ns`). `PutRegistryStart { start: StoredStart }` upserts
+`registry_states` keyed by process like `open_sessions`: the state, its start (`since`), whether that start is
+only a lower bound (`since_at_least`: it stays one at every later restart) and the registry file's modification
+time when it was last read (`file_mtime_ns`). `PutRegistryStart { start: StoredStart }` upserts
 when a registry state changes or its file is rewritten; `DeleteRegistryStarts { ids }` when a file goes while its
 process runs, and at start for rows no process took (`Store::take_unmatched_starts`, from `Presence::restore`);
 `DeleteOpenSessions` deletes a gone process's rows from both tables, and `ClearSessionIndex` empties it.

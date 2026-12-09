@@ -836,6 +836,16 @@ fn a_waiting_session_keeps_its_start_across_a_daemon_restart() {
     assert_eq!(v["needs_input_since"], rewritten, "{v}");
     assert_eq!(v["since_at_least"], true, "{v}");
     assert_eq!(d.stop().0, Some(0));
+    // Another restart with nothing changed: still only a lower bound (never promoted to exact).
+    let d = Daemon::start(&env, &[]);
+    let token = d.login(&env);
+    let v = live(&d, &token, "alpha");
+    assert_eq!(
+        (&v["needs_input_since"], &v["since_at_least"]),
+        (&Value::from(rewritten), &Value::from(true)),
+        "{v}"
+    );
+    assert_eq!(d.stop().0, Some(0));
     assert_eq!(
         untouched(),
         before,

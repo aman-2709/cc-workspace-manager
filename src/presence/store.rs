@@ -396,6 +396,8 @@ pub struct StoredStart {
     pub identity: Identity,
     pub state: State,
     pub since: i64,
+    /// `since` was only a lower bound when stored: it stays one (never promoted to exact).
+    pub since_at_least: bool,
     pub file_mtime_ns: i64,
 }
 
@@ -919,7 +921,7 @@ impl Store {
                     (Some(s), Some(st))
                         if st.state == s && st.file_mtime_ns == item.file_mtime_ns =>
                     {
-                        (st.since, false)
+                        (st.since, st.since_at_least)
                     }
                     _ => (item.file_start(now_ms), self.registry_passes == 0),
                 };
@@ -935,6 +937,7 @@ impl Store {
                         identity: key.clone(),
                         state,
                         since,
+                        since_at_least,
                         file_mtime_ns: item.file_mtime_ns,
                     }));
                 }
@@ -1007,6 +1010,7 @@ impl Store {
                         identity: key.clone(),
                         state,
                         since: part.since,
+                        since_at_least: part.since_at_least,
                         file_mtime_ns: part.file_mtime_ns,
                     }));
                 }
@@ -1017,6 +1021,7 @@ impl Store {
                         identity: key.clone(),
                         state,
                         since: part.since,
+                        since_at_least: part.since_at_least,
                         file_mtime_ns: part.file_mtime_ns,
                     }));
                 }

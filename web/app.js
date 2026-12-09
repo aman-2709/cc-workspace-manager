@@ -1301,7 +1301,8 @@ function gitCell(git, wide) {
   if (git.behind) tokens.push({ text: `↓${git.behind}`, cls: "muted", label: `${git.behind} behind` });
   const counts = changed ? kinds.map(([k, n]) => `${n} ${k}`).join(", ") : "clean";
   const track = [git.ahead ? `${git.ahead} ahead` : null, git.behind ? `${git.behind} behind` : null].filter(Boolean).join(", ");
-  return { branch, tokens, tip: tipOf([`${branch}: ${counts}${track ? `; ${track}` : ""}`]) };
+  const line = `${counts}${track ? `; ${track}` : ""}`;
+  return { branch, tokens, tip: tipOf([branch ? `${branch}: ${line}` : line]) }; // no branch in privacy mode
 }
 
 // The Last activity cell: the newer of the file change and the latest session. Estimated only when

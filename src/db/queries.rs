@@ -828,7 +828,7 @@ pub fn registry_starts(
     };
     let rows = conn
         .prepare(
-            "SELECT pid, pid_start, boot_id, state, since, file_mtime_ns FROM registry_states
+            "SELECT pid, pid_start, boot_id, state, since, since_at_least, file_mtime_ns FROM registry_states
              ORDER BY pid, pid_start, boot_id",
         )?
         .query_map([], |r| {
@@ -838,24 +838,28 @@ pub fn registry_starts(
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
                 r.get::<_, i64>(4)?,
-                r.get::<_, i64>(5)?,
+                r.get::<_, bool>(5)?,
+                r.get::<_, i64>(6)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(pid, start, boot_id, state, since, file_mtime_ns)| {
-            Some(StoredStart {
-                identity: Identity {
-                    pid: u32::try_from(pid).ok()?,
-                    start: u64::try_from(start).ok()?,
-                    boot_id,
-                },
-                state: State::from_name(&state)?,
-                since,
-                file_mtime_ns,
-            })
-        })
+        .filter_map(
+            |(pid, start, boot_id, state, since, since_at_least, file_mtime_ns)| {
+                Some(StoredStart {
+                    identity: Identity {
+                        pid: u32::try_from(pid).ok()?,
+                        start: u64::try_from(start).ok()?,
+                        boot_id,
+                    },
+                    state: State::from_name(&state)?,
+                    since,
+                    since_at_least,
+                    file_mtime_ns,
+                })
+            },
+        )
         .collect())
 }
 
