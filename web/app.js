@@ -267,10 +267,10 @@ function liveDescriptor(live, now, asOf = null) {
       title: `Disconnected: as of ${clockHM(asOf)}, not live. ${d.title}` };
   }
   const label = liveLabel(live, now);
-  const clock = (t) => sinceClock(t, now);
-  const since = typeof live.since === "number" ? ` since ${clock(live.since)}` : "";
+  const clock = (t) => `${sinceWord(live)} ${sinceClock(t, now)}`;
+  const since = typeof live.since === "number" ? ` ${clock(live.since)}` : "";
   const timed = live[TIMED_SINCE[live.state]];
-  const began = typeof timed === "number" ? `; ${LIVE_WORDS[live.state]} since ${clock(timed)}` : "";
+  const began = typeof timed === "number" ? `; ${LIVE_WORDS[live.state]} ${clock(timed)}` : "";
   const notes = [live.sessions > 1 ? `${liveCounts(live)}${began}` : `Claude Code session: ${LIVE_WORDS[live.state]}${since}`];
   if (PROVENANCE[live.provenance]) notes.push(PROVENANCE[live.provenance]);
   if (live.state === "needs_approval" && live.provenance === "hook") notes.push(APPROVAL_NOTE);
@@ -280,7 +280,8 @@ function liveDescriptor(live, now, asOf = null) {
 // One session's state (the detail panel) as a one-session aggregate.
 function sessionLive(s) {
   if (!s || !LIVE_LABEL[s.state]) return null;
-  const live = { state: s.state, sessions: 1, [s.state]: 1, since: s.since, provenance: s.provenance };
+  const live = { state: s.state, sessions: 1, [s.state]: 1, since: s.since, provenance: s.provenance,
+    ...(s.since_at_least ? { since_at_least: true } : {}) };
   for (const [state, key] of Object.entries(TIMED_SINCE)) live[key] = s.state === state ? s.since : null;
   return live;
 }
@@ -1051,9 +1052,15 @@ function otherStates(live, focus) {
 }
 
 // "since 16:00" on a Waiting for me row (restored after real use, 2026-12-04), or null when not known.
+// "since at least …" when the server says the time is a lower bound (§24.1: the file was rewritten while ccwm was not
+// reading it, or ccwm had just started).
 function sinceText(live, now = Date.now() / 1000) {
   const t = attentionSince(live);
-  return t === null ? null : `since ${sinceClock(t, now)}`;
+  return t === null ? null : `${sinceWord(live)} ${sinceClock(t, now)}`;
+}
+
+function sinceWord(live) {
+  return live && live.since_at_least ? "since at least" : "since";
 }
 
 function overviewSections(list, liveAvailable) {

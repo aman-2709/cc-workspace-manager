@@ -100,6 +100,11 @@ impl State {
         }
     }
 
+    /// The state named by [`Self::as_str`] (a stored start, v0.4.1).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == name)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NeedsApproval => "needs_approval",
@@ -208,7 +213,13 @@ impl HookState {
 pub struct RegPart {
     /// `None`: the file has no `status` yet; the hook state applies meanwhile.
     pub state: Option<State>,
+    /// When `state` began (§24.1): the modification time of the file that first showed it,
+    /// clamped to the process's life — or, across a restart, the stored start.
     pub since: i64,
+    /// `since` is a lower bound: the file may have been rewritten while ccwm was not reading it.
+    pub since_at_least: bool,
+    /// The file's modification time (nanoseconds) when it was last read.
+    pub file_mtime_ns: i64,
     /// The session id the file named last: a change is a new session in this process (`/clear`).
     pub file_session: String,
 }
@@ -268,6 +279,19 @@ impl Open {
             }) => (*s, *since, Provenance::Reported),
             _ => (self.hook.state, self.hook.since, self.hook.source),
         }
+    }
+
+    /// Whether the time [`Self::shown`] gives is a lower bound (a registry state first read after
+    /// a start, §24.1).
+    pub fn shown_at_least(&self) -> bool {
+        matches!(
+            &self.registry,
+            Some(RegPart {
+                state: Some(_),
+                since_at_least: true,
+                ..
+            })
+        )
     }
 
     fn visible(&self, show_noninteractive: bool) -> bool {
@@ -357,7 +381,22 @@ pub enum FactOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Persist {
     Put(Box<Open>),
+    /// The processes are gone: their rows go (open sessions and stored starts).
     Delete(Vec<Identity>),
+    /// A registry state's start (§24.1): kept across a restart.
+    RegPut(StoredStart),
+    /// Stored starts that no longer apply (a file gone while its process runs; at start, those
+    /// whose process was not found).
+    RegDelete(Vec<Identity>),
+}
+
+/// A registry state's start as stored (§24.1, migration 9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredStart {
+    pub identity: Identity,
+    pub state: State,
+    pub since: i64,
+    pub file_mtime_ns: i64,
 }
 
 /// An applied event: its outcome, the persistence it needs, the projects whose aggregate may
@@ -454,6 +493,9 @@ pub struct LiveView {
     pub working_background_since: Option<i64>,
     /// Where `state` comes from (the most urgent process's source).
     pub provenance: Provenance,
+    /// A time above is a lower bound (§24.1). Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub since_at_least: bool,
 }
 
 /// One session's state for the detail panel: the most urgent of its processes.
@@ -462,6 +504,9 @@ pub struct SessionLive {
     pub state: State,
     pub since: i64,
     pub provenance: Provenance,
+    /// `since` is a lower bound (§24.1). Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub since_at_least: bool,
 }
 
 /// The toolbar filters (§21.8, §22.6): "Waiting for me" (waiting, needs approval, needs input),
@@ -533,6 +578,9 @@ pub struct RegItem {
     pub session_id: String,
     pub cwd: String,
     pub state: Option<State>,
+    /// The file's modification time (nanoseconds) and the process's `startedAt` (milliseconds).
+    pub file_mtime_ns: i64,
+    pub started_at_ms: f64,
 }
 
 impl RegItem {
@@ -542,7 +590,20 @@ impl RegItem {
             session_id: entry.session_id.clone(),
             cwd: entry.cwd.clone(),
             state: registry_state(entry.status, entry.waiting_for),
+            file_mtime_ns: entry.file.mtime_ns,
+            started_at_ms: entry.started_at_ms,
         }
+    }
+
+    /// When the file's state began, as far as the file says (§24.1): its modification time,
+    /// clamped to the process's life (`startedAt` to now), in whole seconds.
+    fn file_start(&self, now_ms: i64) -> i64 {
+        let now = now_ms.div_euclid(1000);
+        #[allow(clippy::cast_possible_truncation)]
+        let started = (self.started_at_ms / 1000.0).floor() as i64;
+        self.file_mtime_ns
+            .div_euclid(1_000_000_000)
+            .clamp(started.min(now), now)
     }
 }
 
@@ -568,6 +629,12 @@ pub struct Store {
     /// (v0.2 review L8).
     resolutions_started: u64,
     resolution_applied: u64,
+    /// The registry starts stored by the previous run (§24.1), taken as their processes are seen
+    /// again on the first pass.
+    stored_starts: HashMap<Identity, StoredStart>,
+    /// Registry passes since the start (or since "Clear session index"): a state first read on
+    /// pass 0 may have begun before ccwm read the file.
+    registry_passes: u64,
 }
 
 impl Store {
@@ -822,7 +889,6 @@ impl Store {
         alive: impl Fn(&Identity) -> bool,
     ) -> RegApplied {
         let mut out = RegApplied::default();
-        let since = now_ms.div_euclid(1000);
         let mut seen: HashSet<Identity> = HashSet::new();
         for item in items {
             let key = item.found.identity.clone();
@@ -848,11 +914,30 @@ impl Store {
                     State::Unknown,
                 );
                 open.hook.source = Provenance::Process;
+                let stored = self.stored_starts.remove(&key);
+                let (since, since_at_least) = match (item.state, stored) {
+                    (Some(s), Some(st))
+                        if st.state == s && st.file_mtime_ns == item.file_mtime_ns =>
+                    {
+                        (st.since, false)
+                    }
+                    _ => (item.file_start(now_ms), self.registry_passes == 0),
+                };
                 open.registry = Some(RegPart {
                     state: item.state,
                     since,
+                    since_at_least,
+                    file_mtime_ns: item.file_mtime_ns,
                     file_session: item.session_id.clone(),
                 });
+                if let Some(state) = item.state {
+                    out.persist.push(Persist::RegPut(StoredStart {
+                        identity: key.clone(),
+                        state,
+                        since,
+                        file_mtime_ns: item.file_mtime_ns,
+                    }));
+                }
                 let shown = open.shown().0;
                 let suffix = if item.found.interactive {
                     ""
@@ -898,19 +983,42 @@ impl Store {
             }
             let part = open.registry.get_or_insert_with(|| RegPart {
                 state: None,
-                since,
+                since: item.file_start(now_ms),
+                since_at_least: false,
+                file_mtime_ns: item.file_mtime_ns,
                 file_session: item.session_id.clone(),
             });
             part.file_session = item.session_id.clone();
+            let rewritten = part.file_mtime_ns != item.file_mtime_ns;
+            part.file_mtime_ns = item.file_mtime_ns;
             if part.state != item.state {
                 part.state = item.state;
-                part.since = since;
+                part.since = item.file_start(now_ms);
+                part.since_at_least = false;
                 out.projects.extend(open.project.clone());
                 if let Some(s) = item.state {
                     log.push((
                         Some(open.session_id.clone()),
                         format!("registry: → {}", s.as_str()),
                     ));
+                }
+                if let Some(state) = part.state {
+                    out.persist.push(Persist::RegPut(StoredStart {
+                        identity: key.clone(),
+                        state,
+                        since: part.since,
+                        file_mtime_ns: part.file_mtime_ns,
+                    }));
+                }
+            } else if rewritten {
+                // The same state in a rewritten file: its start stays; the stored version moves.
+                if let Some(state) = part.state {
+                    out.persist.push(Persist::RegPut(StoredStart {
+                        identity: key.clone(),
+                        state,
+                        since: part.since,
+                        file_mtime_ns: part.file_mtime_ns,
+                    }));
                 }
             }
             for (sid, text) in log {
@@ -928,6 +1036,7 @@ impl Store {
             if alive(&key) {
                 let open = self.processes.get_mut(&key).expect("listed above");
                 open.registry = None;
+                out.persist.push(Persist::RegDelete(vec![key.clone()]));
                 out.projects.extend(open.project.clone());
                 let sid = open.session_id.clone();
                 self.log(
@@ -940,9 +1049,8 @@ impl Store {
                 );
             } else if let Some(open) = self.processes.remove(&key) {
                 out.projects.extend(open.project.clone());
-                if open.hooked {
-                    out.persist.push(Persist::Delete(vec![key.clone()]));
-                }
+                // Its stored start goes too (a registry process always has one row or none).
+                out.persist.push(Persist::Delete(vec![key.clone()]));
                 out.closed += 1;
                 self.log(
                     now_ms,
@@ -954,9 +1062,21 @@ impl Store {
                 );
             }
         }
+        self.registry_passes += 1;
         out.projects.sort();
         out.projects.dedup();
         out
+    }
+
+    /// The starts the previous run stored (§24.1), for the first registry pass.
+    pub fn load_starts(&mut self, rows: Vec<StoredStart>) {
+        self.stored_starts = rows.into_iter().map(|r| (r.identity.clone(), r)).collect();
+    }
+
+    /// The stored starts the first pass did not take (their process is gone or another one):
+    /// to delete.
+    pub fn take_unmatched_starts(&mut self) -> Vec<Identity> {
+        self.stored_starts.drain().map(|(k, _)| k).collect()
     }
 
     /// Count a received event (accepted or not).
@@ -976,10 +1096,12 @@ impl Store {
 
     /// Close the process `identity`. Returns its session id and project when it was tracked,
     /// and whether it was persisted.
+    /// Returns the session it held, its project, and whether it has rows to delete (persisted
+    /// from hooks, or a stored registry start, §24.1).
     pub fn close(&mut self, identity: &Identity) -> Option<(String, Option<String>, bool)> {
         self.processes
             .remove(identity)
-            .map(|o| (o.session_id, o.project, o.hooked))
+            .map(|o| (o.session_id, o.project, o.hooked || o.registry.is_some()))
     }
 
     /// Put back a persisted process at start (§21.7), its hook state `unknown` since `now_ms`.
@@ -1004,6 +1126,8 @@ impl Store {
     /// "Clear session index" (§21.7, O16): no process is tracked any more. Returns how many
     /// were, and the projects they were in.
     pub fn clear(&mut self) -> (usize, Vec<String>) {
+        self.stored_starts.clear();
+        self.registry_passes = 0; // the files are read again as at a start (§24.1)
         let n = self.processes.len();
         let projects = self
             .processes
@@ -1079,6 +1203,7 @@ impl Store {
             needs_input_since: None,
             working_background_since: None,
             provenance: Provenance::Process,
+            since_at_least: false,
         };
         let mut only_since = None;
         let mut first = true;
@@ -1091,6 +1216,7 @@ impl Store {
             .filter(|o| o.project.as_deref() == Some(project) && o.visible(show_noninteractive))
         {
             let (state, since, provenance) = o.shown();
+            v.since_at_least |= o.shown_at_least();
             v.sessions += 1;
             if first || state < v.state {
                 v.state = state;
@@ -1128,12 +1254,13 @@ impl Store {
         self.processes
             .values()
             .filter(|o| o.session_id == id && o.visible(show_noninteractive))
-            .map(Open::shown)
-            .min_by_key(|(state, since, _)| (*state, *since))
-            .map(|(state, since, provenance)| SessionLive {
+            .map(|o| (o.shown(), o.shown_at_least()))
+            .min_by_key(|((state, since, _), _)| (*state, *since))
+            .map(|((state, since, provenance), since_at_least)| SessionLive {
                 state,
                 since,
                 provenance,
+                since_at_least,
             })
     }
 

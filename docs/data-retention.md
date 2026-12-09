@@ -12,6 +12,7 @@ ccwm stores an **index**, never copies of your work. Everything is in `~/.local/
 | Git summary per project: branch, upstream, counts, up to 200 file paths per list, latest commit (hash, subject, author, time), remote URL **without credentials** | the next refresh replaces it; deleted with the project |
 | Session aggregates: id, file path, first/last cwd, start/last activity, AI title (redacted, ≤ 300 characters), branch, version, entrypoint, continuation links, unassigned reason, parse checkpoint | the session file disappears, **Clear session index**, or a parser upgrade (rebuilt from the files) |
 | Last prompt text (redacted, ≤ 2,000 characters) | **only if "Store prompt text" is on**; turning it off deletes it |
+| When each open Claude Code process's state began (v0.4.1): the process (pid, start time, boot id), the state, its start time and the time its registry file last changed — **no** path, session id or text | the process exits, its registry file goes, **Clear session index**, or a reboot (dropped at the next start) |
 | Open sessions known from hooks (v0.2, only with the optional hooks added): session id, the Claude Code process (pid, start time, boot id), the session's first working folder, when it opened — **no** prompt, state or text | the session closes (its `SessionEnd`, or its process exits), **Clear session index**, or a reboot (dropped at the next start) |
 | The last 256 hook events (`ccwm hooks events`): time, event name, session id, outcome | in the daemon's memory only; gone at a restart |
 | What Claude Code's session registry says (v0.3): per running process, its session id, working folder and state, and the last read's counts | in the daemon's memory only; read again at every start |
@@ -27,7 +28,7 @@ never contain session text, prompts, tokens or credentials, and remote URLs are 
 | Action | Effect | Touches your files? |
 |---|---|---|
 | Settings → **Store prompt text** off | deletes every cached prompt | no |
-| Settings → **Clear session index** | deletes every session aggregate and the open sessions of the activity indicator; projects stay; the next scan re-reads the session files from byte 0 | no |
+| Settings → **Clear session index** | deletes every session aggregate, the open sessions of the activity indicator and when their states began; projects stay; the next scan re-reads the session files from byte 0 | no |
 | **Forget** (missing projects only) | removes the project from the index; its sessions are resolved again | no |
 | **Hide** (`ignore` in the API) | hides a project and stops tracking it | no |
 | `ccwm auth revoke-all` / Sign out | revokes browser sessions | no |

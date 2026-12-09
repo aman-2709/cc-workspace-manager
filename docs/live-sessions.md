@@ -46,6 +46,13 @@ yours is read or changed. A change shows within about a tenth of a second (ccwm 
 never more than 500 ms while the files keep changing); after a ccwm restart every open session shows its state
 at once.
 
+**When a state began** ("Needs your answer · 6 days", "since Dec 2, 5:32 PM") is the time Claude Code wrote the
+file that first showed it, not the moment ccwm read it. ccwm keeps that time, so a restart of ccwm does not start
+the clock again. When it cannot be sure — the file was rewritten while ccwm was not running, or ccwm reads the
+file for the first time (just started, a fresh install, or after "Clear session index") — the time is the file's
+last change and the page says **"since at least …"**: the wait is at least that long. A state that comes only
+from hooks still shows "Session open" after a restart, until its next event.
+
 **Claude Code hooks, as a fallback** — optional, see [Hooks](#hooks-optional). They matter only for a session
 without a registry file (a Claude Code that writes none, or a file ccwm refused).
 

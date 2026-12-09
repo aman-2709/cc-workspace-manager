@@ -1552,6 +1552,23 @@ test("since shows a date when the wait began on another day (v0.4.1, §24.7)", (
   assert.match(ld(waiting, noon).title, new RegExp(`since ${day(two)}, `), "the tooltip too");
 });
 
+test("a lower bound says at least (v0.4.1, §24.1)", () => {
+  const { sinceText: st, sinceClock, liveDescriptor: ld, timedLabel: tl } = require("../../web/app.js");
+  const noon = new Date(2026, 11, 3, 12, 0, 0).getTime() / 1000;
+  const two = noon - 2 * 86400;
+  const live = { state: "needs_input", sessions: 1, needs_input: 1, needs_input_since: two, since: two, since_at_least: true };
+  assert.strictEqual(st(live, noon), `since at least ${sinceClock(two, noon)}`);
+  assert.match(ld(live, noon).title, /since at least /, "the tooltip too");
+  assert.strictEqual(ld(live, noon).label, tl("needs_input", two, noon), "the label keeps a plain duration");
+  const exact = { ...live, since_at_least: undefined };
+  assert.strictEqual(st(exact, noon), `since ${sinceClock(two, noon)}`);
+  assert.doesNotMatch(ld(exact, noon).title, /at least/);
+  // One session's state in the panel carries it too.
+  const { sessionLive: sl } = require("../../web/app.js");
+  const one = sl({ state: "needs_input", since: two, provenance: "reported", since_at_least: true });
+  assert.match(ld(one, noon).title, /since at least /);
+});
+
 test("Waiting for me lists every project with a session that waits, by that session (2026-12-04)", () => {
   const { attentionState, attentionLabel, sinceText: since, overviewSections: sections, clockHM: c } = require("../../web/app.js");
   const T = 1_700_000_000;

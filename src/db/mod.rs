@@ -17,7 +17,7 @@ struct Migration {
 }
 
 /// Ordered migrations; index + 1 is the `PRAGMA user_version` after applying it.
-const MIGRATIONS: [Migration; 8] = [
+const MIGRATIONS: [Migration; 9] = [
     Migration {
         sql: include_str!("migrations/001_init.sql"),
         backfill: None,
@@ -48,6 +48,10 @@ const MIGRATIONS: [Migration; 8] = [
     },
     Migration {
         sql: include_str!("migrations/008_open_sessions_by_process.sql"),
+        backfill: None,
+    },
+    Migration {
+        sql: include_str!("migrations/009_registry_states.sql"),
         backfill: None,
     },
 ];
@@ -158,6 +162,7 @@ mod tests {
                 "open_sessions",
                 "project_sources",
                 "projects",
+                "registry_states",
                 "session_file_checkpoints",
                 "sessions"
             ]

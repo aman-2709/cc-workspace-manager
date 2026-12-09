@@ -276,6 +276,15 @@ cwd updated: `/clear`); `DeleteOpenSessions { ids: Vec<Identity> }`. Only proces
 written (`Open::hooked`); the registry is read again at start. A v0.2.x binary refuses the database (schema 8 >
 6; CHANGELOG 0.3.0).
 
+### Migration 9 (v0.4.1, REQUIREMENTS.md §24.1)
+`registry_states` keyed by process like `open_sessions`: the state, its start (`since`) and the registry file's
+modification time when it was last read (`file_mtime_ns`). `PutRegistryStart { start: StoredStart }` upserts
+when a registry state changes or its file is rewritten; `DeleteRegistryStarts { ids }` when a file goes while its
+process runs, and at start for rows no process took (`Store::take_unmatched_starts`, from `Presence::restore`);
+`DeleteOpenSessions` deletes a gone process's rows from both tables, and `ClearSessionIndex` empties it.
+`Presence::load_registry_starts` runs before the first registry read. A 0.4.0 binary refuses the database
+(schema 9 > 8, exit 12).
+
 ### Parser version (M4)
 `claude::parse::PARSER_VERSION` (2 = M3.1 rules; an M3 database has no entry) is compared with
 `meta.session_parser_version` by `db::writer::reindex_if_parser_changed` when the writer opens the database:

@@ -406,6 +406,10 @@ async fn run(p: Prepared) -> Result<()> {
     presence.set_show_noninteractive(file_config.indicator.show_noninteractive);
     presence.set_live_first(file_config.indicator.live_first);
     tracker.set_presence(Arc::clone(&presence));
+    // The registry starts of the previous run (§24.1), before the first read takes them.
+    if let Err(e) = presence.load_registry_starts(&reader).await {
+        tracing::warn!(error = %e, "cannot load when the registry states began");
+    }
     {
         let p = Arc::clone(&presence);
         if let Err(e) = tokio::task::spawn_blocking(move || p.refresh_registry()).await {

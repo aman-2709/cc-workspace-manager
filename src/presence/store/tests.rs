@@ -41,12 +41,20 @@ fn id(pid: u32, start: u64) -> Identity {
     }
 }
 
+/// A file as new as the pass (its modification time clamps to now), so a state starts at the
+/// pass's time, as before v0.4.1; [`reg_at`] gives a file its own time.
 fn reg(pid: u32, sid: &str, state: Option<State>) -> RegItem {
+    reg_at(pid, sid, state, i64::MAX)
+}
+
+fn reg_at(pid: u32, sid: &str, state: Option<State>, file_mtime_ns: i64) -> RegItem {
     RegItem {
         found: found(pid, 1),
         session_id: sid.into(),
         cwd: "/home/u/dev/p".into(),
         state,
+        file_mtime_ns,
+        started_at_ms: 0.0,
     }
 }
 
@@ -857,6 +865,8 @@ fn the_resolution_table() {
             o.registry = r.map(|state| RegPart {
                 state,
                 since: 7,
+                since_at_least: false,
+                file_mtime_ns: 0,
                 file_session: A.into(),
             });
             let want = match r {
@@ -964,12 +974,17 @@ fn after_a_restart_the_registry_gives_the_state_at_once() {
 }
 
 /// G5: no hooks at all — the registry opens the process, resolves its project, shows its
-/// state; nothing is persisted (read again at start).
+/// state; the process is not persisted (read again at start), only its state's start (§24.1).
 #[test]
 fn without_hooks_the_registry_alone_tracks_the_process() {
     let mut s = Store::default();
     let a = s.apply_registry(vec![reg(10, A, Some(State::Waiting))], 1_000, ALIVE);
-    assert_eq!((a.opened, a.resolve, a.persist.len()), (1, true, 0));
+    assert_eq!((a.opened, a.resolve), (1, true));
+    assert!(
+        matches!(&a.persist[..], [Persist::RegPut(st)] if st.state == State::Waiting && st.since == 1),
+        "{:?}",
+        a.persist
+    );
     let o = proc_of(&s, 10);
     assert_eq!(
         (o.session_id.as_str(), o.hooked, o.shown()),
@@ -1031,7 +1046,12 @@ fn a_file_gone_while_its_process_runs_leaves_the_hook_state_and_a_gone_process_c
     // A registry-only process whose file is gone with its process: closed.
     s.apply_registry(vec![reg(20, B, Some(State::Waiting))], 4_000, ALIVE);
     let a = s.apply_registry(vec![], 5_000, |k: &Identity| k.pid != 20);
-    assert_eq!((a.closed, a.persist.len()), (1, 0), "never persisted");
+    assert_eq!(a.closed, 1);
+    assert_eq!(
+        a.persist,
+        [Persist::Delete(vec![id(20, 1)])],
+        "the process was never persisted; its stored start goes"
+    );
     assert_eq!(s.identities(), [id(10, 1)]);
     // The log names what happened.
     let log: Vec<String> = s.log_entries().into_iter().map(|e| e.outcome).collect();
@@ -1110,6 +1130,8 @@ fn add_reported(
     o.registry = Some(RegPart {
         state: Some(state),
         since: since_ms / 1000,
+        since_at_least: false,
+        file_mtime_ns: 0,
         file_session: o.session_id.clone(),
     });
     s.processes.insert(id(pid, 1), o);
@@ -1238,7 +1260,8 @@ fn the_aggregate_counts_and_filters_shown_processes() {
         Some(SessionLive {
             state: State::NeedsApproval,
             since: 30,
-            provenance: Provenance::Reported
+            provenance: Provenance::Reported,
+            since_at_least: false,
         })
     );
     for f in LiveFilter::ALL {
@@ -1438,6 +1461,8 @@ fn the_step_0_timeline_shows_the_expected_states() {
                             .into(),
                         cwd: "/home/synthetic/project".into(),
                         state: registry_state(entry_status, waiting),
+                        file_mtime_ns: i64::MAX,
+                        started_at_ms: 0.0,
                     },
                 );
             }

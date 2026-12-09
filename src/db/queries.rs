@@ -817,6 +817,48 @@ pub fn count_sessions(conn: &Connection) -> rusqlite::Result<u64> {
 
 /// The persisted open sessions of the activity indicator (§21.7), oldest first. A row whose
 /// values do not fit the types (impossible through the writer's checks) is an error.
+/// The registry starts stored by the previous run (§24.1). A row naming a state this build does
+/// not know is skipped (it would be a newer schema's).
+pub fn registry_starts(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<crate::presence::store::StoredStart>> {
+    use crate::presence::{
+        proc::Identity,
+        store::{State, StoredStart},
+    };
+    let rows = conn
+        .prepare(
+            "SELECT pid, pid_start, boot_id, state, since, file_mtime_ns FROM registry_states
+             ORDER BY pid, pid_start, boot_id",
+        )?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(pid, start, boot_id, state, since, file_mtime_ns)| {
+            Some(StoredStart {
+                identity: Identity {
+                    pid: u32::try_from(pid).ok()?,
+                    start: u64::try_from(start).ok()?,
+                    boot_id,
+                },
+                state: State::from_name(&state)?,
+                since,
+                file_mtime_ns,
+            })
+        })
+        .collect())
+}
+
 pub fn open_sessions(conn: &Connection) -> rusqlite::Result<Vec<crate::presence::store::Open>> {
     use crate::presence::{
         proc::Identity,
