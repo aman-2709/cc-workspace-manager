@@ -557,6 +557,23 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   activity segment also folds into its menu below 1,024 px of toolbar; the 1,280 px table re-checked, both themes;
   images re-shot.
 
+## v0.4.1 — fixes from real-home use (REQUIREMENTS.md §24, ARCHITECTURE.md §18; approved 2026-12-09; in progress)
+
+Plan: `docs/plans/v0.4.1.md`. Branch `v0.4.1` from `main` `e88ac76`; one signed-off commit per step.
+
+- [ ] 0 The maintainer: what a `claude -p` session records as `entrypoint` (structure-only; gates step 8)
+- [x] 1 Spec and plan
+- [ ] 2 SECURITY.md: the private reporting route (item 11)
+- [ ] 3 Submodules at another commit count as modified (item 3)
+- [ ] 4 Privacy mode hides branches, commit subjects and file names (items 4, 8)
+- [ ] 5 The details panel lists every open session (item 5)
+- [ ] 6 Days and dates for long waits (item 7)
+- [ ] 7 A state's start survives a restart, or says "at least" (item 1)
+- [ ] 8 The latest interactive session (item 10; gated on step 0)
+- [ ] 9 Addresses for Uncommitted and Missing; filters last for a visit (items 2, 9)
+- [ ] 10 The details panel closes on a page change (item 6)
+- [ ] 11 Release docs, version 0.4.1, handoff
+
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 
 - [ ] Full session history, expandable conversations, resume for older sessions

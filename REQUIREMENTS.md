@@ -135,7 +135,7 @@ The thresholds are configurable. The status, the activity filter and the summary
 ## 6. Git integration (v0.1)
 
 - A **single centralized module** runs all Git commands. Nothing else spawns `git`.
-- **Allowlisted invocations only:** `--version`, `rev-parse` (top-level, git-dir, HEAD; in safe mode `--show-cdup --git-common-dir`), `status --porcelain=v2 --branch --ignore-submodules=all -z -- .` (branch, upstream, ahead/behind against local remote-tracking refs, staged/modified/untracked; limited to the project directory), `log -1 --no-show-signature --no-notes` with a fixed `--format` (verifying a signature would run `gpg.program`, which repository config can choose), `config --get-regexp` for filter drivers (below; in safe mode with `--show-scope`) and, after a failed `status`, for promisor remotes (partial clones, below), `config --get` for `remote.origin.url` (or the URL of the upstream remote, found with `config --get branch.<branch>.remote`), and in safe mode `ls-files -z --full-name -- ':(top,glob)**/.gitattributes'` (reads the index only; parses no attributes). Any `diff` that is ever added must use `--no-ext-diff --no-textconv`.
+- **Allowlisted invocations only:** `--version`, `rev-parse` (top-level, git-dir, HEAD; in safe mode `--show-cdup --git-common-dir`), `status --porcelain=v2 --branch --ignore-submodules=dirty -z -- .` (branch, upstream, ahead/behind against local remote-tracking refs, staged/modified/untracked; limited to the project directory; a submodule checked out at another commit than the one recorded counts as modified, changes inside a submodule do not, and Git starts no process in the submodule — v0.4.1, §24.3; was `all`), `log -1 --no-show-signature --no-notes` with a fixed `--format` (verifying a signature would run `gpg.program`, which repository config can choose), `config --get-regexp` for filter drivers (below; in safe mode with `--show-scope`) and, after a failed `status`, for promisor remotes (partial clones, below), `config --get` for `remote.origin.url` (or the URL of the upstream remote, found with `config --get branch.<branch>.remote`), and in safe mode `ls-files -z --full-name -- ':(top,glob)**/.gitattributes'` (reads the index only; parses no attributes). Any `diff` that is ever added must use `--no-ext-diff --no-textconv`.
 - **Always pass:** `--no-pager --no-optional-locks -c core.fsmonitor= -c core.untrackedCache=false -c core.hooksPath=/dev/null -c protocol.allow=never -c protocol.ext.allow=never -c protocol.ssh.allow=never -c protocol.file.allow=never -c protocol.git.allow=never -c protocol.http.allow=never -c protocol.https.allow=never`. The generic `protocol.allow=never` alone is not enough: a per-protocol `protocol.<name>.allow` in the repository's config outranks it, while the per-protocol values given with `-c` outrank the repository's. `core.fsmonitor` is **empty**, not `false` (v0.2.2): Git before 2.36 takes the value as a hook path, and `false` made it run a program named `false` (verified on 2.34.1 with `strace`); empty means "off" in every version.
 - A repository whose top level is the home directory (e.g. a dotfiles repository) is not the repository of a project below it: such projects are reported as not Git.
 - **Environment:** start from an empty environment. Set only `PATH`, `HOME`, `LC_ALL=C`, `GIT_TERMINAL_PROMPT=0`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_OPTIONAL_LOCKS=0`, `GIT_ALLOW_PROTOCOL=` (empty: no transport at all, remote helpers included; an environment variable overrides any configuration) and `GIT_NO_LAZY_FETCH=1`. Pass arguments as an argument array with no shell. Never pass untrusted strings as options (use `--` where applicable).
@@ -234,11 +234,12 @@ A one-click toggle in the header (v0.4: the sidebar, §23.2) (persisted in `loca
 - absolute paths (show the project name only)
 - usernames (including Git author names)
 - Git remote URLs
+- branch and upstream names, commit subjects, the latest modified file's path and the details panel's staged/modified/untracked file names (their counts stay) — also in every session's recorded branch (v0.4.1, §24.4)
 - session titles, first and last user prompts, and excerpts
 - resume commands and session cwds
 - the paths of unreadable folders, discovery roots, development roots and the folders of unassigned sessions in the discovery status, the `git`/`claude` program paths, the broad read rules and the sandbox notes (only their number is sent) in the service status, and the roots, exclusions, session directory and config path in Settings — also in the responses to ignore/un-ignore and to saving the settings (M3.1, review L1), including the error of a save that fails
 
-Applied consistently in cards, table, detail panel, search results and tooltips (v0.4: also the Overview, the command palette, filter chips and accessible names; a privacy change drops every cached payload). Search must not match hidden fields while privacy mode is on. Project-name anonymization is deferred (§18).
+Applied consistently in cards, table, detail panel, search results and tooltips (v0.4: also the Overview, the command palette, filter chips and accessible names; a privacy change drops every cached payload). Search must not match hidden fields while privacy mode is on (in privacy mode, from v0.4.1, search matches project names only). **Project names stay visible** and the documentation says so; project-name anonymization is deferred (§18).
 
 ## 11. Authentication and security (v0.1)
 
@@ -701,7 +702,7 @@ Close the gaps of an indicator that only hears events (§21): "needs approval" t
 - **The empty live filter (maintainer, 2026-12-01):** with the registry `recognized`, "No open Claude Code sessions."; when it is `absent` or `unreadable` (or not read), the UI says so — an unreadable registry under the narrow rule (§22.9) asks for a restart — and names hooks as optional (`ccwm hooks print`). From v0.4 the sidebar's live-source line says it at all times (§23.2).
 
 ### 22.11 Persistence and downgrade
-- Migration 7 adds the checkpoint hash of §7.2. Migration 8 keys the persisted open sessions by process (pid, start time, boot id), the session id a column; only processes known from hook events are persisted (the registry is read again at start).
+- Migration 7 adds the checkpoint hash of §7.2. Migration 9 (v0.4.1, §24.1) keeps when each registry process's state began. Migration 8 keys the persisted open sessions by process (pid, start time, boot id), the session id a column; only processes known from hook events are persisted (the registry is read again at start).
 - **Downgrade (maintainer addition A2):** a v0.2.x binary must refuse a database with a newer schema cleanly, or keep working — never misbehave silently. `db::migrate` already refuses a schema newer than it knows; the build verifies it end to end with a v0.2.2 build against a v0.3.0 database (exit status and message recorded), and the CHANGELOG says how to go back (a copy of the database from before the upgrade, or a fresh data directory). **From v0.3.0 on** (step 5 review, 2026-12-01) the refusal has its own exit code, **12**, listed in the unit's `RestartPreventExitStatus=`: a later downgrade fails once instead of being restarted until the start limit. (A 0.2.x binary exits with 1 and is restarted until then; it predates the code.)
 
 ### 22.12 Testing
@@ -749,7 +750,7 @@ Close the gaps of an indicator that only hears events (§21): "needs approval" t
 - **The live-source line is the one discreet place for the degraded cases** (§22.10): registry `recognized` → "Live states from Claude Code · N open"; `absent` or `unreadable` with hook events received → "Live states from hooks only"; neither → "Live states unavailable"; the last two with **"Why?"**, which opens §22.10's texts (under the narrow rule an unreadable registry asks for a restart) and names hooks as optional (`ccwm hooks print`). **Live states are available** while the registry is `recognized` or hooks have reported (`hooks.received` > 0); otherwise the Claude column, the Waiting for me item and the Overview's live sections are absent, not empty. The empty live filter keeps §22.10's text.
 - **Notices:** one slot under the page heading shows **one notice at a time, by severity: disconnected > monitoring degraded > the Git notice (§9)**; the others are behind its details toggle, each with its own details as in v0.3.0. **The slot always keeps its height** (one line, whether it holds a notice or not; an opened notice drops over the page), so a notice appearing or leaving moves nothing; it sits in the heading row, beside the heading, with no band of its own (stop 4). **"Disconnected" never waits**: it shows, and leaves, at once. A change of the degraded or the Git notice waits while the pointer or focus is in the page, like a reorder (§23.6) (stop 2 review, 2026-12-03).
 - **Footer:** the disclaimer of §1 on every page.
-- **Routes:** `#/overview` (the default), `#/projects`, `#/projects?live=waiting|working|open`, `#/settings`. At start the page removes a fragment **only** if it starts with `#bt=` (after the sign-in exchange, §11), and never reads `#bt=…` as a route. A route carries the page and at most the live filter: never search text, a project id or any other filter (they would enter the browser's history).
+- **Routes:** `#/overview` (the default), `#/projects`, `#/projects?live=waiting|working|open`, `#/projects?filter=uncommitted|missing` (v0.4.1, §24.2), `#/settings`; at most one query parameter, anything else is not a route. At start the page removes a fragment **only** if it starts with `#bt=` (after the sign-in exchange, §11), and never reads `#bt=…` as a route. A route carries the page and at most the live filter or a sidebar item's filter (v0.4.1): never search text, a project id or any other filter (they would enter the browser's history).
 - **Settings** is a page in the shell with everything §9 lists, plus the "Keyboard shortcuts" switch (§23.7), this browser's theme and Sign out.
 
 ### 23.3 Overview
@@ -778,10 +779,10 @@ Close the gaps of an indicator that only hears events (§21): "needs approval" t
 - The **⋯ menu** keeps §9's actions and keyboard rules (Hide/Unhide, Forget in two steps for a missing project).
 
 ### 23.5 Details panel
-- A **non-modal** panel beside the list (an overlay below 1,200 px), opened from a row, a card, Details or Enter; the list stays visible and keeps its scroll position; **Esc** or Close closes it and focus returns to where it came from; one project at a time.
+- A **non-modal** panel beside the list (an overlay below 1,200 px), opened from a row, a card, Details or Enter; it belongs to the page it was opened on and **closes when the page changes** (v0.4.1, §24.6); the list stays visible and keeps its scroll position; **Esc** or Close closes it and focus returns to where it came from; one project at a time.
 - **Header:** the name and Close, **kept in view while the panel scrolls** (sticky; polish round 4); under it the full path as text and **Copy path** (new in v0.4; both absent in privacy mode), which scroll with the content.
 - **Hierarchy:** section headings a step above the body in the text colour; **Right now** and **Resume** lead as raised blocks, the other sections follow under a rule (polish round, 2026-12-04).
-- **Right now** (only with an open session): the label, the counts per state, **the provenance in words** (§22.5; the hook approval note only for a state from hooks); then **one line per open session**, matched by session id from the sessions listing (`SessionView.live`): its state and provenance, its title when recorded, and **"started HH:MM"** (`started_at`). Open sessions not in the listing are counted: "1 more open session" (they may be recorded but older than the newest sessions listed; stop 3 review). The panel never names a terminal (the registry holds none).
+- **Right now** (only with an open session): the label, the counts per state, **the provenance in words** (§22.5; the hook approval note only for a state from hooks); then **one line per open session**, matched by session id from the sessions listing (`SessionView.live`): its state and provenance, its title when recorded, and **"started HH:MM"** (`started_at`). From v0.4.1 the panel asks for the open sessions too (`open=1`, §24.5), so every recorded open session has its line; only open sessions with no recorded session are counted: "1 more open session" (stop 3 review). The panel never names a terminal (the registry holds none).
 - **Resume:** **the session it resumes, named first** ("Resumes “…” · the latest session", or the session it was continued in; polish round 4), the command with Copy (its accessible name names it too), every v0.3.0 warning and continuation note, "ccwm shows this command for you to copy; it never runs it", and for a session that is open: **"This session is open in another terminal; resuming starts a second copy."** In privacy mode: "Hidden in privacy mode."
 - **Latest session:** the title and its source ("AI title (recorded by Claude Code)"), started, last activity and duration, the Claude Code version, the cwd-changed note, the recorded count; **"Show last prompt"** reads the last prompt — and for an untitled session the first prompt — **only on that request** (B1); nothing is read before it.
 - **Git:** branch, tracking "(local refs; ccwm never fetches)", ahead/behind, the latest commit (short hash, subject, author, date), the remote, the staged/modified/untracked lists (at most 200 each, with a count beyond), and the "why" line when status is unavailable (§9).
@@ -831,6 +832,44 @@ Pagination at 100 rows; Copy resume never copies in privacy mode or without a co
 - **Stop 3 (approved with changes, 2026-12-03):** B3 declined (§23.9); a review stop after the Overview (step 8), then steps 9–11 to stop 4; the panel's count of open sessions outside the listing says "N more open sessions" (they may be recorded but older than the listing's newest 10); at 1,280 px the toolbar stays on one line with the panel open, so opening it does not move the list. Accepted: the date in "started", waiting on additions and removals as on reorders, text focusable only while cut short, no statistics row on Projects.
 - **Stop 2:** the estimated time on a second line at 8.5rem; one notice at a time by severity (disconnected > degraded > Git), none moving the list under the pointer; Today and Unknown kept (segment and Filters menu); all five sorts with a direction toggle; facts leaving the lists kept in tooltips, cards and the panel; every panel field and Settings field carried over; `ui.default_view` default `table`; `docs/design/` kept out of the release archive; pure-function node tests plus the Playwright script, re-run at every stop; the theme a three-way menu; disconnected muting without opacity. **Stop 2 review (approved with changes):** the `table` default lands with the new table (step 6), so no commit makes the v0.3.0 table, which scrolls beside the sidebar, the default; "Disconnected" never waits and the notice slot always keeps its height (deferral only for the degraded and Git notices); "Jump to… Ctrl K" and the Keyboard shortcuts switch come with the palette and shortcuts (step 10).
 
+## 24. v0.4.1 — fixes from real-home use (approved 2026-12-09)
+
+**Status:** approved by the maintainer (2026-12-09) with the decisions below; plan `docs/plans/v0.4.1.md`. Six items come from a colleague's use of 0.4.0 on a real home, five from the audit that followed. Examples here use stand-ins (`feature-x`, `vendor/lib`), never names from the report.
+
+### 24.1 When a state began (item 1)
+- A registry state's start (`since`, and the `*_since` fields of §21.8/§22.10) is the **modification time of the registry file** that first showed it, clamped to `[startedAt, now]` — not the moment ccwm read it. A rewrite with the same state keeps the start.
+- **Across a ccwm restart** (migration 9: per process — pid, start time, boot id — the state, its start and the file's modification time): when the same process is still in the same state and its file has not been rewritten since, the stored start is kept, exactly. Otherwise — the file was rewritten while ccwm was down, or nothing was stored (a first start, or a database from before 0.4.1) — the start is the file's modification time and is a **lower bound**. A row from another boot never matches.
+- **API:** project and session `live` objects gain `since_at_least` (true when a time they report is a lower bound). States and times only, also in privacy mode (§21.10). The UI says "since at least …".
+- `statusUpdatedAt` stays unread (§22.2). Hook-only states are unchanged: after a restart they show "Session open" until their next event (§21.7).
+- "Clear session index" clears the stored starts too; a stored start leaves when its process is gone.
+
+### 24.2 Addresses and the lifetime of filters (items 2 and 9)
+- **Uncommitted** and **Missing** have addresses: `#/projects?filter=uncommitted`, `#/projects?filter=missing`. Back and Forward step between the sidebar items, and a reload keeps the item.
+- **Search, the activity value and the Filters menu's filters belong to a visit to Projects:** leaving Projects, or arriving at a Projects address from another page or by typing it, clears them (a reload already did). Moving between the Projects addresses applies the sidebar item's filter (§23.2's `withSideFilter`). Sort and view are preferences and stay.
+
+### 24.3 Submodules (item 3)
+- `git status` runs with `--ignore-submodules=dirty` (§6): a submodule checked out at another commit than the one recorded counts once as modified; changes inside a submodule's work tree do not count; an uninitialized submodule is clean. Git starts no process inside the submodule and runs none of its configuration (verified with `strace` on 2.43.0; tested with every Git of the safe-mode matrix). The documentation says what is and is not counted.
+
+### 24.4 Privacy mode hides repository names (items 4 and 8)
+- In privacy mode the server also omits the branch and the upstream, commit subjects (list and details), the latest modified file's path, the details panel's file lists (the counts stay) and each session's recorded branch (§10). Search no longer matches branches while privacy mode is on. A card or row then shows the Git status without a branch. **Project names stay visible** (anonymization: §18); the documentation lists what is hidden and says so.
+
+### 24.5 Every open session in the details panel (item 5)
+- `GET /projects/{id}/sessions` takes `open=0|1` (default `0`): with `1` the newest `limit` sessions are followed by the project's other recorded open sessions (newest first). Copy resume's `limit=1` never asks for them. Another value is a 400.
+
+### 24.6 The details panel and page changes (item 6)
+- The panel closes when the page changes (focus to the page). Esc never closes it from an editable field (a text, search or number field, a text area, a select).
+
+### 24.7 Long waits (item 7)
+- One duration format for labels and the panel: "N min" under an hour, "N h" under 48 hours, then "N days" (the panel keeps "N h M min" below 48 hours). A "since" time carries its date when it is not today ("since Dec 2, 5:32 PM"), and its year when that differs; with a lower bound, "since at least …" (§24.1). The label keeps a plain duration.
+
+### 24.8 The latest interactive session (item 10)
+- A recorded session whose `entrypoint` starts with `sdk-` (a `claude -p` or SDK run) is **non-interactive**. **The latest session** — its title, Copy resume, "Continue where you left off" (its order and its "Last session" time) and `sessions.latest.live` (B2) — is the latest interactive session, else the latest of any kind. Counts, last activity and the "Latest session" sort still count every session.
+- `GET /projects/{id}/sessions` takes `order=latest`: the same order as `sessions.latest`; the default order is unchanged. Each listed session carries `noninteractive`; the panel labels such a session "Non-interactive".
+- **Gated** on the maintainer's structure-only check that a `claude -p` session file records an `sdk-…` entrypoint (plan, step 0). If it does not, this item leaves 0.4.1.
+
+### 24.9 Reporting a vulnerability (item 11)
+- SECURITY.md names GitHub's private vulnerability reporting as the route; the maintainer turns it on before the release.
+
 ---
 
 ## Appendix A — Superseded, removed and deferred requirements
@@ -838,6 +877,12 @@ Pagination at 100 rows; Copy resume never copies in privacy mode or without a co
 | Earlier requirement | Disposition |
 |---|---|
 | Python / FastAPI / Uvicorn stack | Superseded → Rust (§3) |
+| `git status --ignore-submodules=all`: submodules never counted (§6) | `--ignore-submodules=dirty`: a submodule at another commit counts as modified (§24.3; **v0.4.1**) |
+| Privacy mode shows branch names, commit subjects and file names (§10) | Hidden; project names stay visible (§24.4; **v0.4.1**) |
+| A state's start is when ccwm first saw it; a restart starts every clock again (§22.5) | The registry file's modification time, kept across restarts or marked "at least" (§24.1; **v0.4.1**) |
+| Routes carry the page and at most the live filter; filters outlive a visit to Projects (§23.2) | Uncommitted and Missing have addresses; a visit's filters end with it (§24.2; **v0.4.1**) |
+| The panel lists the newest 10 sessions and counts the other open ones (§23.5) | It lists the open ones too (`open=1`, §24.5; **v0.4.1**) |
+| The latest session is the newest of any kind (§9, §23.3) | The newest interactive one, else the newest (§24.8; **v0.4.1**, gated) |
 | SQLx | Superseded → rusqlite with bundled SQLite and a dedicated writer (§14) |
 | Names "Claude Dashboard", "Claude Code Workspace Manager", `claude-workspace` | Superseded → CC Workspace Manager / `ccwm` (§1) |
 | Hardcoded `~/dev` root | Superseded → user's home directory, configurable roots (§4.1) |

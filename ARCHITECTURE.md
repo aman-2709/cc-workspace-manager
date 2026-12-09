@@ -2948,3 +2948,25 @@ New commits, one per item; no backend, API or security change.
   load measured a 201 ms long task (limit 200); three reruns measured 126–136 ms. Since then `scale-100` and
   `scale-500` apply three live patches and judge the **median** of their longest tasks against the unchanged 200 ms
   limit (the maintainer, 2026-12-05; measured 114 and 129 ms).
+
+## 18. v0.4.1 design — fixes from real-home use (approved 2026-12-09; in progress)
+
+The rules are REQUIREMENTS.md §24; the plan, with its steps and tests, is `docs/plans/v0.4.1.md`. Module boundaries
+stay as they are:
+
+- **When a state began (§24.1):** `presence::store` takes a registry state's start from `registry::Entry::file`
+  (`Stamp::mtime_ns`, already read for the unchanged-file check), clamped to `[startedAt, now]`. `RegPart` gains
+  `since_at_least` and `file_mtime_ns`. Migration 9 adds `registry_states` (pid, pid start, boot id → state, since,
+  file mtime), written by `db/writer.rs` through new `Persist` operations like the hooked processes'
+  `open_sessions`, and loaded before the first registry pass. Writes happen only when a registry file's version
+  changes (state changes and the occasional rewrite), never on a timer.
+- **Submodules (§24.3):** one flag in `git::Git::status`'s argument list (`--ignore-submodules=dirty`). The
+  porcelain v2 `S…` field needs no new parsing: a gitlink at another commit is an ordinary `1 .M` record.
+- **Privacy (§24.4):** more `Privacy::keep` calls in `view.rs`, and the search clause's branch term behind the
+  privacy parameter (`?9`) in `db::queries::FILTER_SQL`.
+- **Open sessions in the listing (§24.5):** `Presence::open_session_ids(project)` feeds `queries::project_sessions`,
+  which appends the open sessions missing from the newest `limit`. `service.rs` is the only caller.
+- **Latest interactive session (§24.8, gated):** one SQL order (`LATEST_ORDER`) shared by `PROJECT_COLUMNS`'
+  latest-session subqueries and the listing's `order=latest`.
+- **Frontend (§24.2, §24.6, §24.7):** routes and the visit's filters (`parseRoute`, `routeHash`, `stateForRoute`),
+  the panel closing in `showRoute`, and one duration formatter and one "since" formatter in `app.js`.
