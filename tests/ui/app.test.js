@@ -1043,11 +1043,11 @@ const {
 } = require("../../web/app.js");
 
 test("routes carry the page and at most the live filter; a sign-in fragment is never a route", () => {
-  assert.deepStrictEqual(parseRoute("#/overview"), { page: "overview", live: "" });
-  assert.deepStrictEqual(parseRoute("#/projects"), { page: "projects", live: "" });
-  assert.deepStrictEqual(parseRoute("#/settings"), { page: "settings", live: "" });
+  assert.deepStrictEqual(parseRoute("#/overview"), { page: "overview", live: "", filter: "" });
+  assert.deepStrictEqual(parseRoute("#/projects"), { page: "projects", live: "", filter: "" });
+  assert.deepStrictEqual(parseRoute("#/settings"), { page: "settings", live: "", filter: "" });
   for (const live of ["waiting", "working", "open"]) {
-    assert.deepStrictEqual(parseRoute(`#/projects?live=${live}`), { page: "projects", live });
+    assert.deepStrictEqual(parseRoute(`#/projects?live=${live}`), { page: "projects", live, filter: "" });
     assert.strictEqual(routeHash(parseRoute(`#/projects?live=${live}`)), `#/projects?live=${live}`, "round trip");
   }
   for (const bad of [`#bt=${TOKEN}`, "#bt=", "", null, undefined, "#", "#/", "#/nope", "#projects", "/projects",
@@ -1057,7 +1057,49 @@ test("routes carry the page and at most the live filter; a sign-in fragment is n
   }
   assert.strictEqual(routeHash({ page: "projects", live: "" }), "#/projects");
   assert.strictEqual(routeHash({ page: "settings", live: "waiting" }), "#/settings", "the live filter belongs to Projects only");
-  assert.deepStrictEqual(DEFAULT_ROUTE, { page: "overview", live: "" });
+  assert.deepStrictEqual(DEFAULT_ROUTE, { page: "overview", live: "", filter: "" });
+});
+
+test("parseRoute accepts the filter routes and refuses unknown values or two parameters (v0.4.1, §24.2)", () => {
+  for (const filter of ["uncommitted", "missing"]) {
+    assert.deepStrictEqual(parseRoute(`#/projects?filter=${filter}`), { page: "projects", live: "", filter });
+    assert.strictEqual(routeHash(parseRoute(`#/projects?filter=${filter}`)), `#/projects?filter=${filter}`);
+  }
+  for (const bad of ["#/projects?filter=foo", "#/projects?filter=", "#/projects?filter=uncommitted&live=waiting",
+    "#/projects?live=waiting&filter=missing", "#/overview?filter=uncommitted", "#/settings?filter=missing",
+    "#/projects?filter=uncommitted&q=x", "#/projects?other=uncommitted"]) {
+    assert.strictEqual(parseRoute(bad), null, bad);
+  }
+  assert.strictEqual(routeHash({ page: "overview", live: "", filter: "missing" }), "#/overview", "filters belong to Projects only");
+});
+
+test("routeHash round-trips every sidebar item (v0.4.1, §24.2)", () => {
+  const { routeOf, stateForRoute } = require("../../web/app.js");
+  const want = { projects: "#/projects", waiting: "#/projects?live=waiting", open: "#/projects?live=open",
+    uncommitted: "#/projects?filter=uncommitted", missing: "#/projects?filter=missing" };
+  for (const [item, hash] of Object.entries(want)) {
+    const st = withSideFilter(DEFAULT_QUERY, item);
+    assert.strictEqual(routeHash(routeOf(st)), hash, item);
+    const back = stateForRoute(DEFAULT_QUERY, parseRoute(hash), true);
+    assert.strictEqual(currentNav("projects", back), item, `${hash} shows ${item}`);
+  }
+  // A list that is no sidebar item is named by its live filter, else plain Projects.
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, live: "working" })), "#/projects?live=working");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, dirty: true, sessions: true })), "#/projects");
+});
+
+test("arriving at Projects clears the visit's filters but keeps sort and view (v0.4.1, §24.2)", () => {
+  const { stateForRoute, withoutVisit } = require("../../web/app.js");
+  const busy = { ...DEFAULT_QUERY, q: "api", activity: "today", dirty: true, sessions: true, ignored: true, live: "working",
+    sort: "name", order: "asc", view: "cards", page: 3 };
+  const fresh = stateForRoute(busy, parseRoute("#/projects"), true);
+  assert.deepStrictEqual(fresh, { ...DEFAULT_QUERY, sort: "name", order: "asc", view: "cards", page: 0 }, "every filter of the visit gone");
+  assert.deepStrictEqual(withoutVisit(busy), fresh, "leaving Projects ends the visit the same way");
+  assert.strictEqual(currentNav("projects", stateForRoute(busy, parseRoute("#/projects?filter=uncommitted"), true)), "uncommitted");
+  // Moving between Projects addresses (Back, Forward) applies the item's filter and keeps the rest, like the sidebar.
+  const moved = stateForRoute(busy, parseRoute("#/projects"), false);
+  assert.deepStrictEqual(moved, withSideFilter(busy, "projects"));
+  assert.strictEqual(stateForRoute(busy, parseRoute("#/projects?live=working"), false).live, "working");
 });
 
 test("a sidebar item shows its filter alone; Projects drops the sidebar's filters and keeps the rest", () => {
@@ -1456,7 +1498,7 @@ test("chips carry only the timed part (one live-time convention: the label's own
   assert.strictEqual(chipText({ state: "unknown" }, T), null);
   assert.strictEqual(elapsedText(T - 59, T), null);
   assert.strictEqual(elapsedText(T - 600, T), "10 min");
-  assert.deepStrictEqual(route8, { page: "overview", live: "" }, "the page opens on the Overview");
+  assert.deepStrictEqual(route8, { page: "overview", live: "", filter: "" }, "the page opens on the Overview");
 });
 
 test("an action button keeps its children (the table's copy icon, the Overview's chips)", () => {

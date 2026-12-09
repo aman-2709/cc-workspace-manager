@@ -747,23 +747,56 @@ function commitText(git) {
 
 // ---- v0.4: the app shell (REQUIREMENTS.md §23.2) ------------------------------------------------
 
-// Routes carry the page and at most the live filter: never search text, a project id or another
-// filter (they would enter the browser's history). A sign-in fragment (`#bt=…`) is never a route.
+// Routes carry the page and at most one filter — the live filter, or a sidebar item's (v0.4.1, §24.2: Uncommitted,
+// Missing): never search text, a project id or another filter (they would enter the browser's history). A sign-in
+// fragment (`#bt=…`) is never a route.
 const PAGES = ["overview", "projects", "settings"];
+const ROUTE_FILTERS = ["uncommitted", "missing"];
 // The page opens on the Overview (§23.2).
-const DEFAULT_ROUTE = { page: "overview", live: "" };
+const DEFAULT_ROUTE = { page: "overview", live: "", filter: "" };
 
-// "#/projects?live=waiting" -> { page: "projects", live: "waiting" }; null for anything else.
+// "#/projects?live=waiting" -> { page: "projects", live: "waiting", filter: "" }; null for anything else.
 function parseRoute(hash) {
-  const m = /^#\/([a-z]+)(?:\?live=([a-z]+))?$/.exec(hash || "");
+  const m = /^#\/([a-z]+)(?:\?(live|filter)=([a-z]+))?$/.exec(hash || "");
   if (!m || !PAGES.includes(m[1])) return null;
-  const live = m[2] || "";
-  if (live && (m[1] !== "projects" || !LIVE_FILTERS.some(([v]) => v === live))) return null;
-  return { page: m[1], live };
+  const route = { page: m[1], live: "", filter: "" };
+  if (!m[2]) return route;
+  const known = m[2] === "live" ? LIVE_FILTERS.some(([v]) => v === m[3]) : ROUTE_FILTERS.includes(m[3]);
+  if (m[1] !== "projects" || !known) return null;
+  return { ...route, [m[2]]: m[3] };
 }
 
 function routeHash(route) {
-  return `#/${route.page}${route.page === "projects" && route.live ? `?live=${route.live}` : ""}`;
+  if (route.page !== "projects") return `#/${route.page}`;
+  if (route.live) return `#/projects?live=${route.live}`;
+  return route.filter ? `#/projects?filter=${route.filter}` : "#/projects";
+}
+
+// The address of a Projects list: the sidebar item it is, else its live filter (§24.2).
+function routeOf(state) {
+  const item = currentNav("projects", state);
+  if (ROUTE_FILTERS.includes(item)) return { page: "projects", live: "", filter: item };
+  return { page: "projects", live: state.live || "", filter: "" };
+}
+
+// The sidebar item an address names.
+function itemOfRoute(route) {
+  if (route.filter) return route.filter;
+  return route.live === "waiting" || route.live === "open" ? route.live : "projects";
+}
+
+// The list after an address (§24.2). Arriving at Projects (from another page, or an address typed, a reload) starts a
+// new visit: no search, activity or Filters-menu filter; moving between Projects addresses (Back, Forward) applies the
+// item's filter like a sidebar click. Sort and view are preferences and stay.
+function stateForRoute(state, route, arriving) {
+  const item = itemOfRoute(route);
+  const next = withSideFilter(arriving ? withoutVisit(state) : state, item);
+  return route.live && item === "projects" ? { ...next, live: route.live } : next;
+}
+
+// A visit's filters gone (leaving Projects, or arriving at it).
+function withoutVisit(state) {
+  return { ...state, q: "", activity: "all", dirty: false, missing: false, ignored: false, sessions: false, live: "", page: 0 };
 }
 
 // The Projects page's heading (round 4): the name of the sidebar item it shows — "Waiting for me", "Open sessions",
@@ -792,7 +825,7 @@ function withSideFilter(state, item) {
   if (item === "projects") {
     return { ...state, live: "", dirty: false, activity: state.activity === "missing" ? "all" : state.activity, page: 0 };
   }
-  const plain = { ...state, q: "", activity: "all", dirty: false, missing: false, ignored: false, sessions: false, live: "", page: 0 };
+  const plain = withoutVisit(state);
   if (item === "waiting") return { ...plain, live: "waiting" };
   if (item === "open") return { ...plain, live: "open" };
   if (item === "uncommitted") return { ...plain, dirty: true };
@@ -1425,7 +1458,7 @@ if (typeof module !== "undefined") {
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
     changeTime, ESTIMATED_NOTE, trackingText, PRIVACY_TIP, searchPlaceholder, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
-    parseRoute, routeHash, currentNav, withSideFilter, segmentPressed, withActivity, isRail, SIDE_W, PANEL_W, COL_MIN, LIST_CHROME, listMin, fitWidths, COL_SHARE, columnWidths, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
+    parseRoute, routeHash, routeOf, stateForRoute, withoutVisit, currentNav, withSideFilter, segmentPressed, withActivity, isRail, SIDE_W, PANEL_W, COL_MIN, LIST_CHROME, listMin, fitWidths, COL_SHARE, columnWidths, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
   };
 }
 
@@ -1599,8 +1632,8 @@ function startApp() {
         item("waiting", "bell", "Waiting for me", "#/projects?live=waiting"),
         // Projects with at least one open session (2026-12-04; "active" stays file activity).
         item("open", "terminal", "Open sessions", "#/projects?live=open"),
-        item("uncommitted", "diff", "Uncommitted", "#/projects"),
-        item("missing", "folder", "Missing", "#/projects")),
+        item("uncommitted", "diff", "Uncommitted", "#/projects?filter=uncommitted"),
+        item("missing", "folder", "Missing", "#/projects?filter=missing")),
       // Settings at the foot, above the status card (v0.4.0 final); nothing new in between.
       h("ul", { class: "nav nav-end" }, item("settings", "gear", "Settings", "#/settings")),
       h("div", { class: "svc", "aria-label": "Service" },
@@ -2592,7 +2625,7 @@ function startApp() {
     const chooseActivity = (v) => {
       const live = state.live;
       state = withActivity(state, v);
-      if (state.live !== live) { navigate({ page: "projects", live: state.live }); return; } // the route shows it
+      if (state.live !== live) { navigate(routeOf(state)); return; } // the route shows it
       syncToolbar(); reload();
     };
     const segment = h("div", { class: "seg seg-activity", role: "group", "aria-label": "Activity" },
@@ -2691,6 +2724,7 @@ function startApp() {
     t.clear.hidden = chips.length === 0 && state.activity === "all";
     syncHeading();
     syncCount();
+    syncAddress();
   }
 
   // The heading names what the list shows (round 4): "Waiting for me", "Open sessions", "Uncommitted", "Missing" or
@@ -3133,7 +3167,7 @@ function startApp() {
     updateRail();
     const route = parseRoute(window.location.hash) || DEFAULT_ROUTE;
     page = route.page;
-    state = { ...state, live: route.live };
+    if (route.page === "projects") state = stateForRoute(state, route, true);
     updateSide();
     setHead(null);
     show(h("p", { class: "muted", role: "status", text: "Loading…" }));
@@ -3152,29 +3186,47 @@ function startApp() {
   // ---- routes (§23.2) ---------------------------------------------------------------------------
   // The hash names the page and at most the live filter; Back and Forward move between them.
 
+  // The hash this page itself is moving to: its hashchange keeps the state the caller set. Any other hashchange (an
+  // address typed, Back, Forward) applies the address (§24.2).
+  let pendingHash = null;
+
   function navigate(route) {
     const hash = routeHash(route);
-    if (window.location.hash !== hash) window.location.hash = hash; // the hashchange shows it
+    if (window.location.hash !== hash) { pendingHash = hash; window.location.hash = hash; } // the hashchange shows it
     else showRoute(route);
   }
 
   // A sidebar item: a page, or Projects with the item's filter (§23.2: not pages).
   function goTo(key) {
-    if (key === "overview" || key === "settings") { navigate({ page: key, live: "" }); return; }
+    if (key === "overview" || key === "settings") { navigate({ page: key, live: "", filter: "" }); return; }
     state = withSideFilter(state, key);
     ui = null; // the toolbar is rebuilt from the new filters
-    navigate({ page: "projects", live: state.live });
+    navigate(routeOf(state));
   }
 
-  function showRoute(route) {
+  // `external`: an address the page did not move to itself — it names the list (§24.2).
+  function showRoute(route, external = false) {
     closeMenu();
     hideTip(0);
+    if (page === "projects" && route.page !== "projects") state = withoutVisit(state); // leaving Projects ends the visit
     if (route.page === "settings") { showSettings(); return; }
     if (route.page === "overview") { showOverview(); return; }
+    if (external) {
+      state = stateForRoute(state, route, page !== "projects");
+      ui = null; // the toolbar is rebuilt from the address's filters
+    } else {
+      state = { ...state, live: route.live, page: state.live === route.live ? state.page : 0 };
+    }
     const sameList = page === "projects" && ui;
-    state = { ...state, live: route.live, page: state.live === route.live ? state.page : 0 };
     if (sameList) { syncToolbar(); updateSide(); reload(); return; }
     showProjects();
+  }
+
+  // The address names the list shown (§24.2): a change of filter on Projects updates it in place (no history step).
+  function syncAddress() {
+    if (page !== "projects" || window.location.hash.startsWith("#bt=")) return;
+    const hash = routeHash(routeOf(state));
+    if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
   }
 
   window.addEventListener("hashchange", () => {
@@ -3184,7 +3236,9 @@ function startApp() {
       else window.history.replaceState(null, "", window.location.pathname + window.location.search);
       return;
     }
-    if (session) showRoute(parseRoute(window.location.hash) || DEFAULT_ROUTE);
+    const external = pendingHash !== window.location.hash;
+    pendingHash = null;
+    if (session) showRoute(parseRoute(window.location.hash) || DEFAULT_ROUTE, external);
   });
 
   // ---- the Overview (§23.3) --------------------------------------------------------------------
@@ -3748,7 +3802,7 @@ function startApp() {
     const p = paletteProject(arg);
     paletteFrom = null; // where focus goes is the choice's business
     paletteDlg.close();
-    const toProjects = () => navigate({ page: "projects", live: state.live });
+    const toProjects = () => navigate(routeOf(state));
     switch (kind) {
       case "go": goTo(arg); break;
       case "activity": state = { ...state, activity: arg, page: 0 }; ui = null; toProjects(); break;
@@ -3803,7 +3857,7 @@ function startApp() {
       case "palette": openPalette(); break;
       case "help": openHelp(); break;
       case "search":
-        if (page !== "projects") navigate({ page: "projects", live: state.live });
+        if (page !== "projects") navigate(routeOf(state));
         setTimeout(() => { const q = document.getElementById("q"); if (q) { q.focus(); q.select(); } }, 0);
         break;
       default: goTo(r.action); break;

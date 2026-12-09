@@ -391,8 +391,11 @@ on ("Privacy on", in yellow) or off, then the **Dark** switch (on: dark, off: li
 desktop, choose System in Settings → This browser (or "Theme: System" in the command palette); the switch then shows
 the desktop's theme, and flipping it chooses Dark or Light again. Sign out is also in Settings. Settings sits at the
 foot of the sidebar, above the status card. To fold
-the sidebar to a rail of icons, use the button beside its name. Each page has its own
-address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and Forward and a reload keep it.
+the sidebar to a rail of icons, use the button beside its name. Each page and sidebar item has its own
+address (`#/projects`, `#/projects?live=waiting`, `#/projects?filter=uncommitted`, `#/projects?filter=missing`,
+`#/settings`), so Back and Forward and a reload keep it. Search, the activity buttons and the **Filters** menu last
+for one visit to Projects: leaving it, or opening a Projects address from another page, starts with them cleared
+(sort and view stay).
 
 **The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
 projects with a session that needs approval or your answer, then those with one waiting for input — whatever their
