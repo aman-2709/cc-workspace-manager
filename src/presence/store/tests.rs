@@ -1497,3 +1497,77 @@ fn the_step_0_timeline_shows_the_expected_states() {
     }
     assert_eq!(checked, 67);
 }
+
+// ---- v0.4.1 review minors (REQUIREMENTS.md §24.1) ----------------------------------------------
+
+/// A project's `since_at_least` comes from the times it reports: a lower bound on a process
+/// whose time the aggregate leaves out (a Working one) does not mark an exact "Needs approval".
+#[test]
+fn the_aggregate_marks_only_the_times_it_reports_as_lower_bounds() {
+    let mut s = Store::default();
+    // The first pass: both lower bounds. Then 20 is approved again while running: exact.
+    s.apply_registry(
+        vec![
+            reg(10, A, Some(State::Working)),
+            reg(20, B, Some(State::NeedsApproval)),
+        ],
+        1_000_000,
+        ALIVE,
+    );
+    s.apply_registry(
+        vec![
+            reg(10, A, Some(State::Working)),
+            reg(20, B, Some(State::Working)),
+        ],
+        1_001_000,
+        ALIVE,
+    );
+    s.apply_registry(
+        vec![
+            reg(10, A, Some(State::Working)),
+            reg(20, B, Some(State::NeedsApproval)),
+        ],
+        1_002_000,
+        ALIVE,
+    );
+    assign(
+        &mut s,
+        vec![(id(10, 1), Ok("p".into())), (id(20, 1), Ok("p".into()))],
+    );
+    let v = s.live("p", true).unwrap();
+    assert_eq!(v.needs_approval_since, Some(1_002));
+    assert!(
+        !v.since_at_least,
+        "the Working process's lower bound is not reported"
+    );
+    // With the approval itself only a lower bound, it is marked.
+    let mut s = Store::default();
+    s.apply_registry(
+        vec![reg(20, B, Some(State::NeedsApproval))],
+        1_000_000,
+        ALIVE,
+    );
+    assign(&mut s, vec![(id(20, 1), Ok("p".into()))]);
+    assert!(s.live("p", true).unwrap().since_at_least);
+}
+
+/// A stored start later than now (the clock went back between runs) is clamped to now, and is
+/// then only a lower bound.
+#[test]
+fn a_stored_start_after_now_is_clamped_and_a_lower_bound() {
+    let mut s = Store::default();
+    s.load_starts(vec![StoredStart {
+        identity: id(10, 1),
+        state: State::NeedsApproval,
+        since: 5_000,
+        since_at_least: false,
+        file_mtime_ns: 900_000_000_000,
+    }]);
+    s.apply_registry(
+        vec![reg_at(10, A, Some(State::NeedsApproval), 900_000_000_000)],
+        1_000_000,
+        ALIVE,
+    );
+    let o = proc_of(&s, 10);
+    assert_eq!((o.shown().1, o.shown_at_least()), (1_000, true));
+}

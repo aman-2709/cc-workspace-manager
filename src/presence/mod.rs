@@ -180,6 +180,8 @@ impl Presence {
         match p {
             Persist::Put(open) => self.writer.put_open_session(&open),
             Persist::Delete(ids) => self.writer.delete_open_sessions(ids),
+            // Without a boot id a start could match a process of an earlier boot (§24.1).
+            Persist::RegPut(_) if self.boot_id.is_empty() => {}
             Persist::RegPut(start) => self.writer.put_registry_start(start),
             Persist::RegDelete(ids) => self.writer.delete_registry_starts(ids),
         }
@@ -589,6 +591,9 @@ impl Presence {
     /// At start, before the first read of the registry: the registry starts the previous run
     /// stored (§24.1). A start whose state and file are unchanged is kept exactly.
     pub async fn load_registry_starts(&self, reader: &Reader) -> crate::error::Result<usize> {
+        if self.boot_id.is_empty() {
+            return Ok(0); // the identities could not be told from an earlier boot's
+        }
         let rows = reader.with(crate::db::queries::registry_starts).await?;
         let n = rows.len();
         self.store().load_starts(rows);
@@ -1477,6 +1482,39 @@ mod tests {
             assert_eq!(start_of(&again, A), (960, true), "still only a lower bound");
             e.writer.flush().await.unwrap();
         }
+    }
+
+    /// Without a boot id, no start is stored or loaded: a process could not be told from one
+    /// of an earlier boot with the same pid and start time (§24.1).
+    #[tokio::test]
+    async fn without_a_boot_id_no_start_is_stored_or_loaded() {
+        let e = env();
+        let reg = Registry::new();
+        reg.file_at(100, A, PERMISSION, 960);
+        let p = started(&e, &reg).await;
+        p.refresh_registry();
+        e.writer.flush().await.unwrap();
+        drop(p);
+        let rows = || {
+            rusqlite::Connection::open(&e.db)
+                .unwrap()
+                .query_row("SELECT count(*) FROM registry_states", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(rows(), 1, "control: stored with a boot id");
+        e.fake.set_boot_id("");
+        let blind = e.restarted().with_registry(reg.0.path(), real_uid());
+        assert_eq!(
+            blind.load_registry_starts(&e.reader).await.unwrap(),
+            0,
+            "nothing loaded"
+        );
+        reg.file_at(100, A, BUSY, 980);
+        blind.refresh_registry();
+        e.writer.flush().await.unwrap();
+        assert_eq!(rows(), 1, "nothing new stored");
     }
 
     #[tokio::test]

@@ -558,6 +558,21 @@ function gitPartsNamed(git, compact) {
   return { branch: where, status: parts.length ? parts.join(", ") : "clean" };
 }
 
+// The panel's tracking line: the upstream (local refs) and ahead/behind; in privacy mode (v0.4.1, §24.4) the
+// counts without the upstream's name. null when nothing is tracked.
+function trackingText(git) {
+  if (!git) return null;
+  const counts = typeof git.ahead === "number" ? `${git.ahead} ahead, ${git.behind} behind` : null;
+  if (git.upstream) return `${git.upstream} (local refs; ccwm never fetches)${counts ? ` · ${counts}` : ""}`;
+  return git.names_hidden && counts ? `${counts} (local refs; ccwm never fetches)` : null;
+}
+
+// What privacy mode hides, in its switch's tooltip (§10, §24.4), and what search matches with it on or off.
+const PRIVACY_TIP = "privacy mode hides paths, user names, remote URLs, branch names, commit subjects, file names, session titles, prompts and resume commands";
+function searchPlaceholder(privacy) {
+  return privacy ? "Search name" : "Search name, path or branch";
+}
+
 // Why Git status is unavailable for a project, in the detail panel (null when it is not, or when
 // another state already says why).
 function gitUnavailableReason(git) {
@@ -1408,7 +1423,7 @@ if (typeof module !== "undefined") {
     describeScope, settingsPatch, changedSettings, restartNote, commitText,
     timedLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, noOpenSessionsHint, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
-    changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
+    changeTime, ESTIMATED_NOTE, trackingText, PRIVACY_TIP, searchPlaceholder, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
     parseRoute, routeHash, currentNav, withSideFilter, segmentPressed, withActivity, isRail, SIDE_W, PANEL_W, COL_MIN, LIST_CHROME, listMin, fitWidths, COL_SHARE, columnWidths, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
   };
@@ -1642,9 +1657,9 @@ function startApp() {
   function applyPrivacy() {
     headTools.privacy.setAttribute("aria-pressed", priv() ? "true" : "false");
     headTools.privacy.querySelector(".btn-label").textContent = priv() ? "Privacy on" : "Privacy off";
-    headTools.privacy.dataset.tip = `${priv() ? "On" : "Off"}: privacy mode hides paths, user names, remote URLs, session titles, prompts and resume commands`;
+    headTools.privacy.dataset.tip = `${priv() ? "On" : "Off"}: ${PRIVACY_TIP}`;
     const q = document.getElementById("q");
-    if (q) q.placeholder = priv() ? "Search name or branch" : "Search name, path or branch";
+    if (q) q.placeholder = searchPlaceholder(priv());
   }
   applyTheme();
   applyPrivacy();
@@ -2564,7 +2579,7 @@ function startApp() {
   }
 
   function buildToolbar() {
-    const search = h("input", { type: "search", id: "q", placeholder: priv() ? "Search name or branch" : "Search name, path or branch",
+    const search = h("input", { type: "search", id: "q", placeholder: searchPlaceholder(priv()),
       "aria-label": "Search projects", value: state.q });
     let searchTimer = null;
     search.addEventListener("input", () => {
@@ -3472,7 +3487,7 @@ function startApp() {
     const head = gd.head;
     const files = gd.files || {};
     const hidden = Boolean(g && g.names_hidden);
-    const track = g && g.upstream ? `${g.upstream} (local refs; ccwm never fetches)${typeof g.ahead === "number" ? ` · ${g.ahead} ahead, ${g.behind} behind` : ""}` : null;
+    const track = trackingText(g);
     return psection("Git",
       h("dl", { class: "kv" },
         field("Status", h("span", { class: g && g.dirty ? "dirty" : "", text: gitSummary(g) })),

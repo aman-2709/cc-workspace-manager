@@ -815,8 +815,6 @@ pub fn count_sessions(conn: &Connection) -> rusqlite::Result<u64> {
     .map(|n| u64::try_from(n).unwrap_or(0))
 }
 
-/// The persisted open sessions of the activity indicator (§21.7), oldest first. A row whose
-/// values do not fit the types (impossible through the writer's checks) is an error.
 /// The registry starts stored by the previous run (§24.1). A row naming a state this build does
 /// not know is skipped (it would be a newer schema's).
 pub fn registry_starts(
@@ -863,6 +861,8 @@ pub fn registry_starts(
         .collect())
 }
 
+/// The persisted open sessions of the activity indicator (§21.7), oldest first. A row whose
+/// values do not fit the types (impossible through the writer's checks) is an error.
 pub fn open_sessions(conn: &Connection) -> rusqlite::Result<Vec<crate::presence::store::Open>> {
     use crate::presence::{
         proc::Identity,

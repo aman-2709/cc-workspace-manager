@@ -619,6 +619,21 @@ test("git line in privacy mode shows the status only (v0.4.1, §24.4)", () => {
   assert.doesNotMatch(cell({ state: "status_disabled_old_git", names_hidden: true }, true).tip, /null|undefined/);
 });
 
+test("privacy mode's words match what it hides (v0.4.1 review minors)", () => {
+  const { searchPlaceholder, PRIVACY_TIP, trackingText } = require("../../web/app.js");
+  assert.strictEqual(searchPlaceholder(true), "Search name", "§24.4: no branch search in privacy mode");
+  assert.strictEqual(searchPlaceholder(false), "Search name, path or branch");
+  for (const word of ["paths", "user names", "remote URLs", "branch names", "commit subjects", "file names", "session titles", "prompts", "resume commands"]) {
+    assert.ok(PRIVACY_TIP.includes(word), `${word} in "${PRIVACY_TIP}"`);
+  }
+  // The panel's tracking line: the counts stay when the upstream's name is hidden.
+  assert.strictEqual(trackingText({ upstream: "origin/main", ahead: 2, behind: 1 }), "origin/main (local refs; ccwm never fetches) · 2 ahead, 1 behind");
+  assert.strictEqual(trackingText({ names_hidden: true, ahead: 2, behind: 1 }), "2 ahead, 1 behind (local refs; ccwm never fetches)");
+  assert.strictEqual(trackingText({ names_hidden: true }), null, "nothing tracked: no line");
+  assert.strictEqual(trackingText({ upstream: "origin/main" }), "origin/main (local refs; ccwm never fetches)");
+  assert.strictEqual(trackingText(null), null);
+});
+
 test("Git in two parts: branch · status on cards, branch: status elsewhere (unchanged)", () => {
   const clean = { state: "ok", branch: "main", staged: 0, modified: 0, untracked: 0 };
   assert.deepStrictEqual(gitParts(clean), { branch: "main", status: "clean" });

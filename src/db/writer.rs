@@ -554,33 +554,46 @@ impl Writer {
     /// queue is full; the process then returns with its next hook event, or from the registry,
     /// after a restart).
     pub fn put_open_session(&self, open: &crate::presence::store::Open) {
-        self.send_best_effort(Cmd::PutOpenSession { open: open.clone() });
+        self.send_best_effort(
+            Cmd::PutOpenSession { open: open.clone() },
+            "an open session of the activity indicator",
+        );
     }
 
     /// Delete persisted open processes (best effort, like [`Self::put_open_session`]; a row left
     /// behind is dropped at the next start, when its process is gone).
     pub fn delete_open_sessions(&self, ids: Vec<crate::presence::proc::Identity>) {
         if !ids.is_empty() {
-            self.send_best_effort(Cmd::DeleteOpenSessions { ids });
+            self.send_best_effort(
+                Cmd::DeleteOpenSessions { ids },
+                "the closing of an open session",
+            );
         }
     }
 
     /// Store a registry state's start (best effort, like [`Self::put_open_session`]).
     pub fn put_registry_start(&self, start: crate::presence::store::StoredStart) {
-        self.send_best_effort(Cmd::PutRegistryStart { start });
+        self.send_best_effort(
+            Cmd::PutRegistryStart { start },
+            "when a registry state began",
+        );
     }
 
     /// Delete stored registry starts (best effort; a row left behind is dropped at the next
     /// start, when no process takes it).
     pub fn delete_registry_starts(&self, ids: Vec<crate::presence::proc::Identity>) {
         if !ids.is_empty() {
-            self.send_best_effort(Cmd::DeleteRegistryStarts { ids });
+            self.send_best_effort(
+                Cmd::DeleteRegistryStarts { ids },
+                "the removal of a registry state's start",
+            );
         }
     }
 
-    fn send_best_effort(&self, cmd: Cmd) {
+    /// Queue `cmd` without waiting; when the queue is full it is dropped and `what` is named.
+    fn send_best_effort(&self, cmd: Cmd, what: &str) {
         if self.tx.try_send(cmd).is_err() {
-            tracing::warn!("the database queue is full: an open session of the activity indicator was not saved");
+            tracing::warn!("the database queue is full: {what} was not saved");
         }
     }
 

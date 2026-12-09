@@ -224,6 +224,19 @@ pub struct RegPart {
     pub file_session: String,
 }
 
+impl RegPart {
+    /// What to store for this part (§24.1), or nothing while the file has no state.
+    fn stored(&self, identity: &Identity) -> Option<StoredStart> {
+        self.state.map(|state| StoredStart {
+            identity: identity.clone(),
+            state,
+            since: self.since,
+            since_at_least: self.since_at_least,
+            file_mtime_ns: self.file_mtime_ns,
+        })
+    }
+}
+
 /// An open Claude Code process.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Open {
@@ -921,7 +934,9 @@ impl Store {
                     (Some(s), Some(st))
                         if st.state == s && st.file_mtime_ns == item.file_mtime_ns =>
                     {
-                        (st.since, st.since_at_least)
+                        // Never after now (the clock went back between runs): then a lower bound.
+                        let now = now_ms.div_euclid(1000);
+                        (st.since.min(now), st.since_at_least || st.since > now)
                     }
                     _ => (item.file_start(now_ms), self.registry_passes == 0),
                 };
@@ -932,15 +947,12 @@ impl Store {
                     file_mtime_ns: item.file_mtime_ns,
                     file_session: item.session_id.clone(),
                 });
-                if let Some(state) = item.state {
-                    out.persist.push(Persist::RegPut(StoredStart {
-                        identity: key.clone(),
-                        state,
-                        since,
-                        since_at_least,
-                        file_mtime_ns: item.file_mtime_ns,
-                    }));
-                }
+                out.persist.extend(
+                    open.registry
+                        .as_ref()
+                        .and_then(|r| r.stored(&key))
+                        .map(Persist::RegPut),
+                );
                 let shown = open.shown().0;
                 let suffix = if item.found.interactive {
                     ""
@@ -994,7 +1006,8 @@ impl Store {
             part.file_session = item.session_id.clone();
             let rewritten = part.file_mtime_ns != item.file_mtime_ns;
             part.file_mtime_ns = item.file_mtime_ns;
-            if part.state != item.state {
+            let changed = part.state != item.state;
+            if changed {
                 part.state = item.state;
                 part.since = item.file_start(now_ms);
                 part.since_at_least = false;
@@ -1005,26 +1018,10 @@ impl Store {
                         format!("registry: → {}", s.as_str()),
                     ));
                 }
-                if let Some(state) = part.state {
-                    out.persist.push(Persist::RegPut(StoredStart {
-                        identity: key.clone(),
-                        state,
-                        since: part.since,
-                        since_at_least: part.since_at_least,
-                        file_mtime_ns: part.file_mtime_ns,
-                    }));
-                }
-            } else if rewritten {
-                // The same state in a rewritten file: its start stays; the stored version moves.
-                if let Some(state) = part.state {
-                    out.persist.push(Persist::RegPut(StoredStart {
-                        identity: key.clone(),
-                        state,
-                        since: part.since,
-                        since_at_least: part.since_at_least,
-                        file_mtime_ns: part.file_mtime_ns,
-                    }));
-                }
+            }
+            // A new state, or the same one in a rewritten file (its start stays): store it.
+            if changed || rewritten {
+                out.persist.extend(part.stored(&key).map(Persist::RegPut));
             }
             for (sid, text) in log {
                 self.log(now_ms, None, None, sid, None, text);
@@ -1099,10 +1096,8 @@ impl Store {
         self.processes.keys().cloned().collect()
     }
 
-    /// Close the process `identity`. Returns its session id and project when it was tracked,
-    /// and whether it was persisted.
-    /// Returns the session it held, its project, and whether it has rows to delete (persisted
-    /// from hooks, or a stored registry start, §24.1).
+    /// Close the process `identity`. Returns the session it held, its project, and whether it
+    /// has rows to delete (persisted from hooks, or a stored registry start, §24.1).
     pub fn close(&mut self, identity: &Identity) -> Option<(String, Option<String>, bool)> {
         self.processes
             .remove(identity)
@@ -1212,16 +1207,27 @@ impl Store {
         };
         let mut only_since = None;
         let mut first = true;
-        let earliest = |slot: &mut Option<i64>, since: i64| {
-            *slot = Some(slot.map_or(since, |s| s.min(since)));
-        };
+        // The earliest entry of a timed state, and whether that time is a lower bound (a tie
+        // with a lower bound counts as one).
+        let earliest =
+            |slot: &mut Option<i64>, lower: &mut bool, since: i64, at_least: bool| match *slot {
+                Some(s) if s < since => {}
+                Some(s) if s == since => *lower |= at_least,
+                _ => {
+                    *slot = Some(since);
+                    *lower = at_least;
+                }
+            };
+        // `since_at_least` is true only for a time the aggregate reports (§24.1).
+        let (mut approval_lower, mut input_lower, mut background_lower) = (false, false, false);
+        let mut only_lower = false;
         for o in self
             .processes
             .values()
             .filter(|o| o.project.as_deref() == Some(project) && o.visible(show_noninteractive))
         {
             let (state, since, provenance) = o.shown();
-            v.since_at_least |= o.shown_at_least();
+            let at_least = o.shown_at_least();
             v.sessions += 1;
             if first || state < v.state {
                 v.state = state;
@@ -1229,19 +1235,30 @@ impl Store {
                 first = false;
             }
             only_since = Some(since);
+            only_lower = at_least;
             match state {
                 State::NeedsApproval => {
                     v.needs_approval += 1;
-                    earliest(&mut v.needs_approval_since, since);
+                    earliest(
+                        &mut v.needs_approval_since,
+                        &mut approval_lower,
+                        since,
+                        at_least,
+                    );
                 }
                 State::NeedsInput => {
                     v.needs_input += 1;
-                    earliest(&mut v.needs_input_since, since);
+                    earliest(&mut v.needs_input_since, &mut input_lower, since, at_least);
                 }
                 State::Working => v.working += 1,
                 State::WorkingBackground => {
                     v.working_background += 1;
-                    earliest(&mut v.working_background_since, since);
+                    earliest(
+                        &mut v.working_background_since,
+                        &mut background_lower,
+                        since,
+                        at_least,
+                    );
                 }
                 State::Waiting => v.waiting += 1,
                 State::Unknown => v.unknown += 1,
@@ -1251,6 +1268,8 @@ impl Store {
             return None;
         }
         v.since = if v.sessions == 1 { only_since } else { None };
+        v.since_at_least =
+            (v.sessions == 1 && only_lower) || approval_lower || input_lower || background_lower;
         Some(v)
     }
 
