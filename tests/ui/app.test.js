@@ -1523,6 +1523,35 @@ test("one timestamp format app-wide, never seconds (stop 4 review)", () => {
   assert.strictEqual(calls.length, 2, `only clockHM and dateText format: ${calls}`);
 });
 
+test("long waits read in days (v0.4.1, §24.7)", () => {
+  const { timedLabel: tl, elapsedText: et, durationText: dt } = require("../../web/app.js");
+  const T = 1_800_000_000;
+  assert.strictEqual(tl("needs_input", T - Math.floor(6.7 * 86400), T), "Needs your answer · 6 days");
+  assert.strictEqual(tl("needs_input", T - 47 * 3600, T), "Needs your answer · 47 h", "hours below 48");
+  assert.strictEqual(tl("needs_input", T - 48 * 3600, T), "Needs your answer · 2 days");
+  assert.strictEqual(et(T - 3 * 86400, T), "3 days");
+  assert.strictEqual(et(T - 59, T), null, "nothing below a minute");
+  // One formatter: the panel keeps its minutes below 48 hours, the labels whole hours.
+  assert.strictEqual(dt(3660), "1 h 1 min");
+  assert.strictEqual(dt(3660, false), "1 h");
+  assert.strictEqual(dt(3 * 86400, false), dt(3 * 86400));
+});
+
+test("since shows a date when the wait began on another day (v0.4.1, §24.7)", () => {
+  const { sinceClock, sinceText: st, clockHM: c, liveDescriptor: ld } = require("../../web/app.js");
+  const noon = new Date(2026, 11, 3, 12, 0, 0).getTime() / 1000; // local noon
+  const day = (t) => new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+  assert.strictEqual(sinceClock(noon - 3600, noon), c(noon - 3600), "today: the time alone");
+  const two = noon - 2 * 86400;
+  assert.strictEqual(sinceClock(two, noon), `${day(two)}, ${c(two)}`, "another day: its date");
+  assert.doesNotMatch(sinceClock(two, noon), /2026/, "this year: no year");
+  const lastYear = new Date(2025, 11, 3, 12, 0, 0).getTime() / 1000;
+  assert.match(sinceClock(lastYear, noon), /2025/, "another year: with it");
+  const waiting = { state: "needs_input", sessions: 1, needs_input: 1, needs_input_since: two, since: two };
+  assert.strictEqual(st(waiting, noon), `since ${day(two)}, ${c(two)}`);
+  assert.match(ld(waiting, noon).title, new RegExp(`since ${day(two)}, `), "the tooltip too");
+});
+
 test("Waiting for me lists every project with a session that waits, by that session (2026-12-04)", () => {
   const { attentionState, attentionLabel, sinceText: since, overviewSections: sections, clockHM: c } = require("../../web/app.js");
   const T = 1_700_000_000;
@@ -1530,13 +1559,13 @@ test("Waiting for me lists every project with a session that waits, by that sess
   const mixed = { state: "working", sessions: 2, working: 1, waiting: 1, since: null, provenance: "reported" };
   assert.strictEqual(attentionState(mixed), "waiting");
   assert.strictEqual(attentionLabel(mixed, T), "Waiting for input · 1 of 2 open");
-  assert.strictEqual(since(mixed), null, "several sessions: the server sends no waiting time");
+  assert.strictEqual(since(mixed, T), null, "several sessions: the server sends no waiting time");
   const appr = { state: "needs_approval", sessions: 3, needs_approval: 1, waiting: 1, working: 1, needs_approval_since: T - 240 };
   assert.strictEqual(attentionLabel(appr, T), "Needs approval · 4 min · 1 of 3 open");
-  assert.strictEqual(since(appr), `since ${c(T - 240)}`);
+  assert.strictEqual(since(appr, T), `since ${c(T - 240)}`);
   assert.strictEqual(attentionLabel({ state: "waiting", sessions: 2, waiting: 2 }, T), "Waiting for input · 2 open", "all of them");
   assert.strictEqual(attentionLabel({ state: "waiting", sessions: 1, waiting: 1, since: T - 60 }, T), "Waiting for input");
-  assert.strictEqual(since({ state: "waiting", sessions: 1, waiting: 1, since: T - 60 }), `since ${c(T - 60)}`, "restored");
+  assert.strictEqual(since({ state: "waiting", sessions: 1, waiting: 1, since: T - 60 }, T), `since ${c(T - 60)}`, "restored");
   assert.strictEqual(attentionState({ state: "working", sessions: 1, working: 1 }), null);
   // The Overview counts what the sidebar counts (projects with a waiting session), each project once.
   const P = (id, live) => ({ id, name: id, activity: {}, sessions: { count: 0 }, live });
@@ -1607,7 +1636,7 @@ test("Waiting rows: state, time and actions side by side (a subgrid); the title 
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /const title = waitingTitle\(p, focus\);/);
   assert.match(js, /h\("span", \{ class: "attn-state" \}, liveEl\(p\.live, focus\),\n\s*what \? h\("span", \{ class: "what faint"/, "the time under the state");
-  assert.match(js, /const what = \[sinceText\(p\.live\), otherStates\(p\.live, focus\)\]\.filter\(Boolean\)\.join\(" · "\);/, "round 4: and the other states after it");
+  assert.match(js, /const what = \[sinceText\(p\.live, now\(\)\), otherStates\(p\.live, focus\)\]\.filter\(Boolean\)\.join\(" · "\);/, "round 4: and the other states after it");
 });
 
 test("the activity segment: nothing pressed under a sidebar item's filter; All then shows every project", () => {

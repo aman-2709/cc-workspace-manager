@@ -222,9 +222,8 @@ const LIVE_STATS = { waiting: "waiting_for_me", working: "working", open: "open"
 
 // "N min" from the first full minute since `since`, "N h" from the first full hour; null before.
 function elapsedText(since, now) {
-  const m = typeof since === "number" ? Math.floor(Math.max(0, now - since) / 60) : 0;
-  if (m < 1) return null;
-  return m >= 60 ? `${Math.floor(m / 60)} h` : `${m} min`;
+  const s = typeof since === "number" ? Math.max(0, now - since) : 0;
+  return s < 60 ? null : durationText(s, false);
 }
 
 // A timed state's label ("Needs approval", "Needs your answer", "Working (background task)"), and
@@ -268,7 +267,7 @@ function liveDescriptor(live, now, asOf = null) {
       title: `Disconnected: as of ${clockHM(asOf)}, not live. ${d.title}` };
   }
   const label = liveLabel(live, now);
-  const clock = clockHM;
+  const clock = (t) => sinceClock(t, now);
   const since = typeof live.since === "number" ? ` since ${clock(live.since)}` : "";
   const timed = live[TIMED_SINCE[live.state]];
   const began = typeof timed === "number" ? `; ${LIVE_WORDS[live.state]} since ${clock(timed)}` : "";
@@ -396,13 +395,15 @@ function resumeWarningText(code) {
 }
 
 // "2 h 5 min", "40 s"; "" when unknown.
-function durationText(seconds) {
+// A duration in words, the one format for the labels and the panel (v0.4.1, §24.7): "40 s", "10 min", then hours —
+// "1 h 1 min" in the panel (`minutes`), whole hours in the labels — and from 48 hours "N days".
+function durationText(seconds, minutes = true) {
   if (typeof seconds !== "number" || seconds < 0) return "";
   if (seconds < 60) return `${seconds} s`;
   const m = Math.floor(seconds / 60);
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
-  if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  if (h < 48) return minutes && m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
   return `${Math.floor(h / 24)} days`;
 }
 
@@ -961,11 +962,19 @@ function reorderNow(pointerInList, focusInList, menuOpen) {
 function clockHM(t) {
   return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
-function dateText(t) {
-  return new Date(t * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+function dateText(t, withYear = true) {
+  return new Date(t * 1000).toLocaleDateString([], withYear ? { year: "numeric", month: "short", day: "numeric" } : { month: "short", day: "numeric" });
 }
 function stamp(t) {
   return `${dateText(t)}, ${clockHM(t)}`;
+}
+
+// When a wait began (v0.4.1, §24.7): the time alone today, else with its date ("Dec 2, 5:32 PM"), and with the year
+// when it is another year's.
+function sinceClock(t, now) {
+  if (calendarDaysAgo(t, now) === 0) return clockHM(t);
+  const sameYear = new Date(t * 1000).getFullYear() === new Date(now * 1000).getFullYear();
+  return `${dateText(t, !sameYear)}, ${clockHM(t)}`;
 }
 
 // "started 15:42" for an open session in the details panel (§23.5); with the date when it is not today
@@ -1042,9 +1051,9 @@ function otherStates(live, focus) {
 }
 
 // "since 16:00" on a Waiting for me row (restored after real use, 2026-12-04), or null when not known.
-function sinceText(live) {
+function sinceText(live, now = Date.now() / 1000) {
   const t = attentionSince(live);
-  return t === null ? null : `since ${clockHM(t)}`;
+  return t === null ? null : `since ${sinceClock(t, now)}`;
 }
 
 function overviewSections(list, liveAvailable) {
@@ -1381,7 +1390,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
-    keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
+    keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, sinceClock, staleLiveLabel, startedText, moreOpenText,
     copyResumeBlocked, copyResumeShown, copyResumeWhyNot, resumeTargetText, sameResumeTarget, latestIn, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, focusLabel, filterFocus, otherStates, listHeading, LIST_HEADINGS, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
     KEYS, shortcutFor, paletteItems, paletteMatch, THEMES, themeSwitchOn, themeAfterFlip, PALETTE_PATH, PALETTE_GROUPS, paletteGroups,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
@@ -3184,7 +3193,7 @@ function startApp() {
     const focus = attentionState(p.live);
     const urgent = URGENT.has(focus);
     const title = waitingTitle(p, focus);
-    const what = [sinceText(p.live), otherStates(p.live, focus)].filter(Boolean).join(" · "); // "since 16:00 · also 1 working"
+    const what = [sinceText(p.live, now()), otherStates(p.live, focus)].filter(Boolean).join(" · "); // "since 16:00 · also 1 working"
     // Three columns shared by every row (a subgrid): the name over the title, which takes the free width; the state
     // over "since"; the actions. State, time and actions sit together, never spread across the row.
     return h("div", { class: `attn-row ${urgent ? "urgent" : "waiting"}` },

@@ -397,7 +397,7 @@ address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and For
 **The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
 projects with a session that needs approval or your answer, then those with one waiting for input — whatever their
 other sessions do ("Waiting for input · 1 of 2 open") — each with its state ("Needs approval · 4 min") and "since
-16:00" under it where it is known (and the project's other open sessions: "also 1 working"), beside **Details** and
+16:00" under it where it is known (with the date when the wait began on another day) (and the project's other open sessions: "also 1 working"), beside **Details** and
 **Copy resume**. A resume command always resumes the project's latest recorded session, so a row offers Copy resume
 only when that session is the one waiting: then the row shows its title, and Copy resume warns that resuming it
 starts a second copy. When an older session is the one waiting, use **Details**.
