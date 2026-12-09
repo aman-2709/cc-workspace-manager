@@ -2980,3 +2980,23 @@ stay as they are:
   latest-session subqueries and the listing's `order=latest`.
 - **Frontend (§24.2, §24.6, §24.7):** routes and the visit's filters (`parseRoute`, `routeHash`, `stateForRoute`),
   the panel closing in `showRoute`, and one duration formatter and one "since" formatter in `app.js`.
+
+### v0.4.1 as built (2026-12-09; steps 1–7 and 9–11, step 8 waits for the maintainer's check)
+- **Starts (§24.1):** `RegItem::file_start` clamps the file's mtime to `[startedAt, now]`. On a new process the
+  stored start (`Store::stored_starts`, loaded by `Presence::load_registry_starts` before the first pass) is used
+  when the state and `file_mtime_ns` match, clamped to now (a later start, after the clock went back, becomes a lower
+  bound) and keeping its `since_at_least`; otherwise the file's time, a lower bound on pass 0
+  (`Store::registry_passes`, reset by "Clear session index"). `RegPart::stored` builds every `Persist::RegPut` (a new
+  state, or the same state in a rewritten file). A project's `since_at_least` comes only from the times it reports
+  (the one process's `since`, or the earliest process of each timed state). No boot id: no start stored or loaded.
+  The review of steps 1–7 found a lower bound promoted to exact at the second restart: the `since_at_least` column.
+- **Routes (§24.2):** `parseRoute` → `{page, live, filter}`; `routeOf(state)` names a list by `currentNav`;
+  `stateForRoute(state, route, arriving)` = `withSideFilter` over `withoutVisit` when arriving. `navigate` records the
+  hash it moves to (`pendingHash`): any other hashchange is external and applies the address. `syncAddress` (end of
+  `syncToolbar`) replaces the hash when a filter changes on Projects. Leaving Projects applies `withoutVisit`.
+- **Panel (§24.6):** `showRoute` calls `closePanel(false)` when the page changes (focus stays where the navigation
+  put it, not `main` as the plan said: a sidebar click keeps its link focused); `escClosesPanel(target)`.
+- **Privacy (§24.4):** `GitView.names_hidden`; `trackingText` keeps ahead/behind without the upstream;
+  `searchPlaceholder`, `PRIVACY_TIP`.
+- **Checked:** 0.4.0 (built from its tag) refuses a database 0.4.1 migrated: exit 12, "database schema version 9 is
+  newer than this ccwm supports (8)".

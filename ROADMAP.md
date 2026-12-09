@@ -572,7 +572,7 @@ Plan: `docs/plans/v0.4.1.md`. Branch `v0.4.1` from `main` `e88ac76`; one signed-
 - [ ] 8 The latest interactive session (item 10; gated on step 0)
 - [x] 9 Addresses for Uncommitted and Missing; filters last for a visit (items 2, 9)
 - [x] 10 The details panel closes on a page change (item 6)
-- [ ] 11 Release docs, version 0.4.1, handoff
+- [x] 11 Release docs, version 0.4.1, handoff
 
 ## Backlog — v0.2 and later (REQUIREMENTS.md §18; **do not implement in v0.1**)
 
