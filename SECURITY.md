@@ -496,6 +496,6 @@ in the tests. They are also written up as a manual procedure with a real second 
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Contact the maintainer privately (the contact will be published
-with the first release; until then, use the repository's private security advisory feature once the
-repository is public).
+Please do not open a public issue. Report it privately through GitHub's private vulnerability reporting:
+<https://github.com/aman-2709/cc-workspace-manager/security/advisories/new>. Only the maintainer sees the report
+until a fix is published.
