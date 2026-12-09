@@ -645,7 +645,7 @@ impl Service {
             },
             title_source: r.title.as_ref().map(|_| view::TITLE_SOURCE_AI),
             title: privacy.keep(r.title.clone()),
-            git_branch: r.git_branch.clone(),
+            git_branch: privacy.keep(r.git_branch.clone()),
             version: r.version.clone(),
             first_cwd: privacy.keep(r.first_cwd.as_deref().map(resume::display)),
             last_cwd: privacy.keep(r.last_cwd.as_deref().map(resume::display)),

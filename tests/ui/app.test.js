@@ -601,6 +601,18 @@ test("an inferred last change is said in plain words, with a tooltip saying it w
   assert.strictEqual(changeTime(null, now), null);
 });
 
+test("git line in privacy mode shows the status only (v0.4.1, §24.4)", () => {
+  // The server omits the branch and marks the view: no "no branch", "detached HEAD" or "?" stands in for it.
+  const hidden = { state: "ok", names_hidden: true, staged: 0, modified: 2, untracked: 0 };
+  assert.deepStrictEqual(gitParts(hidden), { branch: null, status: "2 modified" });
+  assert.strictEqual(gitLine(hidden), "2 modified");
+  assert.strictEqual(gitSummary(hidden), "2 modified");
+  assert.strictEqual(gitLine({ ...hidden, modified: 0 }), "clean");
+  assert.strictEqual(gitLine({ ...hidden, detached: true, modified: 0 }), "clean");
+  assert.strictEqual(gitLine({ state: "status_disabled_old_git", names_hidden: true }), "status unavailable");
+  assert.strictEqual(gitLine({ state: "partial_clone", names_hidden: true }), "Git status unavailable (partial clone)");
+});
+
 test("Git in two parts: branch · status on cards, branch: status elsewhere (unchanged)", () => {
   const clean = { state: "ok", branch: "main", staged: 0, modified: 0, untracked: 0 };
   assert.deepStrictEqual(gitParts(clean), { branch: "main", status: "clean" });

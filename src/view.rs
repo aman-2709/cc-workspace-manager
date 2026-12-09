@@ -103,6 +103,10 @@ pub struct GitView {
     pub dirty: Option<bool>,
     pub commit: Option<CommitView>,
     pub checked_at: i64,
+    /// Privacy mode (v0.4.1, §24.4): the branch, the upstream and the commit subject are
+    /// omitted; the UI then names no branch at all. Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub names_hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -137,6 +141,8 @@ pub struct ProjectView {
 pub struct HeadView {
     pub hash: String,
     pub short: String,
+    /// Omitted in privacy mode (v0.4.1, §24.4).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
     /// Omitted in privacy mode (a user name).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -150,7 +156,9 @@ pub struct GitDetail {
     /// Sanitized: credentials removed. Omitted in privacy mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_url: Option<String>,
-    /// Staged / modified / untracked files, each capped at 200 (counts are in `git`).
+    /// Staged / modified / untracked files, each capped at 200 (counts are in `git`). Omitted in
+    /// privacy mode (v0.4.1, §24.4); the counts stay.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<serde_json::Value>,
 }
 
@@ -174,7 +182,7 @@ pub fn display_path(path: &str, home: &Path) -> String {
     }
 }
 
-fn git_view(g: &GitRow) -> GitView {
+fn git_view(g: &GitRow, privacy: Privacy) -> GitView {
     let counts = [g.staged, g.modified, g.untracked];
     let dirty = if counts.iter().all(Option::is_some) {
         Some(counts.iter().flatten().sum::<i64>() > 0)
@@ -183,9 +191,9 @@ fn git_view(g: &GitRow) -> GitView {
     };
     GitView {
         state: g.state.clone(),
-        branch: g.branch.clone(),
+        branch: privacy.keep(g.branch.clone()),
         detached: g.detached,
-        upstream: g.upstream.clone(),
+        upstream: privacy.keep(g.upstream.clone()),
         ahead: g.ahead,
         behind: g.behind,
         staged: g.staged,
@@ -193,10 +201,11 @@ fn git_view(g: &GitRow) -> GitView {
         untracked: g.untracked,
         dirty,
         commit: (g.head_subject.is_some() || g.head_time.is_some()).then(|| CommitView {
-            subject: g.head_subject.clone(),
+            subject: privacy.keep(g.head_subject.clone()),
             time: g.head_time,
         }),
         checked_at: g.fetched_at,
+        names_hidden: privacy == Privacy::On,
     }
 }
 
@@ -240,10 +249,10 @@ pub fn project_view(
                 last_at,
                 last_days_ago: days(last_at),
                 kind: row.activity_kind.clone(),
-                path: row.activity_path.clone(),
+                path: privacy.keep(row.activity_path.clone()),
             }
         },
-        git: row.git.as_ref().map(git_view),
+        git: row.git.as_ref().map(|g| git_view(g, privacy)),
         missing_since: row.missing_since,
         ignored: row.ignored,
         monitoring: monitoring.map(|m| m.0),
@@ -258,15 +267,16 @@ pub fn git_detail(g: &GitRow, privacy: Privacy) -> GitDetail {
         head: g.head_commit.as_ref().map(|h| HeadView {
             short: h.chars().take(12).collect(),
             hash: h.clone(),
-            subject: g.head_subject.clone(),
+            subject: privacy.keep(g.head_subject.clone()),
             author: privacy.keep(g.head_author.clone()),
             time: g.head_time,
         }),
         remote_url: privacy.keep(g.remote_url.clone()),
-        files: g
-            .files
-            .as_deref()
-            .and_then(|f| serde_json::from_str(f).ok()),
+        files: privacy.keep(
+            g.files
+                .as_deref()
+                .and_then(|f| serde_json::from_str(f).ok()),
+        ),
     }
 }
 
@@ -404,9 +414,9 @@ mod tests {
 
     #[test]
     fn dirty_is_unknown_without_status_and_detail_shortens_the_hash() {
-        assert_eq!(git_view(&git(Some(0))).dirty, Some(false));
-        assert_eq!(git_view(&git(Some(2))).dirty, Some(true));
-        assert_eq!(git_view(&git(None)).dirty, None);
+        assert_eq!(git_view(&git(Some(0)), Privacy::Off).dirty, Some(false));
+        assert_eq!(git_view(&git(Some(2)), Privacy::Off).dirty, Some(true));
+        assert_eq!(git_view(&git(None), Privacy::Off).dirty, None);
         let d = git_detail(&git(Some(1)), Privacy::Off);
         assert_eq!(d.head.as_ref().unwrap().short.len(), 12);
         assert_eq!(d.head.unwrap().author.as_deref(), Some("A"));
@@ -414,10 +424,9 @@ mod tests {
         let private = serde_json::to_value(git_detail(&git(Some(1)), Privacy::On)).unwrap();
         assert!(private["head"].get("author").is_none(), "{private}");
         assert!(private.get("remote_url").is_none());
-        assert_eq!(
-            private["head"]["subject"], "s",
-            "commit subjects are not hidden"
-        );
+        // v0.4.1 (§24.4): commit subjects and file names are hidden too.
+        assert!(private["head"].get("subject").is_none(), "{private}");
+        assert!(private.get("files").is_none(), "{private}");
     }
 
     #[test]

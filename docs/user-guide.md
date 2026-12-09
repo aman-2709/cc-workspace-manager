@@ -512,9 +512,11 @@ Settings → This browser and the command palette ("Theme: Light") also offer Sy
 choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
 chosen get.
 
-**Privacy mode.** The **Privacy off/on** switch at the right of the page's heading hides paths, user names, remote URLs, session titles,
-prompts and resume commands. The server removes them before they reach the browser, so they are not just
-hidden on screen. Use it when you share your screen. The default for new browsers is in Settings.
+**Privacy mode.** The **Privacy off/on** switch at the right of the page's heading hides paths, user names, remote URLs, branch names,
+commit subjects, file names (the counts stay), session titles, prompts and resume commands, and search no longer
+matches branches. The server removes them before they reach the browser, so they are not just hidden on screen.
+**Project names stay visible**: rename a project's folder if its name itself is private. Use it when you share your
+screen. The default for new browsers is in Settings.
 
 **Hide a project.** **⋯ → Hide** (on its card or table row) hides it and stops tracking it. Nothing on disk
 changes. **Show hidden** brings hidden projects back into the list, marked *Hidden*, with **⋯ → Unhide**;

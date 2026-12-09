@@ -516,7 +516,14 @@ const GIT_SPECIAL_STATES = new Set(["not_git", "git_missing", "unsafe_repository
 
 // A project's Git state in two parts: the branch (null when there is none to name) and its status.
 // `compact`: the file counts as one "N changed" (the fallback when the counts per kind do not fit; round 3).
+// In privacy mode the server omits the branch and says so (`names_hidden`, v0.4.1): no stand-in ("no branch",
+// "detached HEAD", "?") is shown for it.
 function gitParts(git, compact = false) {
+  const parts = gitPartsNamed(git, compact);
+  return git && git.names_hidden ? { branch: null, status: parts.status } : parts;
+}
+
+function gitPartsNamed(git, compact) {
   if (!git) return { branch: null, status: "Git not checked yet" };
   switch (git.state) {
     case "not_git": return { branch: null, status: "Not a Git repository" };
@@ -3317,11 +3324,13 @@ function startApp() {
   let panelSeq = 0;
   panelOpen = () => panel !== null;
 
-  function fileList(title, files, count) {
+  // `files` is absent in privacy mode (v0.4.1, §24.4): the count stays, the names do not.
+  function fileList(title, files, count, namesHidden) {
     if (!count) return null;
+    const summary = h("summary", {}, h("span", { text: title }), h("span", { class: "n", text: String(count) }));
+    if (namesHidden) return h("details", { class: "files" }, summary, h("p", { class: "small muted", text: "File names are hidden in privacy mode." }));
     const shown = files || [];
-    return h("details", { class: "files" },
-      h("summary", {}, h("span", { text: title }), h("span", { class: "n", text: String(count) })),
+    return h("details", { class: "files" }, summary,
       h("ul", {}, ...shown.map((f) => h("li", { class: "path", text: f }))),
       count > shown.length ? h("p", { class: "small muted", text: `… and ${count - shown.length} more` }) : null);
   }
@@ -3443,17 +3452,18 @@ function startApp() {
     const gd = d.git_detail || {};
     const head = gd.head;
     const files = gd.files || {};
+    const hidden = Boolean(g && g.names_hidden);
     const track = g && g.upstream ? `${g.upstream} (local refs; ccwm never fetches)${typeof g.ahead === "number" ? ` · ${g.ahead} ahead, ${g.behind} behind` : ""}` : null;
     return psection("Git",
       h("dl", { class: "kv" },
         field("Status", h("span", { class: g && g.dirty ? "dirty" : "", text: gitSummary(g) })),
         gitUnavailableReason(g) ? field("Why", h("span", { class: "small", text: gitUnavailableReason(g) })) : null,
         track ? field("Tracking", h("span", { text: track })) : null,
-        head ? field("Latest commit", h("span", { text: `${head.short} ${head.subject || ""} (${head.author ? `${head.author}, ` : ""}${when(head.time)})` })) : null,
+        head ? field("Latest commit", h("span", { text: `${[head.short, head.subject].filter(Boolean).join(" ")} (${head.author ? `${head.author}, ` : ""}${when(head.time)})` })) : null,
         gd.remote_url ? field("Remote", h("span", { class: "path", text: gd.remote_url })) : null),
-      fileList("Staged", files.staged, g && g.staged),
-      fileList("Modified", files.modified, g && g.modified),
-      fileList("Untracked", files.untracked, g && g.untracked));
+      fileList("Staged", files.staged, g && g.staged, hidden),
+      fileList("Modified", files.modified, g && g.modified, hidden),
+      fileList("Untracked", files.untracked, g && g.untracked, hidden));
   }
 
   function projectSection(d) {

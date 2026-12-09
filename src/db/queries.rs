@@ -241,7 +241,7 @@ fn project_from_row(
 /// The activity range (`?5`..`?7`) applies to the last activity, like the status it filters by.
 const FILTER_SQL: &str = concat!(
     "(?1 IS NULL OR p.name LIKE ?1 ESCAPE '\\' OR (NOT ?9 AND p.canonical_path LIKE ?1 ESCAPE '\\')
-                           OR g.branch LIKE ?1 ESCAPE '\\')
+                           OR (NOT ?9 AND g.branch LIKE ?1 ESCAPE '\\'))
      AND (CASE ?2 WHEN 0 THEN p.missing_since IS NULL WHEN 2 THEN p.missing_since IS NOT NULL
           ELSE 1 END)
      AND (?3 OR i.canonical_path IS NULL)

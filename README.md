@@ -19,7 +19,7 @@ If you use Claude Code across many projects, it gets hard to remember where each
 - **Git status at a glance**: branch, ahead/behind, uncommitted changes, latest commit. Read with hardened Git commands that never contact a remote.
 - **Live session states**, read from Claude Code's own session registry (nothing to set up): **Needs approval**, **Needs your answer**, **Working**, **Waiting for input**. Projects with an open session come first. Claude Code hooks are an optional fallback.
 - **Resume where you left off**: the latest session's title (and its last prompt, read only when you ask), plus a `claude --resume` command to copy. ccwm never runs it.
-- **Privacy mode**, enforced by the server: it hides paths, user names, remote URLs, session titles, prompts and resume commands, for screen sharing.
+- **Privacy mode**, enforced by the server: it hides paths, user names, remote URLs, branch names, commit subjects, file names, session titles, prompts and resume commands, for screen sharing. Project names stay visible.
 - **Sandboxed and local**: read-only on your projects, loopback only, no telemetry. Landlock and a seccomp filter keep the daemon to what it needs.
 
 | Overview | Projects (cards) |
