@@ -39,6 +39,10 @@ Tested on the same environment as 0.4.0 (Linux x86_64, Ubuntu 24.04, systemd 255
 
 ### Security
 - SECURITY.md names GitHub's private vulnerability reporting as the way to report a problem.
+- **serde_json 1.0.157** (was 1.0.154), for RUSTSEC-2026-0649, -0650 and -0659 (a `RawValue` read from a map, a
+  stack overflow through a crafted `RawValue` key, a non-UTF-8 error message). ccwm parses untyped JSON only from
+  its own Unix socket and the signed-in settings request, both from your user after the peer check; Claude Code's
+  files and hook input are read into typed records. Not reproduced against ccwm.
 
 ### Upgrading and going back
 - **Migration 9** adds `registry_states` (when each open process's state began: process, state, times; no path or
