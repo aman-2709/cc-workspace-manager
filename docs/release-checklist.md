@@ -59,8 +59,10 @@ date and the result.
 
 ## 3. Tag and release (owner)
 
-- [ ] 👤 `git tag -s v<version> -m "ccwm <version>"` on the verified commit, then `git push origin v<version>`
-  (the workflow refuses a tag that does not match the version in `Cargo.toml`).
+- [ ] 👤 `git tag -a v<version> -m "ccwm <version>"` (annotated, as every tag so far; `-s` only with a signing key
+  set up) on the verified commit, then `git push origin refs/tags/v<version>` (the workflow refuses a tag that does
+  not match the version in `Cargo.toml`). Never name a work branch like the tag (`v0.4.1`): the push and
+  `git checkout`/`git show` become ambiguous.
 - [ ] The **Release** workflow builds the musl binary and `THIRD_PARTY_LICENSES`, packages
   `ccwm-<version>-x86_64-unknown-linux-musl.tar.gz` + `SHA256SUMS`, and creates a **draft** release
   (`environment: release`; add a required reviewer in the repository settings for a further gate).
