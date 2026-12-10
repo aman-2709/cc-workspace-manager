@@ -758,3 +758,98 @@ fn the_cross_check_compares_claude_agents_with_the_registry_and_prints_no_conten
     drop((a, b));
     assert_eq!(d.stop().0, Some(0));
 }
+
+/// Give `pid`'s file a `startedAt` `started_secs_ago` and the modification time `mtime` (seconds
+/// after the epoch), as a file Claude Code wrote that long ago would have.
+fn age(reg: &Registry, pid: u32, started_secs_ago: i64, mtime: i64) {
+    let path = reg.dir.join(format!("{pid}.json"));
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["startedAt"] = (jiff::Timestamp::now().as_millisecond() - started_secs_ago * 1000).into();
+    let tmp = reg.dir.join(format!("{pid}.json.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    std::fs::rename(&tmp, &path).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(u64::try_from(mtime).unwrap()))
+        .unwrap();
+}
+
+/// v0.4.1 (REQUIREMENTS.md §24.1): a state's start is its registry file's modification time, and
+/// a restart keeps it while the state and the file are unchanged. A file rewritten while ccwm is
+/// down makes it a lower bound.
+#[test]
+fn a_waiting_session_keeps_its_start_across_a_daemon_restart() {
+    const DAY: i64 = 86_400;
+    let t = common::tempdir();
+    let (env, reg, d, token) = start(&t, true);
+    let alpha = env.home.join("dev/alpha");
+    let claude = StepClaude::start(&env, "c1", &[]);
+    let now = jiff::Timestamp::now().as_second();
+    let began = now - 6 * DAY;
+    reg.write(&File {
+        waiting_for: Some("input needed"),
+        ..file(claude.pid(), SID, &alpha, "waiting")
+    });
+    age(&reg, claude.pid(), 7 * DAY, began);
+    wait_live(
+        &d,
+        &token,
+        "alpha",
+        Some(("needs_input", "reported")),
+        Duration::from_secs(8),
+    );
+    let v = live(&d, &token, "alpha");
+    assert_eq!(v["needs_input_since"], began, "the file's time: {v}");
+    assert!(
+        v.get("since_at_least").is_none(),
+        "seen while running: exact: {v}"
+    );
+
+    assert_eq!(d.stop().0, Some(0));
+    let d = Daemon::start(&env, &[]);
+    let token = d.login(&env);
+    let v = live(&d, &token, "alpha");
+    assert_eq!(
+        (&v["state"], &v["needs_input_since"]),
+        (&Value::from("needs_input"), &Value::from(began)),
+        "kept across the restart: {v}"
+    );
+    assert!(v.get("since_at_least").is_none(), "{v}");
+
+    // Rewritten while ccwm is down: the newer time, and only "at least".
+    assert_eq!(d.stop().0, Some(0));
+    let rewritten = now - DAY;
+    age(&reg, claude.pid(), 7 * DAY, rewritten);
+    // From here ccwm only reads: Claude Code's config folder (the registry file whose time it
+    // reads, the session files) and the project stay byte for byte as they were.
+    let untouched = || {
+        let mut s = common::snapshot(&env.claude_dir);
+        s.extend(common::snapshot(&alpha));
+        s
+    };
+    let before = untouched();
+    let d = Daemon::start(&env, &[]);
+    let token = d.login(&env);
+    let v = live(&d, &token, "alpha");
+    assert_eq!(v["needs_input_since"], rewritten, "{v}");
+    assert_eq!(v["since_at_least"], true, "{v}");
+    assert_eq!(d.stop().0, Some(0));
+    // Another restart with nothing changed: still only a lower bound (never promoted to exact).
+    let d = Daemon::start(&env, &[]);
+    let token = d.login(&env);
+    let v = live(&d, &token, "alpha");
+    assert_eq!(
+        (&v["needs_input_since"], &v["since_at_least"]),
+        (&Value::from(rewritten), &Value::from(true)),
+        "{v}"
+    );
+    assert_eq!(d.stop().0, Some(0));
+    assert_eq!(
+        untouched(),
+        before,
+        "ccwm changed nothing outside its own folders"
+    );
+    drop(claude);
+}

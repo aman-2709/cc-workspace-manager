@@ -276,8 +276,17 @@ enum Cmd {
     PutOpenSession {
         open: crate::presence::store::Open,
     },
-    /// Delete open processes (closed, gone, or not restorable at start). Best effort.
+    /// Delete open processes (closed, gone, or not restorable at start), with their stored
+    /// registry starts. Best effort.
     DeleteOpenSessions {
+        ids: Vec<crate::presence::proc::Identity>,
+    },
+    /// Insert or replace a registry state's start (§24.1). Best effort.
+    PutRegistryStart {
+        start: crate::presence::store::StoredStart,
+    },
+    /// Delete stored registry starts only (the process may still run). Best effort.
+    DeleteRegistryStarts {
         ids: Vec<crate::presence::proc::Identity>,
     },
     Flush {
@@ -545,20 +554,46 @@ impl Writer {
     /// queue is full; the process then returns with its next hook event, or from the registry,
     /// after a restart).
     pub fn put_open_session(&self, open: &crate::presence::store::Open) {
-        self.send_best_effort(Cmd::PutOpenSession { open: open.clone() });
+        self.send_best_effort(
+            Cmd::PutOpenSession { open: open.clone() },
+            "an open session of the activity indicator",
+        );
     }
 
     /// Delete persisted open processes (best effort, like [`Self::put_open_session`]; a row left
     /// behind is dropped at the next start, when its process is gone).
     pub fn delete_open_sessions(&self, ids: Vec<crate::presence::proc::Identity>) {
         if !ids.is_empty() {
-            self.send_best_effort(Cmd::DeleteOpenSessions { ids });
+            self.send_best_effort(
+                Cmd::DeleteOpenSessions { ids },
+                "the closing of an open session",
+            );
         }
     }
 
-    fn send_best_effort(&self, cmd: Cmd) {
+    /// Store a registry state's start (best effort, like [`Self::put_open_session`]).
+    pub fn put_registry_start(&self, start: crate::presence::store::StoredStart) {
+        self.send_best_effort(
+            Cmd::PutRegistryStart { start },
+            "when a registry state began",
+        );
+    }
+
+    /// Delete stored registry starts (best effort; a row left behind is dropped at the next
+    /// start, when no process takes it).
+    pub fn delete_registry_starts(&self, ids: Vec<crate::presence::proc::Identity>) {
+        if !ids.is_empty() {
+            self.send_best_effort(
+                Cmd::DeleteRegistryStarts { ids },
+                "the removal of a registry state's start",
+            );
+        }
+    }
+
+    /// Queue `cmd` without waiting; when the queue is full it is dropped and `what` is named.
+    fn send_best_effort(&self, cmd: Cmd, what: &str) {
         if self.tx.try_send(cmd).is_err() {
-            tracing::warn!("the database queue is full: an open session of the activity indicator was not saved");
+            tracing::warn!("the database queue is full: {what} was not saved");
         }
     }
 
@@ -755,8 +790,33 @@ fn fail(cmd: Cmd, err: &Error) {
         Cmd::TouchSession { .. }
         | Cmd::CachePrompt { .. }
         | Cmd::PutOpenSession { .. }
-        | Cmd::DeleteOpenSessions { .. } => {}
+        | Cmd::DeleteOpenSessions { .. }
+        | Cmd::PutRegistryStart { .. }
+        | Cmd::DeleteRegistryStarts { .. } => {}
     }
+}
+
+/// Delete the rows of `table` (`open_sessions` or `registry_states`, both keyed by process) of
+/// the processes `ids`.
+fn delete_by_process(
+    c: &Connection,
+    table: &'static str,
+    ids: &[crate::presence::proc::Identity],
+) -> Result<()> {
+    let mut st = c
+        .prepare_cached(&format!(
+            "DELETE FROM {table} WHERE pid = ?1 AND pid_start = ?2 AND boot_id = ?3"
+        ))
+        .map_err(|e| db_err("prepare delete by process", &e))?;
+    for id in ids {
+        st.execute(params![
+            id.pid,
+            i64::try_from(id.start).unwrap_or(i64::MAX),
+            id.boot_id
+        ])
+        .map_err(|e| db_err("delete by process", &e))?;
+    }
+    Ok(())
 }
 
 /// Execute one command in a savepoint. The returned closure sends the reply once the outer
@@ -883,6 +943,8 @@ fn execute(tx: &rusqlite::Transaction<'_>, cmd: Cmd, store_prompts: &AtomicBool)
             let affected = clear_session_index(c)?;
             c.execute("DELETE FROM open_sessions", [])
                 .map_err(|e| db_err("clear open sessions", &e))?;
+            c.execute("DELETE FROM registry_states", [])
+                .map_err(|e| db_err("clear registry starts", &e))?;
             Ok(affected)
         }),
         Cmd::PutOpenSession { open } => {
@@ -909,22 +971,41 @@ fn execute(tx: &rusqlite::Transaction<'_>, cmd: Cmd, store_prompts: &AtomicBool)
         }
         Cmd::DeleteOpenSessions { ids } => {
             let _ = savepoint(tx, |c| {
-                let mut st = c
-                    .prepare_cached(
-                        "DELETE FROM open_sessions WHERE pid = ?1 AND pid_start = ?2 AND boot_id = ?3",
-                    )
-                    .map_err(|e| db_err("prepare delete open session", &e))?;
-                for id in &ids {
-                    st.execute(params![
-                        id.pid,
-                        i64::try_from(id.start).unwrap_or(i64::MAX),
-                        id.boot_id
-                    ])
-                    .map_err(|e| db_err("delete open session", &e))?;
-                }
-                Ok(())
+                delete_by_process(c, "open_sessions", &ids)?;
+                delete_by_process(c, "registry_states", &ids)
             })
             .inspect_err(|e| tracing::warn!(error = %e, "a closed session of the activity indicator was not deleted"));
+            Box::new(|_| {})
+        }
+        Cmd::PutRegistryStart { start } => {
+            let _ = savepoint(tx, |c| {
+                c.execute(
+                    "INSERT INTO registry_states (pid, pid_start, boot_id, state, since, since_at_least, file_mtime_ns)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(pid, pid_start, boot_id) DO UPDATE SET
+                       state = excluded.state, since = excluded.since,
+                       since_at_least = excluded.since_at_least,
+                       file_mtime_ns = excluded.file_mtime_ns",
+                    params![
+                        start.identity.pid,
+                        i64::try_from(start.identity.start).unwrap_or(i64::MAX),
+                        start.identity.boot_id,
+                        start.state.as_str(),
+                        start.since,
+                        start.since_at_least,
+                        start.file_mtime_ns
+                    ],
+                )
+                .map(|_| ())
+                .map_err(|e| db_err("save registry start", &e))
+            })
+            .inspect_err(|e| tracing::warn!(error = %e, "a registry state's start was not saved"));
+            Box::new(|_| {})
+        }
+        Cmd::DeleteRegistryStarts { ids } => {
+            let _ = savepoint(tx, |c| delete_by_process(c, "registry_states", &ids)).inspect_err(
+                |e| tracing::warn!(error = %e, "a registry state's start was not deleted"),
+            );
             Box::new(|_| {})
         }
         Cmd::CachePrompt { session_id, prompt } => {

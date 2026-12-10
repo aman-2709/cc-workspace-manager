@@ -601,6 +601,39 @@ test("an inferred last change is said in plain words, with a tooltip saying it w
   assert.strictEqual(changeTime(null, now), null);
 });
 
+test("git line in privacy mode shows the status only (v0.4.1, §24.4)", () => {
+  // The server omits the branch and marks the view: no "no branch", "detached HEAD" or "?" stands in for it.
+  const hidden = { state: "ok", names_hidden: true, staged: 0, modified: 2, untracked: 0 };
+  assert.deepStrictEqual(gitParts(hidden), { branch: null, status: "2 modified" });
+  assert.strictEqual(gitLine(hidden), "2 modified");
+  assert.strictEqual(gitSummary(hidden), "2 modified");
+  assert.strictEqual(gitLine({ ...hidden, modified: 0 }), "clean");
+  assert.strictEqual(gitLine({ ...hidden, detached: true, modified: 0 }), "clean");
+  assert.strictEqual(gitLine({ state: "status_disabled_old_git", names_hidden: true }), "status unavailable");
+  assert.strictEqual(gitLine({ state: "partial_clone", names_hidden: true }), "Git status unavailable (partial clone)");
+  // Final review, important 2: the table cell's tooltip names no branch, and never "null".
+  const { gitCell: cell } = require("../../web/app.js");
+  const tip = cell({ ...hidden, ahead: 1, commit: { time: 1 } }, true).tip;
+  assert.doesNotMatch(tip, /null|undefined/, tip);
+  assert.match(tip, /^2 modified/, tip);
+  assert.doesNotMatch(cell({ state: "status_disabled_old_git", names_hidden: true }, true).tip, /null|undefined/);
+});
+
+test("privacy mode's words match what it hides (v0.4.1 review minors)", () => {
+  const { searchPlaceholder, PRIVACY_TIP, trackingText } = require("../../web/app.js");
+  assert.strictEqual(searchPlaceholder(true), "Search name", "§24.4: no branch search in privacy mode");
+  assert.strictEqual(searchPlaceholder(false), "Search name, path or branch");
+  for (const word of ["paths", "user names", "remote URLs", "branch names", "commit subjects", "file names", "session titles", "prompts", "resume commands"]) {
+    assert.ok(PRIVACY_TIP.includes(word), `${word} in "${PRIVACY_TIP}"`);
+  }
+  // The panel's tracking line: the counts stay when the upstream's name is hidden.
+  assert.strictEqual(trackingText({ upstream: "origin/main", ahead: 2, behind: 1 }), "origin/main (local refs; ccwm never fetches) · 2 ahead, 1 behind");
+  assert.strictEqual(trackingText({ names_hidden: true, ahead: 2, behind: 1 }), "2 ahead, 1 behind (local refs; ccwm never fetches)");
+  assert.strictEqual(trackingText({ names_hidden: true }), null, "nothing tracked: no line");
+  assert.strictEqual(trackingText({ upstream: "origin/main" }), "origin/main (local refs; ccwm never fetches)");
+  assert.strictEqual(trackingText(null), null);
+});
+
 test("Git in two parts: branch · status on cards, branch: status elsewhere (unchanged)", () => {
   const clean = { state: "ok", branch: "main", staged: 0, modified: 0, untracked: 0 };
   assert.deepStrictEqual(gitParts(clean), { branch: "main", status: "clean" });
@@ -1010,11 +1043,11 @@ const {
 } = require("../../web/app.js");
 
 test("routes carry the page and at most the live filter; a sign-in fragment is never a route", () => {
-  assert.deepStrictEqual(parseRoute("#/overview"), { page: "overview", live: "" });
-  assert.deepStrictEqual(parseRoute("#/projects"), { page: "projects", live: "" });
-  assert.deepStrictEqual(parseRoute("#/settings"), { page: "settings", live: "" });
+  assert.deepStrictEqual(parseRoute("#/overview"), { page: "overview", live: "", filter: "" });
+  assert.deepStrictEqual(parseRoute("#/projects"), { page: "projects", live: "", filter: "" });
+  assert.deepStrictEqual(parseRoute("#/settings"), { page: "settings", live: "", filter: "" });
   for (const live of ["waiting", "working", "open"]) {
-    assert.deepStrictEqual(parseRoute(`#/projects?live=${live}`), { page: "projects", live });
+    assert.deepStrictEqual(parseRoute(`#/projects?live=${live}`), { page: "projects", live, filter: "" });
     assert.strictEqual(routeHash(parseRoute(`#/projects?live=${live}`)), `#/projects?live=${live}`, "round trip");
   }
   for (const bad of [`#bt=${TOKEN}`, "#bt=", "", null, undefined, "#", "#/", "#/nope", "#projects", "/projects",
@@ -1024,7 +1057,71 @@ test("routes carry the page and at most the live filter; a sign-in fragment is n
   }
   assert.strictEqual(routeHash({ page: "projects", live: "" }), "#/projects");
   assert.strictEqual(routeHash({ page: "settings", live: "waiting" }), "#/settings", "the live filter belongs to Projects only");
-  assert.deepStrictEqual(DEFAULT_ROUTE, { page: "overview", live: "" });
+  assert.deepStrictEqual(DEFAULT_ROUTE, { page: "overview", live: "", filter: "" });
+});
+
+test("Esc leaves editable fields alone (v0.4.1, §24.6)", () => {
+  const { escClosesPanel } = require("../../web/app.js");
+  const el = (tagName, extra = {}) => ({ tagName, ...extra });
+  for (const type of ["text", "search", "number", "email", "url", "password", ""]) {
+    assert.strictEqual(escClosesPanel(el("INPUT", { type })), false, `input ${type}`);
+  }
+  assert.strictEqual(escClosesPanel(el("TEXTAREA")), false);
+  assert.strictEqual(escClosesPanel(el("SELECT")), false);
+  assert.strictEqual(escClosesPanel(el("DIV", { isContentEditable: true })), false);
+  for (const type of ["checkbox", "radio", "button", "range"]) {
+    assert.strictEqual(escClosesPanel(el("INPUT", { type })), true, `input ${type}`);
+  }
+  assert.strictEqual(escClosesPanel(el("BUTTON")), true);
+  assert.strictEqual(escClosesPanel(el("TR")), true);
+  assert.strictEqual(escClosesPanel(null), true);
+});
+
+test("parseRoute accepts the filter routes and refuses unknown values or two parameters (v0.4.1, §24.2)", () => {
+  for (const filter of ["uncommitted", "missing"]) {
+    assert.deepStrictEqual(parseRoute(`#/projects?filter=${filter}`), { page: "projects", live: "", filter });
+    assert.strictEqual(routeHash(parseRoute(`#/projects?filter=${filter}`)), `#/projects?filter=${filter}`);
+  }
+  for (const bad of ["#/projects?filter=foo", "#/projects?filter=", "#/projects?filter=uncommitted&live=waiting",
+    "#/projects?live=waiting&filter=missing", "#/overview?filter=uncommitted", "#/settings?filter=missing",
+    "#/projects?filter=uncommitted&q=x", "#/projects?other=uncommitted"]) {
+    assert.strictEqual(parseRoute(bad), null, bad);
+  }
+  assert.strictEqual(routeHash({ page: "overview", live: "", filter: "missing" }), "#/overview", "filters belong to Projects only");
+});
+
+test("routeHash round-trips every sidebar item (v0.4.1, §24.2)", () => {
+  const { routeOf, stateForRoute } = require("../../web/app.js");
+  const want = { projects: "#/projects", waiting: "#/projects?live=waiting", open: "#/projects?live=open",
+    uncommitted: "#/projects?filter=uncommitted", missing: "#/projects?filter=missing" };
+  for (const [item, hash] of Object.entries(want)) {
+    const st = withSideFilter(DEFAULT_QUERY, item);
+    assert.strictEqual(routeHash(routeOf(st)), hash, item);
+    const back = stateForRoute(DEFAULT_QUERY, parseRoute(hash), true);
+    assert.strictEqual(currentNav("projects", back), item, `${hash} shows ${item}`);
+  }
+  // A list is named by its live filter, else by an item's filter it holds — also with a search or another filter on
+  // top, so a reload keeps the item (second review, finding 3) — else plain Projects.
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, live: "working" })), "#/projects?live=working");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, dirty: true, sessions: true })), "#/projects?filter=uncommitted");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, dirty: true, q: "a" })), "#/projects?filter=uncommitted");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, activity: "missing", q: "a" })), "#/projects?filter=missing");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, live: "waiting", dirty: true })), "#/projects?live=waiting", "live first");
+  assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, sessions: true, q: "a", activity: "today" })), "#/projects");
+});
+
+test("arriving at Projects clears the visit's filters but keeps sort and view (v0.4.1, §24.2)", () => {
+  const { stateForRoute, withoutVisit } = require("../../web/app.js");
+  const busy = { ...DEFAULT_QUERY, q: "api", activity: "today", dirty: true, sessions: true, ignored: true, live: "working",
+    sort: "name", order: "asc", view: "cards", page: 3 };
+  const fresh = stateForRoute(busy, parseRoute("#/projects"), true);
+  assert.deepStrictEqual(fresh, { ...DEFAULT_QUERY, sort: "name", order: "asc", view: "cards", page: 0 }, "every filter of the visit gone");
+  assert.deepStrictEqual(withoutVisit(busy), fresh, "leaving Projects ends the visit the same way");
+  assert.strictEqual(currentNav("projects", stateForRoute(busy, parseRoute("#/projects?filter=uncommitted"), true)), "uncommitted");
+  // Moving between Projects addresses (Back, Forward) applies the item's filter and keeps the rest, like the sidebar.
+  const moved = stateForRoute(busy, parseRoute("#/projects"), false);
+  assert.deepStrictEqual(moved, withSideFilter(busy, "projects"));
+  assert.strictEqual(stateForRoute(busy, parseRoute("#/projects?live=working"), false).live, "working");
 });
 
 test("a sidebar item shows its filter alone; Projects drops the sidebar's filters and keeps the rest", () => {
@@ -1362,7 +1459,7 @@ test("started HH:MM, with the date when it is not today; never a pid", () => {
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   const panel = js.slice(js.indexOf("// ---- the details panel"), js.indexOf("// ---- settings page"));
   assert.doesNotMatch(panel, /\.pid\b/, "§21.10: no pid in the panel (B3 undecided)");
-  assert.match(panel, /sessions\?limit=10\$\{privacySuffix/, "opened without prompts (B1)");
+  assert.match(panel, /sessions\?limit=10&open=1\$\{privacySuffix/, "opened without prompts (B1), with every open session (v0.4.1)");
   assert.match(panel, /sessions\?limit=1&prompts=1\$\{privacySuffix/, "Show last prompt: one session, with prompts");
   assert.match(panel, /h\("p", \{ class: "note warn", text: SECOND_COPY \}\)/, "the second-copy note (one wording, B2)");
 });
@@ -1423,7 +1520,7 @@ test("chips carry only the timed part (one live-time convention: the label's own
   assert.strictEqual(chipText({ state: "unknown" }, T), null);
   assert.strictEqual(elapsedText(T - 59, T), null);
   assert.strictEqual(elapsedText(T - 600, T), "10 min");
-  assert.deepStrictEqual(route8, { page: "overview", live: "" }, "the page opens on the Overview");
+  assert.deepStrictEqual(route8, { page: "overview", live: "", filter: "" }, "the page opens on the Overview");
 });
 
 test("an action button keeps its children (the table's copy icon, the Overview's chips)", () => {
@@ -1511,6 +1608,52 @@ test("one timestamp format app-wide, never seconds (stop 4 review)", () => {
   assert.strictEqual(calls.length, 2, `only clockHM and dateText format: ${calls}`);
 });
 
+test("long waits read in days (v0.4.1, §24.7)", () => {
+  const { timedLabel: tl, elapsedText: et, durationText: dt } = require("../../web/app.js");
+  const T = 1_800_000_000;
+  assert.strictEqual(tl("needs_input", T - Math.floor(6.7 * 86400), T), "Needs your answer · 6 days");
+  assert.strictEqual(tl("needs_input", T - 47 * 3600, T), "Needs your answer · 47 h", "hours below 48");
+  assert.strictEqual(tl("needs_input", T - 48 * 3600, T), "Needs your answer · 2 days");
+  assert.strictEqual(et(T - 3 * 86400, T), "3 days");
+  assert.strictEqual(et(T - 59, T), null, "nothing below a minute");
+  // One formatter: the panel keeps its minutes below 48 hours, the labels whole hours.
+  assert.strictEqual(dt(3660), "1 h 1 min");
+  assert.strictEqual(dt(3660, false), "1 h");
+  assert.strictEqual(dt(3 * 86400, false), dt(3 * 86400));
+});
+
+test("since shows a date when the wait began on another day (v0.4.1, §24.7)", () => {
+  const { sinceClock, sinceText: st, clockHM: c, liveDescriptor: ld } = require("../../web/app.js");
+  const noon = new Date(2026, 11, 3, 12, 0, 0).getTime() / 1000; // local noon
+  const day = (t) => new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+  assert.strictEqual(sinceClock(noon - 3600, noon), c(noon - 3600), "today: the time alone");
+  const two = noon - 2 * 86400;
+  assert.strictEqual(sinceClock(two, noon), `${day(two)}, ${c(two)}`, "another day: its date");
+  assert.doesNotMatch(sinceClock(two, noon), /2026/, "this year: no year");
+  const lastYear = new Date(2025, 11, 3, 12, 0, 0).getTime() / 1000;
+  assert.match(sinceClock(lastYear, noon), /2025/, "another year: with it");
+  const waiting = { state: "needs_input", sessions: 1, needs_input: 1, needs_input_since: two, since: two };
+  assert.strictEqual(st(waiting, noon), `since ${day(two)}, ${c(two)}`);
+  assert.match(ld(waiting, noon).title, new RegExp(`since ${day(two)}, `), "the tooltip too");
+});
+
+test("a lower bound says at least (v0.4.1, §24.1)", () => {
+  const { sinceText: st, sinceClock, liveDescriptor: ld, timedLabel: tl } = require("../../web/app.js");
+  const noon = new Date(2026, 11, 3, 12, 0, 0).getTime() / 1000;
+  const two = noon - 2 * 86400;
+  const live = { state: "needs_input", sessions: 1, needs_input: 1, needs_input_since: two, since: two, since_at_least: true };
+  assert.strictEqual(st(live, noon), `since at least ${sinceClock(two, noon)}`);
+  assert.match(ld(live, noon).title, /since at least /, "the tooltip too");
+  assert.strictEqual(ld(live, noon).label, tl("needs_input", two, noon), "the label keeps a plain duration");
+  const exact = { ...live, since_at_least: undefined };
+  assert.strictEqual(st(exact, noon), `since ${sinceClock(two, noon)}`);
+  assert.doesNotMatch(ld(exact, noon).title, /at least/);
+  // One session's state in the panel carries it too.
+  const { sessionLive: sl } = require("../../web/app.js");
+  const one = sl({ state: "needs_input", since: two, provenance: "reported", since_at_least: true });
+  assert.match(ld(one, noon).title, /since at least /);
+});
+
 test("Waiting for me lists every project with a session that waits, by that session (2026-12-04)", () => {
   const { attentionState, attentionLabel, sinceText: since, overviewSections: sections, clockHM: c } = require("../../web/app.js");
   const T = 1_700_000_000;
@@ -1518,13 +1661,13 @@ test("Waiting for me lists every project with a session that waits, by that sess
   const mixed = { state: "working", sessions: 2, working: 1, waiting: 1, since: null, provenance: "reported" };
   assert.strictEqual(attentionState(mixed), "waiting");
   assert.strictEqual(attentionLabel(mixed, T), "Waiting for input · 1 of 2 open");
-  assert.strictEqual(since(mixed), null, "several sessions: the server sends no waiting time");
+  assert.strictEqual(since(mixed, T), null, "several sessions: the server sends no waiting time");
   const appr = { state: "needs_approval", sessions: 3, needs_approval: 1, waiting: 1, working: 1, needs_approval_since: T - 240 };
   assert.strictEqual(attentionLabel(appr, T), "Needs approval · 4 min · 1 of 3 open");
-  assert.strictEqual(since(appr), `since ${c(T - 240)}`);
+  assert.strictEqual(since(appr, T), `since ${c(T - 240)}`);
   assert.strictEqual(attentionLabel({ state: "waiting", sessions: 2, waiting: 2 }, T), "Waiting for input · 2 open", "all of them");
   assert.strictEqual(attentionLabel({ state: "waiting", sessions: 1, waiting: 1, since: T - 60 }, T), "Waiting for input");
-  assert.strictEqual(since({ state: "waiting", sessions: 1, waiting: 1, since: T - 60 }), `since ${c(T - 60)}`, "restored");
+  assert.strictEqual(since({ state: "waiting", sessions: 1, waiting: 1, since: T - 60 }, T), `since ${c(T - 60)}`, "restored");
   assert.strictEqual(attentionState({ state: "working", sessions: 1, working: 1 }), null);
   // The Overview counts what the sidebar counts (projects with a waiting session), each project once.
   const P = (id, live) => ({ id, name: id, activity: {}, sessions: { count: 0 }, live });
@@ -1595,7 +1738,7 @@ test("Waiting rows: state, time and actions side by side (a subgrid); the title 
   const js = fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8");
   assert.match(js, /const title = waitingTitle\(p, focus\);/);
   assert.match(js, /h\("span", \{ class: "attn-state" \}, liveEl\(p\.live, focus\),\n\s*what \? h\("span", \{ class: "what faint"/, "the time under the state");
-  assert.match(js, /const what = \[sinceText\(p\.live\), otherStates\(p\.live, focus\)\]\.filter\(Boolean\)\.join\(" · "\);/, "round 4: and the other states after it");
+  assert.match(js, /const what = \[sinceText\(p\.live, now\(\)\), otherStates\(p\.live, focus\)\]\.filter\(Boolean\)\.join\(" · "\);/, "round 4: and the other states after it");
 });
 
 test("the activity segment: nothing pressed under a sidebar item's filter; All then shows every project", () => {

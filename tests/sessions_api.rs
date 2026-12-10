@@ -496,10 +496,10 @@ async fn privacy_mode_removes_paths_names_urls_titles_prompts_and_commands_from_
     for c in canaries.iter().filter(|c| !c.starts_with('~')) {
         assert!(full.contains(c), "{c} missing without privacy mode");
     }
-    // The name is kept (anonymization is §18), the commit subject too.
+    // The name is kept (anonymization is §18); the commit subject is not (v0.4.1, §24.4).
     let v = private_get(format!("/api/v1/projects/{id}?privacy=1")).await;
     assert_eq!(v["name"], "CANARYNAME-proj");
-    assert_eq!(v["git_detail"]["head"]["subject"], "Subject stays");
+    assert!(v["git_detail"]["head"].get("subject").is_none(), "{v}");
     assert!(v.get("path").is_none() && v.get("display_path").is_none());
     // Search does not match hidden fields (the path) in privacy mode.
     let (_, hit) = json(e.get("/api/v1/projects?q=home", Some(&token)).await).await;
@@ -540,6 +540,164 @@ async fn privacy_mode_removes_paths_names_urls_titles_prompts_and_commands_from_
     // path and the session title), so the check above can fail.
     for c in ["/home/u/CANARYNAME-proj", "CANARY TITLE"] {
         assert!(full_live.contains(c), "{c} missing from the live updates");
+    }
+}
+
+/// v0.4.1 (REQUIREMENTS.md §24.4): privacy mode hides repository names too — the branch and the
+/// upstream, commit subjects, the latest modified file, the details panel's file lists and each
+/// session's recorded branch — in every payload, while the counts stay; search stops matching
+/// branches. Each canary is present without privacy mode, so the check can fail.
+#[tokio::test]
+async fn privacy_mode_hides_branches_subjects_and_file_names() {
+    use cc_workspace_manager::db::writer::{Activity, ActivityKind};
+    use cc_workspace_manager::git::parse::Files;
+    use cc_workspace_manager::git::WorkTree;
+    let e = env().await;
+    let token = e.login().await;
+    e.seed(&["plain-proj"]).await;
+    let id = project_id(&e, &token, "plain-proj").await;
+    let mut info = Info::only(State::Ok);
+    info.branch = Some("CANARY_SYNTHETIC_BRANCH".into());
+    info.upstream = Some("origin/CANARY_SYNTHETIC_UPSTREAM".into());
+    info.worktree = Some(WorkTree {
+        staged: 1,
+        modified: 1,
+        untracked: 1,
+        files: Files {
+            staged: vec!["CANARY_SYNTHETIC_STAGED.txt".into()],
+            modified: vec!["CANARY_SYNTHETIC_MODIFIED.txt".into()],
+            untracked: vec!["CANARY_SYNTHETIC_UNTRACKED.txt".into()],
+        },
+    });
+    info.head = Some(Commit {
+        hash: "b".repeat(40),
+        subject: "CANARY_SYNTHETIC_SUBJECT".into(),
+        author: "Synthetic Author".into(),
+        time: START,
+    });
+    e.writer.store_git(&id, info, START).await.unwrap();
+    e.writer
+        .record_activity(
+            &id,
+            Activity {
+                at: START,
+                kind: ActivityKind::Observed,
+                path: Some("CANARY_SYNTHETIC_FILE.txt".into()),
+            },
+            vec![],
+            3,
+        )
+        .await
+        .unwrap();
+    let t = common::tempdir();
+    let file = t.path().join(format!("{S1}.jsonl"));
+    std::fs::write(&file, prompt(S1, "2026-01-01T10:00:00.000Z", "p") + "\n").unwrap();
+    e.writer
+        .store_sessions(vec![SessionStore {
+            id: S1.into(),
+            file_path: file.to_string_lossy().into_owned(),
+            project_id: Some(id.clone()),
+            unassigned: None,
+            aggregate: Aggregate {
+                first_cwd: Some(t.path().to_string_lossy().into_owned()),
+                started_at: Some(START - 600),
+                last_activity_at: Some(START - 60),
+                git_branch: Some("CANARY_SYNTHETIC_SESSION_BRANCH".into()),
+                ..Aggregate::default()
+            },
+            checkpoint: Checkpoint::default(),
+        }])
+        .await
+        .unwrap();
+    let canaries = [
+        "CANARY_SYNTHETIC_BRANCH",
+        "CANARY_SYNTHETIC_UPSTREAM",
+        "CANARY_SYNTHETIC_SUBJECT",
+        "CANARY_SYNTHETIC_FILE",
+        "CANARY_SYNTHETIC_STAGED",
+        "CANARY_SYNTHETIC_MODIFIED",
+        "CANARY_SYNTHETIC_UNTRACKED",
+        "CANARY_SYNTHETIC_SESSION_BRANCH",
+    ];
+    let get = |path: String| {
+        let e = &e;
+        let token = token.clone();
+        async move {
+            let (s, v) = json(e.get(&path, Some(&token)).await).await;
+            assert_eq!(s, 200, "{path}: {v}");
+            v
+        }
+    };
+    let paths = |suffix: &str| {
+        [
+            format!("/api/v1/projects{}", suffix.replacen('&', "?", 1)),
+            format!("/api/v1/projects/{id}{}", suffix.replacen('&', "?", 1)),
+            format!("/api/v1/projects/{id}/sessions?limit=5{suffix}"),
+        ]
+    };
+    let mut full = String::new();
+    for path in paths("") {
+        full.push_str(&get(path).await.to_string());
+    }
+    for c in canaries {
+        assert!(full.contains(c), "{c} missing without privacy mode: {full}");
+    }
+    for path in paths("&privacy=1") {
+        let v = get(path.clone()).await;
+        let text = v.to_string();
+        for c in canaries {
+            assert!(!text.contains(c), "{path} leaks {c}: {text}");
+        }
+    }
+    // The counts stay, and the view says the names are hidden (the UI then shows no stand-in).
+    let v = get(format!("/api/v1/projects/{id}?privacy=1")).await;
+    assert_eq!(v["git"]["names_hidden"], true, "{v}");
+    let open = get(format!("/api/v1/projects/{id}")).await;
+    assert!(open["git"].get("names_hidden").is_none(), "{open}");
+    assert_eq!(
+        (
+            &v["git"]["staged"],
+            &v["git"]["modified"],
+            &v["git"]["untracked"]
+        ),
+        (&1.into(), &1.into(), &1.into()),
+        "{v}"
+    );
+    // Search matches a branch only without privacy mode.
+    let (_, hit) = json(
+        e.get("/api/v1/projects?q=CANARY_SYNTHETIC_BRANCH", Some(&token))
+            .await,
+    )
+    .await;
+    let (_, miss) = json(
+        e.get(
+            "/api/v1/projects?q=CANARY_SYNTHETIC_BRANCH&privacy=1",
+            Some(&token),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        (hit["total"].as_u64(), miss["total"].as_u64()),
+        (Some(1), Some(0))
+    );
+
+    // Live updates carry the same redaction.
+    let mut rx = e.service.hub.subscribe();
+    let mut batch = cc_workspace_manager::events::Batch::default();
+    batch.add(cc_workspace_manager::events::Change::Project(id.clone()));
+    e.service.publish(batch).await.unwrap();
+    let (mut private_live, mut full_live) = (String::new(), String::new());
+    while let Ok(msg) = rx.try_recv() {
+        private_live.push_str(msg.for_client(true));
+        full_live.push_str(msg.for_client(false));
+    }
+    assert!(full_live.contains("CANARY_SYNTHETIC_BRANCH"), "{full_live}");
+    for c in canaries {
+        assert!(
+            !private_live.contains(c),
+            "a live update leaks {c}: {private_live}"
+        );
     }
 }
 

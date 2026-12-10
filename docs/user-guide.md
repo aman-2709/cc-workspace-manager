@@ -391,13 +391,16 @@ on ("Privacy on", in yellow) or off, then the **Dark** switch (on: dark, off: li
 desktop, choose System in Settings → This browser (or "Theme: System" in the command palette); the switch then shows
 the desktop's theme, and flipping it chooses Dark or Light again. Sign out is also in Settings. Settings sits at the
 foot of the sidebar, above the status card. To fold
-the sidebar to a rail of icons, use the button beside its name. Each page has its own
-address (`#/projects`, `#/projects?live=waiting`, `#/settings`), so Back and Forward and a reload keep it.
+the sidebar to a rail of icons, use the button beside its name. Each page and sidebar item has its own
+address (`#/projects`, `#/projects?live=waiting`, `#/projects?filter=uncommitted`, `#/projects?filter=missing`,
+`#/settings`), so Back and Forward and a reload keep it. Search, the activity buttons and the **Filters** menu last
+for one visit to Projects: leaving it, or opening a Projects address from another page, starts with them cleared
+(sort and view stay).
 
 **The Overview.** The dashboard opens here: what needs you, then where you left off. **Waiting for me** lists the
 projects with a session that needs approval or your answer, then those with one waiting for input — whatever their
 other sessions do ("Waiting for input · 1 of 2 open") — each with its state ("Needs approval · 4 min") and "since
-16:00" under it where it is known (and the project's other open sessions: "also 1 working"), beside **Details** and
+16:00" under it where it is known (with the date when the wait began on another day) (and the project's other open sessions: "also 1 working"), beside **Details** and
 **Copy resume**. A resume command always resumes the project's latest recorded session, so a row offers Copy resume
 only when that session is the one waiting: then the row shows its title, and Copy resume warns that resuming it
 starts a second copy. When an older session is the one waiting, use **Details**.
@@ -427,8 +430,8 @@ default), last file change, name, latest commit and latest session; the arrow be
 
 **The table.** One row per project: the name over its path; **Claude**, the state of an open session (only
 while ccwm has live states); **Last activity**; **Git**, the branch and "clean" or "N changed" (on a window of
-1,600 px or more, "1 staged", "4 modified", "2 untracked"), with ↑ ahead and ↓ behind; **Latest session**, its
-title as a quotation. Text that does not fit ends in "…": point at it, or tab to it, for the whole text. **Copy
+1,600 px or more, "1 staged", "4 modified", "2 untracked"), with ↑ ahead and ↓ behind (a submodule checked out at another commit than the one recorded counts as modified;
+changes inside a submodule do not); **Latest session**, its title as a quotation. Text that does not fit ends in "…": point at it, or tab to it, for the whole text. **Copy
 resume** and **⋯** show when you point at a row or tab into it. Click a row (or press Enter on it) for its
 details; ↑ and ↓ (or j and k) move between rows and **c** copies the row's resume command. On a narrower window
 the table drops Latest session rather than scroll sideways.
@@ -480,7 +483,8 @@ last prompt (and for an untitled session its first) from its file only when you 
 **Git** has the branch, tracking ("local refs; ccwm never fetches"), the latest commit, the remote and the changed
 files; **Project** the last change, how it was found and watched, and **Hide** or **Forget**. **Copy path** copies
 the project's folder. The project's name and **×** stay at the top while the details scroll. **Esc** or **×** closes
-the details, and focus goes back to where it was. With the details open the toolbar keeps the search box and folds
+the details, and focus goes back to where it was (Esc in a field you are typing in stays with the field). Going to
+another page closes them too. With the details open the toolbar keeps the search box and folds
 the activity buttons into one **Activity** menu.
 
 **Resume a session.** The details show the resume command:
@@ -512,9 +516,11 @@ Settings → This browser and the command palette ("Theme: Light") also offer Sy
 choice is remembered in this browser. Settings → "Default theme" sets what browsers that have not
 chosen get.
 
-**Privacy mode.** The **Privacy off/on** switch at the right of the page's heading hides paths, user names, remote URLs, session titles,
-prompts and resume commands. The server removes them before they reach the browser, so they are not just
-hidden on screen. Use it when you share your screen. The default for new browsers is in Settings.
+**Privacy mode.** The **Privacy off/on** switch at the right of the page's heading hides paths, user names, remote URLs, branch names,
+commit subjects, file names (the counts stay), session titles, prompts and resume commands, and search no longer
+matches branches. The server removes them before they reach the browser, so they are not just hidden on screen.
+**Project names stay visible**: rename a project's folder if its name itself is private. Use it when you share your
+screen. The default for new browsers is in Settings.
 
 **Hide a project.** **⋯ → Hide** (on its card or table row) hides it and stops tracking it. Nothing on disk
 changes. **Show hidden** brings hidden projects back into the list, marked *Hidden*, with **⋯ → Unhide**;

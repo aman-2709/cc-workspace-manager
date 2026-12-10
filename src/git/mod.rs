@@ -648,7 +648,10 @@ pub fn status_args(drivers: &[String], hardened: bool) -> Vec<String> {
             "status",
             "--porcelain=v2",
             "--branch",
-            "--ignore-submodules=all",
+            // A submodule at another commit than the one recorded counts as modified; nothing
+            // inside it is looked at, so Git starts no process there (`untracked` and `none` run
+            // `git status` in the submodule, with its own configuration). §24.3.
+            "--ignore-submodules=dirty",
             "-z",
             "--",
             ".",
@@ -780,7 +783,7 @@ mod tests {
             "-c filter.lfs.process=",
             "-c filter.lfs.required=false",
             "-c filter.a.b.clean=",
-            "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904 status --porcelain=v2 --branch --ignore-submodules=all -z -- .",
+            "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904 status --porcelain=v2 --branch --ignore-submodules=dirty -z -- .",
         ] {
             assert!(joined.contains(want), "{want} missing in {joined}");
         }

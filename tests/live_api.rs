@@ -648,3 +648,84 @@ async fn the_latest_session_says_whether_it_is_open_by_its_state_only() {
     t.hook(520, report(Event::SessionEnd, B));
     assert_eq!(latest(false).await["live"], Value::Null, "closed");
 }
+
+/// v0.4.1 (REQUIREMENTS.md §24.5): with `open=1` the listing follows the newest `limit` sessions
+/// with the project's other recorded open sessions, so the details panel can list every one;
+/// without it (Copy resume's `limit=1`) the listing is unchanged.
+#[tokio::test]
+async fn the_listing_includes_open_sessions_older_than_the_limit() {
+    use cc_workspace_manager::claude::parse::{Aggregate, Checkpoint};
+    use cc_workspace_manager::db::writer::SessionStore;
+    let t = T::new().await;
+    let alpha = t.id("alpha").await;
+    let dir = common::tempdir();
+    // A is the oldest of twelve; B the newest.
+    let mut sessions: Vec<(String, i64)> = (1..=10)
+        .map(|i| {
+            (
+                format!("{i:08x}-0000-4000-8000-000000000000"),
+                START - 1000 + i,
+            )
+        })
+        .collect();
+    sessions.push((A.into(), START - 100_000));
+    sessions.push((B.into(), START - 10));
+    for (sid, at) in &sessions {
+        t.e.writer
+            .store_sessions(vec![SessionStore {
+                id: sid.clone(),
+                file_path: dir
+                    .path()
+                    .join(format!("{sid}.jsonl"))
+                    .to_string_lossy()
+                    .into_owned(),
+                project_id: Some(alpha.clone()),
+                unassigned: None,
+                aggregate: Aggregate {
+                    first_cwd: Some("/home/u/dev/alpha".into()),
+                    started_at: Some(at - 600),
+                    last_activity_at: Some(*at),
+                    ..Aggregate::default()
+                },
+                checkpoint: Checkpoint::default(),
+            }])
+            .await
+            .unwrap();
+    }
+    // A (the oldest) and B (the newest) are open.
+    t.hook(
+        300,
+        report(Event::Notification(Notice::PermissionPrompt), A),
+    );
+    t.hook(520, report(Event::UserPromptSubmit, B));
+    assign(
+        &t.e.presence,
+        vec![(100, Ok(alpha.clone())), (500, Ok(alpha.clone()))],
+    );
+    let ids = |v: &Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let base = format!("/api/v1/projects/{alpha}/sessions");
+    let plain = t.get(&format!("{base}?limit=10")).await;
+    assert_eq!(ids(&plain).len(), 10);
+    assert!(!ids(&plain).contains(&A.to_string()), "{plain}");
+    let with_open = t.get(&format!("{base}?limit=10&open=1")).await;
+    let got = ids(&with_open);
+    assert_eq!(got.len(), 11, "{with_open}");
+    assert_eq!(got[0], B, "the newest first, listed once");
+    assert_eq!(got.iter().filter(|s| *s == B).count(), 1);
+    assert_eq!(got[10], A, "the older open session after the newest ten");
+    assert_eq!(with_open["items"][10]["live"]["state"], "needs_approval");
+    assert_eq!(with_open["total"], 12);
+    // Copy resume's listing is never extended.
+    assert_eq!(ids(&t.get(&format!("{base}?limit=1")).await), [B]);
+    assert_eq!(ids(&t.get(&format!("{base}?limit=1&open=0")).await), [B]);
+    // Another value is refused.
+    let (status, _) = json(t.e.get(&format!("{base}?open=2"), Some(&t.token)).await).await;
+    assert_eq!(status, 400);
+}

@@ -41,12 +41,20 @@ fn id(pid: u32, start: u64) -> Identity {
     }
 }
 
+/// A file as new as the pass (its modification time clamps to now), so a state starts at the
+/// pass's time, as before v0.4.1; [`reg_at`] gives a file its own time.
 fn reg(pid: u32, sid: &str, state: Option<State>) -> RegItem {
+    reg_at(pid, sid, state, i64::MAX)
+}
+
+fn reg_at(pid: u32, sid: &str, state: Option<State>, file_mtime_ns: i64) -> RegItem {
     RegItem {
         found: found(pid, 1),
         session_id: sid.into(),
         cwd: "/home/u/dev/p".into(),
         state,
+        file_mtime_ns,
+        started_at_ms: 0.0,
     }
 }
 
@@ -857,6 +865,8 @@ fn the_resolution_table() {
             o.registry = r.map(|state| RegPart {
                 state,
                 since: 7,
+                since_at_least: false,
+                file_mtime_ns: 0,
                 file_session: A.into(),
             });
             let want = match r {
@@ -964,12 +974,17 @@ fn after_a_restart_the_registry_gives_the_state_at_once() {
 }
 
 /// G5: no hooks at all — the registry opens the process, resolves its project, shows its
-/// state; nothing is persisted (read again at start).
+/// state; the process is not persisted (read again at start), only its state's start (§24.1).
 #[test]
 fn without_hooks_the_registry_alone_tracks_the_process() {
     let mut s = Store::default();
     let a = s.apply_registry(vec![reg(10, A, Some(State::Waiting))], 1_000, ALIVE);
-    assert_eq!((a.opened, a.resolve, a.persist.len()), (1, true, 0));
+    assert_eq!((a.opened, a.resolve), (1, true));
+    assert!(
+        matches!(&a.persist[..], [Persist::RegPut(st)] if st.state == State::Waiting && st.since == 1),
+        "{:?}",
+        a.persist
+    );
     let o = proc_of(&s, 10);
     assert_eq!(
         (o.session_id.as_str(), o.hooked, o.shown()),
@@ -1031,7 +1046,12 @@ fn a_file_gone_while_its_process_runs_leaves_the_hook_state_and_a_gone_process_c
     // A registry-only process whose file is gone with its process: closed.
     s.apply_registry(vec![reg(20, B, Some(State::Waiting))], 4_000, ALIVE);
     let a = s.apply_registry(vec![], 5_000, |k: &Identity| k.pid != 20);
-    assert_eq!((a.closed, a.persist.len()), (1, 0), "never persisted");
+    assert_eq!(a.closed, 1);
+    assert_eq!(
+        a.persist,
+        [Persist::Delete(vec![id(20, 1)])],
+        "the process was never persisted; its stored start goes"
+    );
     assert_eq!(s.identities(), [id(10, 1)]);
     // The log names what happened.
     let log: Vec<String> = s.log_entries().into_iter().map(|e| e.outcome).collect();
@@ -1110,6 +1130,8 @@ fn add_reported(
     o.registry = Some(RegPart {
         state: Some(state),
         since: since_ms / 1000,
+        since_at_least: false,
+        file_mtime_ns: 0,
         file_session: o.session_id.clone(),
     });
     s.processes.insert(id(pid, 1), o);
@@ -1238,7 +1260,8 @@ fn the_aggregate_counts_and_filters_shown_processes() {
         Some(SessionLive {
             state: State::NeedsApproval,
             since: 30,
-            provenance: Provenance::Reported
+            provenance: Provenance::Reported,
+            since_at_least: false,
         })
     );
     for f in LiveFilter::ALL {
@@ -1438,6 +1461,8 @@ fn the_step_0_timeline_shows_the_expected_states() {
                             .into(),
                         cwd: "/home/synthetic/project".into(),
                         state: registry_state(entry_status, waiting),
+                        file_mtime_ns: i64::MAX,
+                        started_at_ms: 0.0,
                     },
                 );
             }
@@ -1471,4 +1496,117 @@ fn the_step_0_timeline_shows_the_expected_states() {
         checked += 1;
     }
     assert_eq!(checked, 67);
+}
+
+// ---- v0.4.1 review minors (REQUIREMENTS.md §24.1) ----------------------------------------------
+
+/// A project's `since_at_least` comes from the times it reports: a lower bound on a process
+/// whose time the aggregate leaves out (a Working one) does not mark an exact "Needs approval".
+#[test]
+fn the_aggregate_marks_only_the_times_it_reports_as_lower_bounds() {
+    let mut s = Store::default();
+    // The first pass: both lower bounds. Then 20 is approved again while running: exact.
+    s.apply_registry(
+        vec![
+            reg(10, A, Some(State::Working)),
+            reg(20, B, Some(State::NeedsApproval)),
+        ],
+        1_000_000,
+        ALIVE,
+    );
+    s.apply_registry(
+        vec![
+            reg(10, A, Some(State::Working)),
+            reg(20, B, Some(State::Working)),
+        ],
+        1_001_000,
+        ALIVE,
+    );
+    s.apply_registry(
+        vec![
+            reg(10, A, Some(State::Working)),
+            reg(20, B, Some(State::NeedsApproval)),
+        ],
+        1_002_000,
+        ALIVE,
+    );
+    assign(
+        &mut s,
+        vec![(id(10, 1), Ok("p".into())), (id(20, 1), Ok("p".into()))],
+    );
+    let v = s.live("p", true).unwrap();
+    assert_eq!(v.needs_approval_since, Some(1_002));
+    assert!(
+        !v.since_at_least,
+        "the Working process's lower bound is not reported"
+    );
+    // With the approval itself only a lower bound, it is marked.
+    let mut s = Store::default();
+    s.apply_registry(
+        vec![reg(20, B, Some(State::NeedsApproval))],
+        1_000_000,
+        ALIVE,
+    );
+    assign(&mut s, vec![(id(20, 1), Ok("p".into()))]);
+    assert!(s.live("p", true).unwrap().since_at_least);
+}
+
+/// A stored start later than now (the clock went back between runs) is clamped to now, and is
+/// then only a lower bound.
+#[test]
+fn a_stored_start_after_now_is_clamped_and_a_lower_bound() {
+    let mut s = Store::default();
+    s.load_starts(vec![StoredStart {
+        identity: id(10, 1),
+        state: State::NeedsApproval,
+        since: 5_000,
+        since_at_least: false,
+        file_mtime_ns: 900_000_000_000,
+    }]);
+    s.apply_registry(
+        vec![reg_at(10, A, Some(State::NeedsApproval), 900_000_000_000)],
+        1_000_000,
+        ALIVE,
+    );
+    let o = proc_of(&s, 10);
+    assert_eq!((o.shown().1, o.shown_at_least()), (1_000, true));
+}
+
+/// A lower bound later than an exact time of the same state can still hide an earlier start:
+/// the reported time is then only a lower bound too (second review, finding 4).
+#[test]
+fn a_later_lower_bound_of_the_same_state_marks_the_reported_time() {
+    let mut s = Store::default();
+    // 10: an exact stored start at 900 (its file unchanged); 20: first seen now, a lower bound at
+    // its file's time, 950 (it may have waited since before 900).
+    s.load_starts(vec![StoredStart {
+        identity: id(10, 1),
+        state: State::NeedsApproval,
+        since: 900,
+        since_at_least: false,
+        file_mtime_ns: 800_000_000_000,
+    }]);
+    s.apply_registry(
+        vec![
+            reg_at(10, A, Some(State::NeedsApproval), 800_000_000_000),
+            reg_at(20, B, Some(State::NeedsApproval), 950_000_000_000),
+        ],
+        1_000_000,
+        ALIVE,
+    );
+    assign(
+        &mut s,
+        vec![(id(10, 1), Ok("p".into())), (id(20, 1), Ok("p".into()))],
+    );
+    assert_eq!(
+        (
+            proc_of(&s, 10).shown_at_least(),
+            proc_of(&s, 20).shown_at_least()
+        ),
+        (false, true),
+        "control: one exact, one a lower bound"
+    );
+    let v = s.live("p", true).unwrap();
+    assert_eq!(v.needs_approval_since, Some(900));
+    assert!(v.since_at_least, "20 may have waited longer than 900");
 }

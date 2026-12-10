@@ -4,10 +4,10 @@ ccwm shows, per project, whether a Claude Code session is open there and what it
 
 | Dot | Label | Meaning |
 |---|---|---|
-| magenta, steady | **Needs approval** (from the first minute: **Needs approval · N min**, from the first hour: **· N h**) | Claude waits for you to approve a tool use or a network request |
-| magenta, steady | **Needs your answer** (from the first minute: **Needs your answer · N min**, from the first hour: **· N h**) | Claude asked you something and waits for your answer |
+| magenta, steady | **Needs approval** (from the first minute: **Needs approval · N min**, from the first hour: **· N h**, from two days: **· N days**) | Claude waits for you to approve a tool use or a network request |
+| magenta, steady | **Needs your answer** (from the first minute: **Needs your answer · N min**, from the first hour: **· N h**, from two days: **· N days**) | Claude asked you something and waits for your answer |
 | purple, pulsing | **Working** | Claude is working on a turn |
-| purple, steady | **Working (background task)** (from the first minute: **· N min**, from the first hour: **· N h**) | the turn has ended, a background task it started still runs (a dev server can, for hours) |
+| purple, steady | **Working (background task)** (from the first minute: **· N min**, from the first hour: **· N h**, from two days: **· N days**) | the turn has ended, a background task it started still runs (a dev server can, for hours) |
 | teal, steady | **Waiting for input** | the session is open; Claude waits for your next prompt |
 | hollow gray ring | **Session open** | the session's process runs, what it is doing is not known |
 
@@ -26,7 +26,7 @@ when it started and where its state comes from, and says when the session its re
 sidebar's foot says "Live states unavailable"), the Live session column and these filters are not shown.
 
 **On the Overview** the projects that wait for you come first: needs approval, needs your answer, then waiting
-for input, each with when it began ("since 16:00"); the working and other open sessions follow as chips.
+for input, each with when it began ("since 16:00", or "since Dec 2, 5:32 PM" when that was another day); the working and other open sessions follow as chips.
 
 **Disconnected.** While the page has lost its connection to the daemon, every state is muted, stops counting
 and reads "as of HH:MM" (the time of the last update): it is not live. After the page reconnects, the states come
@@ -45,6 +45,13 @@ the pointer or keyboard focus is in the list ("Order updated · Apply"). Setting
 yours is read or changed. A change shows within about a tenth of a second (ccwm waits for 100 ms of quiet, and
 never more than 500 ms while the files keep changing); after a ccwm restart every open session shows its state
 at once.
+
+**When a state began** ("Needs your answer · 6 days", "since Dec 2, 5:32 PM") is the time Claude Code wrote the
+file that first showed it, not the moment ccwm read it. ccwm keeps that time, so a restart of ccwm does not start
+the clock again. When it cannot be sure — the file was rewritten while ccwm was not running, or ccwm reads the
+file for the first time (just started, a fresh install, or after "Clear session index") — the time is the file's
+last change and the page says **"since at least …"**: the wait is at least that long. A state that comes only
+from hooks still shows "Session open" after a restart, until its next event.
 
 **Claude Code hooks, as a fallback** — optional, see [Hooks](#hooks-optional). They matter only for a session
 without a registry file (a Claude Code that writes none, or a file ccwm refused).

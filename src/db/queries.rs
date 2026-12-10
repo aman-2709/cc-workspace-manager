@@ -241,7 +241,7 @@ fn project_from_row(
 /// The activity range (`?5`..`?7`) applies to the last activity, like the status it filters by.
 const FILTER_SQL: &str = concat!(
     "(?1 IS NULL OR p.name LIKE ?1 ESCAPE '\\' OR (NOT ?9 AND p.canonical_path LIKE ?1 ESCAPE '\\')
-                           OR g.branch LIKE ?1 ESCAPE '\\')
+                           OR (NOT ?9 AND g.branch LIKE ?1 ESCAPE '\\'))
      AND (CASE ?2 WHEN 0 THEN p.missing_since IS NULL WHEN 2 THEN p.missing_since IS NOT NULL
           ELSE 1 END)
      AND (?3 OR i.canonical_path IS NULL)
@@ -624,21 +624,43 @@ fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
     })
 }
 
-/// A project's sessions, most recent activity first (unknown last).
+/// A project's sessions, most recent activity first (unknown last): the newest `limit`, then those
+/// of `also` (session ids) that are not among them, in the same order (v0.4.1, §24.5: the open
+/// sessions the details panel lists). An id of `also` that is not one of the project's sessions
+/// is skipped.
 pub fn project_sessions(
     conn: &Connection,
     project_id: &str,
     limit: u32,
+    also: &[String],
 ) -> rusqlite::Result<Vec<SessionRow>> {
-    conn.prepare(&format!(
-        "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id = ?1
-         ORDER BY coalesce(last_activity_at, -9223372036854775807) DESC, id LIMIT ?2"
-    ))?
-    .query_map(
-        rusqlite::params![project_id, i64::from(limit)],
-        session_from_row,
-    )?
-    .collect()
+    const ORDER: &str = "ORDER BY coalesce(last_activity_at, -9223372036854775807) DESC, id";
+    let mut rows: Vec<SessionRow> = conn
+        .prepare(&format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id = ?1 {ORDER} LIMIT ?2"
+        ))?
+        .query_map(
+            rusqlite::params![project_id, i64::from(limit)],
+            session_from_row,
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    if also.is_empty() {
+        return Ok(rows);
+    }
+    let ids = serde_json::to_string(also).expect("a list of strings serializes");
+    let more: Vec<SessionRow> = conn
+        .prepare(&format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id = ?1
+             AND id IN (SELECT value FROM json_each(?2)) {ORDER}"
+        ))?
+        .query_map(rusqlite::params![project_id, ids], session_from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    for row in more {
+        if !rows.iter().any(|r| r.id == row.id) {
+            rows.push(row);
+        }
+    }
+    Ok(rows)
 }
 
 pub fn session_by_id(conn: &Connection, id: &str) -> rusqlite::Result<Option<SessionRow>> {
@@ -791,6 +813,52 @@ pub fn count_sessions(conn: &Connection) -> rusqlite::Result<u64> {
         r.get::<_, i64>(0)
     })
     .map(|n| u64::try_from(n).unwrap_or(0))
+}
+
+/// The registry starts stored by the previous run (§24.1). A row naming a state this build does
+/// not know is skipped (it would be a newer schema's).
+pub fn registry_starts(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<crate::presence::store::StoredStart>> {
+    use crate::presence::{
+        proc::Identity,
+        store::{State, StoredStart},
+    };
+    let rows = conn
+        .prepare(
+            "SELECT pid, pid_start, boot_id, state, since, since_at_least, file_mtime_ns FROM registry_states
+             ORDER BY pid, pid_start, boot_id",
+        )?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, bool>(5)?,
+                r.get::<_, i64>(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(
+            |(pid, start, boot_id, state, since, since_at_least, file_mtime_ns)| {
+                Some(StoredStart {
+                    identity: Identity {
+                        pid: u32::try_from(pid).ok()?,
+                        start: u64::try_from(start).ok()?,
+                        boot_id,
+                    },
+                    state: State::from_name(&state)?,
+                    since,
+                    since_at_least,
+                    file_mtime_ns,
+                })
+            },
+        )
+        .collect())
 }
 
 /// The persisted open sessions of the activity indicator (§21.7), oldest first. A row whose

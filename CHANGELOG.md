@@ -3,6 +3,59 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] — unreleased
+
+Fixes from a colleague's use of 0.4.0 on a real home, and from the audit that followed (REQUIREMENTS.md §24).
+Tested on the same environment as 0.4.0 (Linux x86_64, Ubuntu 24.04, systemd 255, Git 2.43.0, and Git status with
+2.26.0, 2.34.1 and 2.40.1) with synthetic data in a real Chromium.
+
+### Fixed
+- **A wait's time survives a ccwm restart.** A state's start is now when Claude Code wrote the session file that
+  first showed it, not when ccwm read it, and ccwm keeps it: a session waiting for six days no longer shows "Needs
+  your answer · 1 min" after a restart. When ccwm cannot be sure (the file changed while ccwm was not running, or
+  ccwm reads it for the first time), the page says **"since at least …"**.
+- **Long waits read in days** ("· 6 days"), and "since" shows the date when the wait began on another day.
+- **Submodules:** a submodule checked out at another commit than the one recorded counts as modified. Git still
+  never looks inside a submodule, so nothing of the submodule's own configuration runs.
+- **Uncommitted and Missing have their own addresses** (`#/projects?filter=uncommitted`, `?filter=missing`): Back,
+  Forward and a reload keep them (also with a search on top), and opening `#/projects` from another page shows every
+  project. Search, the activity buttons and
+  the Filters menu last for one visit to Projects.
+- **The details panel lists every open session**, also one older than the ten newest recorded sessions.
+- **The details panel closes when you go to another page** (focus that was in it goes to the page), and Esc in a
+  field you are typing in no longer closes it.
+
+### Changed
+- **Privacy mode hides more:** branch and upstream names, commit subjects and file names (their counts stay), and
+  search no longer matches branches. Project names stay visible.
+
+### API
+- `GET /projects/{id}/sessions`: `open=0|1` (default `0`): with `1`, the project's other recorded open sessions
+  follow the newest `limit`; another value is a 400.
+- Project and session `live` objects: `since_at_least` (present and `true` when a time they report is only a lower
+  bound).
+- Privacy mode: `git.branch`, `git.upstream`, `git.commit.subject`, `git_detail.head.subject`, `git_detail.files`,
+  `activity.path` and each session's `git_branch` are omitted; `git.names_hidden` is `true`.
+
+### Security
+- SECURITY.md names GitHub's private vulnerability reporting as the way to report a problem.
+- **serde_json 1.0.157** (was 1.0.154), for RUSTSEC-2026-0649, -0650 and -0659 (a `RawValue` read from a map, a
+  stack overflow through a crafted `RawValue` key, a non-UTF-8 error message). ccwm parses untyped JSON only from
+  its own Unix socket and the signed-in settings request, both from your user after the peer check; Claude Code's
+  files and hook input are read into typed records. Not reproduced against ccwm.
+
+### Upgrading and going back
+- **Migration 9** adds `registry_states` (when each open process's state began: process, state, times; no path or
+  text). 0.4.0 refuses the upgraded database: "database schema version 9 is newer than this ccwm supports (8)",
+  exit 12, and systemd does not restart it. To go back, restore a copy of the database from before the upgrade, or
+  start with a fresh data directory.
+- The first start of 0.4.1 has no stored times yet: open sessions show "since at least <when their file last
+  changed>" until their state next changes.
+
+### Not run
+- The fresh-account install and the two-user check (install scripts, systemd unit, authentication and sandbox
+  unchanged since 0.4.0). The maintainer's check on real data.
+
 ## [0.4.0] — 2026-12-06
 
 A redesigned dashboard (REQUIREMENTS.md §23): it opens on an Overview of what needs you and where you left off,

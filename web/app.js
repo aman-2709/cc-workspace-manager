@@ -222,9 +222,8 @@ const LIVE_STATS = { waiting: "waiting_for_me", working: "working", open: "open"
 
 // "N min" from the first full minute since `since`, "N h" from the first full hour; null before.
 function elapsedText(since, now) {
-  const m = typeof since === "number" ? Math.floor(Math.max(0, now - since) / 60) : 0;
-  if (m < 1) return null;
-  return m >= 60 ? `${Math.floor(m / 60)} h` : `${m} min`;
+  const s = typeof since === "number" ? Math.max(0, now - since) : 0;
+  return s < 60 ? null : durationText(s, false);
 }
 
 // A timed state's label ("Needs approval", "Needs your answer", "Working (background task)"), and
@@ -268,10 +267,10 @@ function liveDescriptor(live, now, asOf = null) {
       title: `Disconnected: as of ${clockHM(asOf)}, not live. ${d.title}` };
   }
   const label = liveLabel(live, now);
-  const clock = clockHM;
-  const since = typeof live.since === "number" ? ` since ${clock(live.since)}` : "";
+  const clock = (t) => `${sinceWord(live)} ${sinceClock(t, now)}`;
+  const since = typeof live.since === "number" ? ` ${clock(live.since)}` : "";
   const timed = live[TIMED_SINCE[live.state]];
-  const began = typeof timed === "number" ? `; ${LIVE_WORDS[live.state]} since ${clock(timed)}` : "";
+  const began = typeof timed === "number" ? `; ${LIVE_WORDS[live.state]} ${clock(timed)}` : "";
   const notes = [live.sessions > 1 ? `${liveCounts(live)}${began}` : `Claude Code session: ${LIVE_WORDS[live.state]}${since}`];
   if (PROVENANCE[live.provenance]) notes.push(PROVENANCE[live.provenance]);
   if (live.state === "needs_approval" && live.provenance === "hook") notes.push(APPROVAL_NOTE);
@@ -281,7 +280,8 @@ function liveDescriptor(live, now, asOf = null) {
 // One session's state (the detail panel) as a one-session aggregate.
 function sessionLive(s) {
   if (!s || !LIVE_LABEL[s.state]) return null;
-  const live = { state: s.state, sessions: 1, [s.state]: 1, since: s.since, provenance: s.provenance };
+  const live = { state: s.state, sessions: 1, [s.state]: 1, since: s.since, provenance: s.provenance,
+    ...(s.since_at_least ? { since_at_least: true } : {}) };
   for (const [state, key] of Object.entries(TIMED_SINCE)) live[key] = s.state === state ? s.since : null;
   return live;
 }
@@ -396,13 +396,15 @@ function resumeWarningText(code) {
 }
 
 // "2 h 5 min", "40 s"; "" when unknown.
-function durationText(seconds) {
+// A duration in words, the one format for the labels and the panel (v0.4.1, §24.7): "40 s", "10 min", then hours —
+// "1 h 1 min" in the panel (`minutes`), whole hours in the labels — and from 48 hours "N days".
+function durationText(seconds, minutes = true) {
   if (typeof seconds !== "number" || seconds < 0) return "";
   if (seconds < 60) return `${seconds} s`;
   const m = Math.floor(seconds / 60);
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
-  if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  if (h < 48) return minutes && m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
   return `${Math.floor(h / 24)} days`;
 }
 
@@ -516,7 +518,14 @@ const GIT_SPECIAL_STATES = new Set(["not_git", "git_missing", "unsafe_repository
 
 // A project's Git state in two parts: the branch (null when there is none to name) and its status.
 // `compact`: the file counts as one "N changed" (the fallback when the counts per kind do not fit; round 3).
+// In privacy mode the server omits the branch and says so (`names_hidden`, v0.4.1): no stand-in ("no branch",
+// "detached HEAD", "?") is shown for it.
 function gitParts(git, compact = false) {
+  const parts = gitPartsNamed(git, compact);
+  return git && git.names_hidden ? { branch: null, status: parts.status } : parts;
+}
+
+function gitPartsNamed(git, compact) {
   if (!git) return { branch: null, status: "Git not checked yet" };
   switch (git.state) {
     case "not_git": return { branch: null, status: "Not a Git repository" };
@@ -547,6 +556,31 @@ function gitParts(git, compact = false) {
   if (git.ahead) parts.push(`${git.ahead} ahead`);
   if (git.behind) parts.push(`${git.behind} behind`);
   return { branch: where, status: parts.length ? parts.join(", ") : "clean" };
+}
+
+// Whether Esc on `target` may close the details panel (§24.6): never from a field you type in or choose from — Esc
+// there belongs to the field.
+const NOT_TYPED = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image"]);
+function escClosesPanel(target) {
+  if (!target) return true;
+  if (target.isContentEditable) return false;
+  if (target.tagName === "TEXTAREA" || target.tagName === "SELECT") return false;
+  return target.tagName !== "INPUT" || NOT_TYPED.has(target.type);
+}
+
+// The panel's tracking line: the upstream (local refs) and ahead/behind; in privacy mode (v0.4.1, §24.4) the
+// counts without the upstream's name. null when nothing is tracked.
+function trackingText(git) {
+  if (!git) return null;
+  const counts = typeof git.ahead === "number" ? `${git.ahead} ahead, ${git.behind} behind` : null;
+  if (git.upstream) return `${git.upstream} (local refs; ccwm never fetches)${counts ? ` · ${counts}` : ""}`;
+  return git.names_hidden && counts ? `${counts} (local refs; ccwm never fetches)` : null;
+}
+
+// What privacy mode hides, in its switch's tooltip (§10, §24.4), and what search matches with it on or off.
+const PRIVACY_TIP = "privacy mode hides paths, user names, remote URLs, branch names, commit subjects, file names, session titles, prompts and resume commands";
+function searchPlaceholder(privacy) {
+  return privacy ? "Search name" : "Search name, path or branch";
 }
 
 // Why Git status is unavailable for a project, in the detail panel (null when it is not, or when
@@ -723,23 +757,57 @@ function commitText(git) {
 
 // ---- v0.4: the app shell (REQUIREMENTS.md §23.2) ------------------------------------------------
 
-// Routes carry the page and at most the live filter: never search text, a project id or another
-// filter (they would enter the browser's history). A sign-in fragment (`#bt=…`) is never a route.
+// Routes carry the page and at most one filter — the live filter, or a sidebar item's (v0.4.1, §24.2: Uncommitted,
+// Missing): never search text, a project id or another filter (they would enter the browser's history). A sign-in
+// fragment (`#bt=…`) is never a route.
 const PAGES = ["overview", "projects", "settings"];
+const ROUTE_FILTERS = ["uncommitted", "missing"];
 // The page opens on the Overview (§23.2).
-const DEFAULT_ROUTE = { page: "overview", live: "" };
+const DEFAULT_ROUTE = { page: "overview", live: "", filter: "" };
 
-// "#/projects?live=waiting" -> { page: "projects", live: "waiting" }; null for anything else.
+// "#/projects?live=waiting" -> { page: "projects", live: "waiting", filter: "" }; null for anything else.
 function parseRoute(hash) {
-  const m = /^#\/([a-z]+)(?:\?live=([a-z]+))?$/.exec(hash || "");
+  const m = /^#\/([a-z]+)(?:\?(live|filter)=([a-z]+))?$/.exec(hash || "");
   if (!m || !PAGES.includes(m[1])) return null;
-  const live = m[2] || "";
-  if (live && (m[1] !== "projects" || !LIVE_FILTERS.some(([v]) => v === live))) return null;
-  return { page: m[1], live };
+  const route = { page: m[1], live: "", filter: "" };
+  if (!m[2]) return route;
+  const known = m[2] === "live" ? LIVE_FILTERS.some(([v]) => v === m[3]) : ROUTE_FILTERS.includes(m[3]);
+  if (m[1] !== "projects" || !known) return null;
+  return { ...route, [m[2]]: m[3] };
 }
 
 function routeHash(route) {
-  return `#/${route.page}${route.page === "projects" && route.live ? `?live=${route.live}` : ""}`;
+  if (route.page !== "projects") return `#/${route.page}`;
+  if (route.live) return `#/projects?live=${route.live}`;
+  return route.filter ? `#/projects?filter=${route.filter}` : "#/projects";
+}
+
+// The address of a Projects list (§24.2): its live filter, else the item filter it holds (Uncommitted, Missing),
+// whatever else is on top — the address keeps the item through a search, as it keeps a live filter.
+function routeOf(state) {
+  if (state.live) return { page: "projects", live: state.live, filter: "" };
+  const filter = state.dirty ? "uncommitted" : state.activity === "missing" ? "missing" : "";
+  return { page: "projects", live: "", filter };
+}
+
+// The sidebar item an address names.
+function itemOfRoute(route) {
+  if (route.filter) return route.filter;
+  return route.live === "waiting" || route.live === "open" ? route.live : "projects";
+}
+
+// The list after an address (§24.2). Arriving at Projects (from another page, or an address typed, a reload) starts a
+// new visit: no search, activity or Filters-menu filter; moving between Projects addresses (Back, Forward) applies the
+// item's filter like a sidebar click. Sort and view are preferences and stay.
+function stateForRoute(state, route, arriving) {
+  const item = itemOfRoute(route);
+  const next = withSideFilter(arriving ? withoutVisit(state) : state, item);
+  return route.live && item === "projects" ? { ...next, live: route.live } : next;
+}
+
+// A visit's filters gone (leaving Projects, or arriving at it).
+function withoutVisit(state) {
+  return { ...state, q: "", activity: "all", dirty: false, missing: false, ignored: false, sessions: false, live: "", page: 0 };
 }
 
 // The Projects page's heading (round 4): the name of the sidebar item it shows — "Waiting for me", "Open sessions",
@@ -768,7 +836,7 @@ function withSideFilter(state, item) {
   if (item === "projects") {
     return { ...state, live: "", dirty: false, activity: state.activity === "missing" ? "all" : state.activity, page: 0 };
   }
-  const plain = { ...state, q: "", activity: "all", dirty: false, missing: false, ignored: false, sessions: false, live: "", page: 0 };
+  const plain = withoutVisit(state);
   if (item === "waiting") return { ...plain, live: "waiting" };
   if (item === "open") return { ...plain, live: "open" };
   if (item === "uncommitted") return { ...plain, dirty: true };
@@ -954,11 +1022,19 @@ function reorderNow(pointerInList, focusInList, menuOpen) {
 function clockHM(t) {
   return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
-function dateText(t) {
-  return new Date(t * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+function dateText(t, withYear = true) {
+  return new Date(t * 1000).toLocaleDateString([], withYear ? { year: "numeric", month: "short", day: "numeric" } : { month: "short", day: "numeric" });
 }
 function stamp(t) {
   return `${dateText(t)}, ${clockHM(t)}`;
+}
+
+// When a wait began (v0.4.1, §24.7): the time alone today, else with its date ("Dec 2, 5:32 PM"), and with the year
+// when it is another year's.
+function sinceClock(t, now) {
+  if (calendarDaysAgo(t, now) === 0) return clockHM(t);
+  const sameYear = new Date(t * 1000).getFullYear() === new Date(now * 1000).getFullYear();
+  return `${dateText(t, !sameYear)}, ${clockHM(t)}`;
 }
 
 // "started 15:42" for an open session in the details panel (§23.5); with the date when it is not today
@@ -1035,9 +1111,15 @@ function otherStates(live, focus) {
 }
 
 // "since 16:00" on a Waiting for me row (restored after real use, 2026-12-04), or null when not known.
-function sinceText(live) {
+// "since at least …" when the server says the time is a lower bound (§24.1: the file was rewritten while ccwm was not
+// reading it, or ccwm had just started).
+function sinceText(live, now = Date.now() / 1000) {
   const t = attentionSince(live);
-  return t === null ? null : `since ${clockHM(t)}`;
+  return t === null ? null : `${sinceWord(live)} ${sinceClock(t, now)}`;
+}
+
+function sinceWord(live) {
+  return live && live.since_at_least ? "since at least" : "since";
 }
 
 function overviewSections(list, liveAvailable) {
@@ -1224,7 +1306,8 @@ function sameResumeTarget(p, item, focus = null) {
   return !focus || Boolean(item.live && item.live.state === focus);
 }
 
-// The open sessions of a project the panel's listing does not hold (stop 3 review): "1 more open session".
+// The open sessions of a project the panel's listing does not hold (stop 3 review; from v0.4.1 only those not
+// recorded yet, or a second terminal on a listed one): "1 more open session".
 function moreOpenText(n) {
   return `${n} more open ${n === 1 ? "session" : "sessions"}`;
 }
@@ -1277,7 +1360,8 @@ function gitCell(git, wide) {
   if (git.behind) tokens.push({ text: `↓${git.behind}`, cls: "muted", label: `${git.behind} behind` });
   const counts = changed ? kinds.map(([k, n]) => `${n} ${k}`).join(", ") : "clean";
   const track = [git.ahead ? `${git.ahead} ahead` : null, git.behind ? `${git.behind} behind` : null].filter(Boolean).join(", ");
-  return { branch, tokens, tip: tipOf([`${branch}: ${counts}${track ? `; ${track}` : ""}`]) };
+  const line = `${counts}${track ? `; ${track}` : ""}`;
+  return { branch, tokens, tip: tipOf([branch ? `${branch}: ${line}` : line]) }; // no branch in privacy mode
 }
 
 // The Last activity cell: the newer of the file change and the latest session. Estimated only when
@@ -1373,7 +1457,7 @@ if (typeof module !== "undefined") {
   module.exports = {
     columnSet, gitWide, gitCell, lastActivityCell, latestSessionCell, withGroups, ACTIVITY_SEGMENT, FILTER_ITEMS, SORTS,
     filterOn, withFilter, filterChips, withoutChip, clearFilters, resultCount,
-    keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, staleLiveLabel, startedText, moreOpenText,
+    keepInPlace, sameOrder, reorderNow, clockHM, dateText, stamp, sinceClock, staleLiveLabel, startedText, moreOpenText,
     copyResumeBlocked, copyResumeShown, copyResumeWhyNot, resumeTargetText, sameResumeTarget, latestIn, overviewSections, chipText, elapsedText, URGENT, attentionState, attentionSince, attentionLabel, focusLabel, filterFocus, otherStates, listHeading, LIST_HEADINGS, sinceText, latestIsOpen, waitingTitle, secondCopyNote, SECOND_COPY,
     KEYS, shortcutFor, paletteItems, paletteMatch, THEMES, themeSwitchOn, themeAfterFlip, PALETTE_PATH, PALETTE_GROUPS, paletteGroups,
     parseFragmentToken, shouldRotate, describeDiscovery, readSession, shouldClearOnUnauthorized, preferStored,
@@ -1383,9 +1467,9 @@ if (typeof module !== "undefined") {
     describeScope, settingsPatch, changedSettings, restartNote, commitText,
     timedLabel, liveCounts, liveDescriptor, sessionLive, liveFilterLabel, noOpenSessionsHint, LIVE_FILTERS, APPROVAL_NOTE, PROVENANCE,
     liveLabel, recordedCount, activityTip, SORT_OPTIONS, ACTIVITY_FILTERS, RECORDED_TIP, RECORDED_STAT_TIP,
-    changeTime, ESTIMATED_NOTE, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
+    changeTime, ESTIMATED_NOTE, escClosesPanel, trackingText, PRIVACY_TIP, searchPlaceholder, gitParts, gitLine, cardSessionLines, gitUnavailableReason, gitNotice, uncommittedStat, menuActions, stateTags, foundFrom, watchingText,
     STORAGE_KEY, PREFS_KEY, DEFAULT_QUERY,
-    parseRoute, routeHash, currentNav, withSideFilter, segmentPressed, withActivity, isRail, SIDE_W, PANEL_W, COL_MIN, LIST_CHROME, listMin, fitWidths, COL_SHARE, columnWidths, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
+    parseRoute, routeHash, routeOf, stateForRoute, withoutVisit, currentNav, withSideFilter, segmentPressed, withActivity, isRail, SIDE_W, PANEL_W, COL_MIN, LIST_CHROME, listMin, fitWidths, COL_SHARE, columnWidths, liveSource, sandboxLines, noticeList, noticeWaits, overviewSubtitle, DEFAULT_ROUTE, SERVICE_TEXT,
   };
 }
 
@@ -1559,8 +1643,8 @@ function startApp() {
         item("waiting", "bell", "Waiting for me", "#/projects?live=waiting"),
         // Projects with at least one open session (2026-12-04; "active" stays file activity).
         item("open", "terminal", "Open sessions", "#/projects?live=open"),
-        item("uncommitted", "diff", "Uncommitted", "#/projects"),
-        item("missing", "folder", "Missing", "#/projects")),
+        item("uncommitted", "diff", "Uncommitted", "#/projects?filter=uncommitted"),
+        item("missing", "folder", "Missing", "#/projects?filter=missing")),
       // Settings at the foot, above the status card (v0.4.0 final); nothing new in between.
       h("ul", { class: "nav nav-end" }, item("settings", "gear", "Settings", "#/settings")),
       h("div", { class: "svc", "aria-label": "Service" },
@@ -1617,9 +1701,9 @@ function startApp() {
   function applyPrivacy() {
     headTools.privacy.setAttribute("aria-pressed", priv() ? "true" : "false");
     headTools.privacy.querySelector(".btn-label").textContent = priv() ? "Privacy on" : "Privacy off";
-    headTools.privacy.dataset.tip = `${priv() ? "On" : "Off"}: privacy mode hides paths, user names, remote URLs, session titles, prompts and resume commands`;
+    headTools.privacy.dataset.tip = `${priv() ? "On" : "Off"}: ${PRIVACY_TIP}`;
     const q = document.getElementById("q");
-    if (q) q.placeholder = priv() ? "Search name or branch" : "Search name, path or branch";
+    if (q) q.placeholder = searchPlaceholder(priv());
   }
   applyTheme();
   applyPrivacy();
@@ -2539,7 +2623,7 @@ function startApp() {
   }
 
   function buildToolbar() {
-    const search = h("input", { type: "search", id: "q", placeholder: priv() ? "Search name or branch" : "Search name, path or branch",
+    const search = h("input", { type: "search", id: "q", placeholder: searchPlaceholder(priv()),
       "aria-label": "Search projects", value: state.q });
     let searchTimer = null;
     search.addEventListener("input", () => {
@@ -2552,7 +2636,7 @@ function startApp() {
     const chooseActivity = (v) => {
       const live = state.live;
       state = withActivity(state, v);
-      if (state.live !== live) { navigate({ page: "projects", live: state.live }); return; } // the route shows it
+      if (state.live !== live) { navigate(routeOf(state)); return; } // the route shows it
       syncToolbar(); reload();
     };
     const segment = h("div", { class: "seg seg-activity", role: "group", "aria-label": "Activity" },
@@ -2651,6 +2735,7 @@ function startApp() {
     t.clear.hidden = chips.length === 0 && state.activity === "all";
     syncHeading();
     syncCount();
+    syncAddress();
   }
 
   // The heading names what the list shows (round 4): "Waiting for me", "Open sessions", "Uncommitted", "Missing" or
@@ -3093,7 +3178,7 @@ function startApp() {
     updateRail();
     const route = parseRoute(window.location.hash) || DEFAULT_ROUTE;
     page = route.page;
-    state = { ...state, live: route.live };
+    if (route.page === "projects") state = stateForRoute(state, route, true);
     updateSide();
     setHead(null);
     show(h("p", { class: "muted", role: "status", text: "Loading…" }));
@@ -3112,29 +3197,51 @@ function startApp() {
   // ---- routes (§23.2) ---------------------------------------------------------------------------
   // The hash names the page and at most the live filter; Back and Forward move between them.
 
+  // The hash this page itself is moving to: its hashchange keeps the state the caller set. Any other hashchange (an
+  // address typed, Back, Forward) applies the address (§24.2).
+  let pendingHash = null;
+
   function navigate(route) {
     const hash = routeHash(route);
-    if (window.location.hash !== hash) window.location.hash = hash; // the hashchange shows it
+    if (window.location.hash !== hash) { pendingHash = hash; window.location.hash = hash; } // the hashchange shows it
     else showRoute(route);
   }
 
   // A sidebar item: a page, or Projects with the item's filter (§23.2: not pages).
   function goTo(key) {
-    if (key === "overview" || key === "settings") { navigate({ page: key, live: "" }); return; }
+    if (key === "overview" || key === "settings") { navigate({ page: key, live: "", filter: "" }); return; }
     state = withSideFilter(state, key);
     ui = null; // the toolbar is rebuilt from the new filters
-    navigate({ page: "projects", live: state.live });
+    navigate(routeOf(state));
   }
 
-  function showRoute(route) {
+  // `external`: an address the page did not move to itself — it names the list (§24.2).
+  function showRoute(route, external = false) {
     closeMenu();
     hideTip(0);
+    if (route.page !== page) closePanel(true); // the panel belongs to the page it was opened on (§24.6)
+    if (page === "projects" && route.page !== "projects") state = withoutVisit(state); // leaving Projects ends the visit
     if (route.page === "settings") { showSettings(); return; }
     if (route.page === "overview") { showOverview(); return; }
+    if (external) {
+      state = stateForRoute(state, route, page !== "projects");
+      ui = null; // the toolbar is rebuilt from the address's filters
+    } else {
+      state = { ...state, live: route.live, page: state.live === route.live ? state.page : 0 };
+    }
     const sameList = page === "projects" && ui;
-    state = { ...state, live: route.live, page: state.live === route.live ? state.page : 0 };
     if (sameList) { syncToolbar(); updateSide(); reload(); return; }
     showProjects();
+  }
+
+  // The address names the list shown (§24.2): a change of filter on Projects updates it in place (no history step).
+  // Only while the address is a Projects one and no move is under way (a move names its own address; a sign-in link
+  // or another page's address is never rewritten).
+  function syncAddress() {
+    if (page !== "projects" || pendingHash !== null) return;
+    if ((parseRoute(window.location.hash) || {}).page !== "projects") return;
+    const hash = routeHash(routeOf(state));
+    if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
   }
 
   window.addEventListener("hashchange", () => {
@@ -3144,7 +3251,9 @@ function startApp() {
       else window.history.replaceState(null, "", window.location.pathname + window.location.search);
       return;
     }
-    if (session) showRoute(parseRoute(window.location.hash) || DEFAULT_ROUTE);
+    const external = pendingHash !== window.location.hash;
+    pendingHash = null;
+    if (session) showRoute(parseRoute(window.location.hash) || DEFAULT_ROUTE, external);
   });
 
   // ---- the Overview (§23.3) --------------------------------------------------------------------
@@ -3176,7 +3285,7 @@ function startApp() {
     const focus = attentionState(p.live);
     const urgent = URGENT.has(focus);
     const title = waitingTitle(p, focus);
-    const what = [sinceText(p.live), otherStates(p.live, focus)].filter(Boolean).join(" · "); // "since 16:00 · also 1 working"
+    const what = [sinceText(p.live, now()), otherStates(p.live, focus)].filter(Boolean).join(" · "); // "since 16:00 · also 1 working"
     // Three columns shared by every row (a subgrid): the name over the title, which takes the free width; the state
     // over "since"; the actions. State, time and actions sit together, never spread across the row.
     return h("div", { class: `attn-row ${urgent ? "urgent" : "waiting"}` },
@@ -3317,11 +3426,13 @@ function startApp() {
   let panelSeq = 0;
   panelOpen = () => panel !== null;
 
-  function fileList(title, files, count) {
+  // `files` is absent in privacy mode (v0.4.1, §24.4): the count stays, the names do not.
+  function fileList(title, files, count, namesHidden) {
     if (!count) return null;
+    const summary = h("summary", {}, h("span", { text: title }), h("span", { class: "n", text: String(count) }));
+    if (namesHidden) return h("details", { class: "files" }, summary, h("p", { class: "small muted", text: "File names are hidden in privacy mode." }));
     const shown = files || [];
-    return h("details", { class: "files" },
-      h("summary", {}, h("span", { text: title }), h("span", { class: "n", text: String(count) })),
+    return h("details", { class: "files" }, summary,
       h("ul", {}, ...shown.map((f) => h("li", { class: "path", text: f }))),
       count > shown.length ? h("p", { class: "small muted", text: `… and ${count - shown.length} more` }) : null);
   }
@@ -3405,8 +3516,9 @@ function startApp() {
         x.title ? h("span", { class: "session-title", text: quotedTitle(x.title) }) : null,
         h("span", { class: "note", text: [startedText(x.started_at, now()),
           PROVENANCE[x.live.provenance]].filter(Boolean).join(" · ") })))) : null,
-      // Not among the listed (newest 10) recorded sessions: older, or not recorded yet — "more" is true either way.
-      unlisted ? h("p", { class: "note", "data-tip": "Open sessions that are not among the latest recorded sessions listed here (older ones, or not recorded yet)",
+      // The listing holds every recorded open session (`open=1`, v0.4.1): the rest are not recorded yet, or a second
+      // terminal on a session listed here (the count is of processes).
+      unlisted ? h("p", { class: "note", "data-tip": "Open sessions not listed here: not recorded yet, or a second terminal on a session listed above",
         text: moreOpenText(unlisted) }) : null);
   }
 
@@ -3443,17 +3555,18 @@ function startApp() {
     const gd = d.git_detail || {};
     const head = gd.head;
     const files = gd.files || {};
-    const track = g && g.upstream ? `${g.upstream} (local refs; ccwm never fetches)${typeof g.ahead === "number" ? ` · ${g.ahead} ahead, ${g.behind} behind` : ""}` : null;
+    const hidden = Boolean(g && g.names_hidden);
+    const track = trackingText(g);
     return psection("Git",
       h("dl", { class: "kv" },
         field("Status", h("span", { class: g && g.dirty ? "dirty" : "", text: gitSummary(g) })),
         gitUnavailableReason(g) ? field("Why", h("span", { class: "small", text: gitUnavailableReason(g) })) : null,
         track ? field("Tracking", h("span", { text: track })) : null,
-        head ? field("Latest commit", h("span", { text: `${head.short} ${head.subject || ""} (${head.author ? `${head.author}, ` : ""}${when(head.time)})` })) : null,
+        head ? field("Latest commit", h("span", { text: `${[head.short, head.subject].filter(Boolean).join(" ")} (${head.author ? `${head.author}, ` : ""}${when(head.time)})` })) : null,
         gd.remote_url ? field("Remote", h("span", { class: "path", text: gd.remote_url })) : null),
-      fileList("Staged", files.staged, g && g.staged),
-      fileList("Modified", files.modified, g && g.modified),
-      fileList("Untracked", files.untracked, g && g.untracked));
+      fileList("Staged", files.staged, g && g.staged, hidden),
+      fileList("Modified", files.modified, g && g.modified, hidden),
+      fileList("Untracked", files.untracked, g && g.untracked, hidden));
   }
 
   function projectSection(d) {
@@ -3527,7 +3640,7 @@ function startApp() {
     try {
       const [d, s] = await Promise.all([
         api(`/projects/${id}${privacySuffix(priv())}`),
-        api(`/projects/${id}/sessions?limit=10${privacySuffix(priv(), "&")}`),
+        api(`/projects/${id}/sessions?limit=10&open=1${privacySuffix(priv(), "&")}`),
       ]);
       if (!panel || seq !== panelSeq) return;
       panel = { ...panel, d, s, error: null };
@@ -3571,8 +3684,11 @@ function startApp() {
     loadPanel();
   }
 
-  function closePanel() {
+  // `leaving`: the page is being replaced (§24.6) — it is not rendered again (its render would rewrite the address),
+  // and focus that was in the panel goes to the page; focus elsewhere stays where the navigation put it.
+  function closePanel(leaving = false) {
     if (!panel) return;
+    const inPanel = panelEl.contains(document.activeElement);
     const { from, id } = panel;
     panel = null;
     panelProject = null;
@@ -3582,6 +3698,7 @@ function startApp() {
     panelEl.replaceChildren();
     appEl.classList.remove("panel-open");
     updateRail();
+    if (leaving) { if (inPanel) mainEl.focus(); return; }
     if (page === "projects") renderContent();
     // Back to where it came from; else to the project's row; else the page.
     const row = document.querySelector(`tr[data-key="${CSS.escape(id)}"]`);
@@ -3599,7 +3716,7 @@ function startApp() {
   // Esc closes the panel, unless a menu, a tooltip or a field takes it first.
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || !panel || ev.defaultPrevented || paletteDlg.open || helpDlg.open) return;
-    if (openMenu || (ev.target instanceof HTMLInputElement && ev.target.type === "search")) return;
+    if (openMenu || !escClosesPanel(ev.target)) return;
     if (tipFor) return; // the first Esc hides the tooltip
     ev.preventDefault();
     closePanel();
@@ -3704,7 +3821,7 @@ function startApp() {
     const p = paletteProject(arg);
     paletteFrom = null; // where focus goes is the choice's business
     paletteDlg.close();
-    const toProjects = () => navigate({ page: "projects", live: state.live });
+    const toProjects = () => navigate(routeOf(state));
     switch (kind) {
       case "go": goTo(arg); break;
       case "activity": state = { ...state, activity: arg, page: 0 }; ui = null; toProjects(); break;
@@ -3759,7 +3876,7 @@ function startApp() {
       case "palette": openPalette(); break;
       case "help": openHelp(); break;
       case "search":
-        if (page !== "projects") navigate({ page: "projects", live: state.live });
+        if (page !== "projects") navigate(routeOf(state));
         setTimeout(() => { const q = document.getElementById("q"); if (q) { q.focus(); q.select(); } }, 0);
         break;
       default: goTo(r.action); break;

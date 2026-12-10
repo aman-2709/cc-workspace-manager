@@ -180,6 +180,10 @@ impl Presence {
         match p {
             Persist::Put(open) => self.writer.put_open_session(&open),
             Persist::Delete(ids) => self.writer.delete_open_sessions(ids),
+            // Without a boot id a start could match a process of an earlier boot (§24.1).
+            Persist::RegPut(_) if self.boot_id.is_empty() => {}
+            Persist::RegPut(start) => self.writer.put_registry_start(start),
+            Persist::RegDelete(ids) => self.writer.delete_registry_starts(ids),
         }
     }
 
@@ -525,6 +529,12 @@ impl Presence {
             .session_live(session_id, self.show_noninteractive())
     }
 
+    /// The sessions open in `project` (the details panel's listing, v0.4.1).
+    pub fn open_session_ids(&self, project: &str) -> Vec<String> {
+        self.store()
+            .open_session_ids(project, self.show_noninteractive())
+    }
+
     /// The projects a toolbar filter keeps.
     pub fn projects_matching(&self, filter: LiveFilter) -> Vec<String> {
         self.store()
@@ -556,7 +566,7 @@ impl Presence {
         let mut deleted = Vec::new();
         let mut projects = Vec::new();
         for identity in gone {
-            if let Some((sid, project, hooked)) = store.close(&identity) {
+            if let Some((sid, project, persisted)) = store.close(&identity) {
                 store.log(
                     at_ms,
                     None,
@@ -567,7 +577,7 @@ impl Presence {
                 );
                 projects.extend(project);
                 closed.push(sid);
-                if hooked {
+                if persisted {
                     deleted.push(identity);
                 }
             }
@@ -576,6 +586,18 @@ impl Presence {
         self.writer.delete_open_sessions(deleted);
         self.publish(&projects);
         closed
+    }
+
+    /// At start, before the first read of the registry: the registry starts the previous run
+    /// stored (§24.1). A start whose state and file are unchanged is kept exactly.
+    pub async fn load_registry_starts(&self, reader: &Reader) -> crate::error::Result<usize> {
+        if self.boot_id.is_empty() {
+            return Ok(0); // the identities could not be told from an earlier boot's
+        }
+        let rows = reader.with(crate::db::queries::registry_starts).await?;
+        let n = rows.len();
+        self.store().load_starts(rows);
+        Ok(n)
     }
 
     /// At start (§21.7, §22.7), after the first read of the registry: put back the persisted
@@ -623,6 +645,9 @@ impl Presence {
         drop(store);
         let n = dropped.len();
         self.writer.delete_open_sessions(dropped);
+        // Stored starts the first read did not take: their process is gone or another one (§24.1).
+        let unmatched = self.store().take_unmatched_starts();
+        self.writer.delete_registry_starts(unmatched);
         Ok((restored, n))
     }
 
@@ -1325,6 +1350,241 @@ mod tests {
         assert_eq!(cwd, "/home/u/dev/SYNTHETIC-CWD-CANARY");
     }
 
+    // ---- v0.4.1: when a state began (REQUIREMENTS.md §24.1) -----------------------------------
+    // The fake clock starts at 1,000 s; the files say `startedAt` 900 s.
+
+    /// One session's start and whether it is a lower bound.
+    fn start_of(p: &Presence, sid: &str) -> (i64, bool) {
+        let l = p.session_live(sid).unwrap();
+        (l.since, l.since_at_least)
+    }
+
+    /// A Presence over `e`'s database that loaded the stored starts, as the daemon does at start.
+    async fn started(e: &Env, reg: &Registry) -> Presence {
+        let p = e.restarted().with_registry(reg.0.path(), real_uid());
+        p.load_registry_starts(&e.reader).await.unwrap();
+        p
+    }
+
+    #[tokio::test]
+    async fn a_new_state_starts_at_the_file_mtime() {
+        let e = env();
+        let reg = Registry::new();
+        let p = started(&e, &reg).await;
+        e.clock.advance(100); // 1,100 s
+        reg.file_at(100, A, BUSY, 1_050);
+        p.refresh_registry();
+        assert_eq!(
+            start_of(&p, A),
+            (1_050, true),
+            "first read after a start: a lower bound"
+        );
+        reg.file_at(100, A, PERMISSION, 1_080);
+        p.refresh_registry();
+        assert_eq!(start_of(&p, A), (1_080, false), "seen while running: exact");
+        assert_eq!(
+            p.live("proj").map(|l| l.needs_approval_since),
+            None,
+            "(not assigned yet)"
+        );
+        assign_all(&p, "proj");
+        let live = p.live("proj").unwrap();
+        assert_eq!(
+            (live.needs_approval_since, live.since_at_least),
+            (Some(1_080), false)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rewrite_without_a_change_keeps_the_start() {
+        let e = env();
+        let reg = Registry::new();
+        let p = started(&e, &reg).await;
+        reg.file_at(100, A, BUSY, 950);
+        p.refresh_registry();
+        e.clock.advance(100);
+        reg.file_at(100, A, PERMISSION, 1_040);
+        p.refresh_registry();
+        reg.file_at(100, A, PERMISSION, 1_090);
+        p.refresh_registry();
+        assert_eq!(start_of(&p, A), (1_040, false));
+    }
+
+    #[tokio::test]
+    async fn a_restart_keeps_the_start_of_an_unchanged_state() {
+        let e = env();
+        let reg = Registry::new();
+        let p = started(&e, &reg).await;
+        reg.file_at(100, A, BUSY, 950);
+        p.refresh_registry();
+        e.clock.advance(100);
+        reg.file_at(100, A, PERMISSION, 1_040);
+        p.refresh_registry();
+        e.writer.flush().await.unwrap();
+        drop(p);
+        e.clock.advance(5 * 86_400); // days later
+        let again = started(&e, &reg).await;
+        again.refresh_registry();
+        assert_eq!(
+            start_of(&again, A),
+            (1_040, false),
+            "the stored start, exact"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_restart_after_a_rewrite_gives_a_lower_bound() {
+        let e = env();
+        let reg = Registry::new();
+        let p = started(&e, &reg).await;
+        e.clock.advance(100);
+        reg.file_at(100, A, PERMISSION, 1_040);
+        p.refresh_registry();
+        reg.file_at(100, A, BUSY, 1_041);
+        p.refresh_registry();
+        reg.file_at(100, A, PERMISSION, 1_042);
+        p.refresh_registry();
+        e.writer.flush().await.unwrap();
+        drop(p);
+        // While ccwm is down the file is rewritten (the state may have changed and come back).
+        reg.file_at(100, A, PERMISSION, 1_070);
+        e.clock.advance(100);
+        let again = started(&e, &reg).await;
+        again.refresh_registry();
+        assert_eq!(start_of(&again, A), (1_070, true));
+    }
+
+    #[tokio::test]
+    async fn a_restart_without_a_stored_row_gives_a_lower_bound() {
+        let e = env();
+        let reg = Registry::new();
+        reg.file_at(100, A, PERMISSION, 960);
+        let p = started(&e, &reg).await;
+        p.refresh_registry();
+        assert_eq!(start_of(&p, A), (960, true));
+    }
+
+    /// Final review, important 1: a lower bound stored by one run stays a lower bound at the
+    /// next, even with the state and the file unchanged (the time was never known exactly).
+    #[tokio::test]
+    async fn a_lower_bound_stays_a_lower_bound_across_restarts() {
+        let e = env();
+        let reg = Registry::new();
+        reg.file_at(100, A, PERMISSION, 960);
+        let p = started(&e, &reg).await;
+        p.refresh_registry();
+        assert_eq!(start_of(&p, A), (960, true));
+        e.writer.flush().await.unwrap();
+        drop(p);
+        for _ in 0..2 {
+            let again = started(&e, &reg).await;
+            again.refresh_registry();
+            assert_eq!(start_of(&again, A), (960, true), "still only a lower bound");
+            e.writer.flush().await.unwrap();
+        }
+    }
+
+    /// Without a boot id, no start is stored or loaded: a process could not be told from one
+    /// of an earlier boot with the same pid and start time (§24.1).
+    #[tokio::test]
+    async fn without_a_boot_id_no_start_is_stored_or_loaded() {
+        let e = env();
+        let reg = Registry::new();
+        reg.file_at(100, A, PERMISSION, 960);
+        let p = started(&e, &reg).await;
+        p.refresh_registry();
+        e.writer.flush().await.unwrap();
+        drop(p);
+        let rows = || {
+            rusqlite::Connection::open(&e.db)
+                .unwrap()
+                .query_row("SELECT count(*) FROM registry_states", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(rows(), 1, "control: stored with a boot id");
+        e.fake.set_boot_id("");
+        let blind = e.restarted().with_registry(reg.0.path(), real_uid());
+        assert_eq!(
+            blind.load_registry_starts(&e.reader).await.unwrap(),
+            0,
+            "nothing loaded"
+        );
+        reg.file_at(100, A, BUSY, 980);
+        blind.refresh_registry();
+        e.writer.flush().await.unwrap();
+        assert_eq!(rows(), 1, "nothing new stored");
+    }
+
+    #[tokio::test]
+    async fn an_mtime_outside_the_process_life_is_clamped() {
+        let e = env();
+        let reg = Registry::new();
+        let p = started(&e, &reg).await;
+        reg.file_at(100, A, BUSY, 100); // before `startedAt` (900 s)
+        p.refresh_registry();
+        assert_eq!(start_of(&p, A).0, 900);
+        reg.file_at(100, A, PERMISSION, 50_000); // after now (1,000 s)
+        p.refresh_registry();
+        assert_eq!(start_of(&p, A).0, 1_000);
+    }
+
+    #[tokio::test]
+    async fn a_row_from_another_boot_never_matches() {
+        let e = env();
+        let reg = Registry::new();
+        let p = started(&e, &reg).await;
+        reg.file_at(100, A, PERMISSION, 950);
+        p.refresh_registry();
+        e.writer.flush().await.unwrap();
+        drop(p);
+        e.fake.set_boot_id("2d2c3b4a-0000-4000-8000-00000000b007");
+        let again = started(&e, &reg).await;
+        again.refresh_registry();
+        assert_eq!(
+            start_of(&again, A),
+            (950, true),
+            "not the stored start: a lower bound"
+        );
+    }
+
+    #[tokio::test]
+    async fn stored_starts_leave_with_their_process_and_at_the_next_start() {
+        let e = env();
+        e.fake.process(500, UID, 50, 50, &["claude"]);
+        let reg = Registry::new();
+        let p = started(&e, &reg).await;
+        reg.file_at(100, A, PERMISSION, 950);
+        reg.file(500, B, Some(50), BUSY);
+        p.refresh_registry();
+        let rows = |e: &Env| {
+            rusqlite::Connection::open(&e.db)
+                .unwrap()
+                .query_row("SELECT count(*) FROM registry_states", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        e.writer.flush().await.unwrap();
+        assert_eq!(rows(&e), 2);
+        // 500 exits: its file and its process go.
+        reg.remove(500);
+        e.fake.remove(500);
+        p.refresh_registry();
+        e.writer.flush().await.unwrap();
+        assert_eq!(rows(&e), 1);
+        drop(p);
+        // 100 exits while ccwm is down: its row goes at the next start.
+        reg.remove(100);
+        e.fake.remove(100);
+        let again = started(&e, &reg).await;
+        again.refresh_registry();
+        again.restore(&e.reader).await.unwrap();
+        e.writer.flush().await.unwrap();
+        assert_eq!(rows(&e), 0);
+    }
+
     // ---- v0.3: the session registry (REQUIREMENTS.md §22) -------------------------------------
 
     /// A Claude Code config directory with a `sessions/` registry, written as Claude Code does
@@ -1357,6 +1617,22 @@ mod tests {
         fn remove(&self, pid: u32) {
             std::fs::remove_file(self.0.path().join("sessions").join(format!("{pid}.json")))
                 .unwrap();
+        }
+
+        /// Give `pid`'s file the modification time `secs` (whole seconds after the epoch).
+        fn touch(&self, pid: u32, secs: u64) {
+            std::fs::File::options()
+                .write(true)
+                .open(self.0.path().join("sessions").join(format!("{pid}.json")))
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                .unwrap();
+        }
+
+        /// Write `pid`'s file with `status` and give it the modification time `secs`.
+        fn file_at(&self, pid: u32, sid: &str, status: &str, secs: u64) {
+            self.file(pid, sid, Some(20), status);
+            self.touch(pid, secs);
         }
     }
 

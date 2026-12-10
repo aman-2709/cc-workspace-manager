@@ -276,6 +276,16 @@ cwd updated: `/clear`); `DeleteOpenSessions { ids: Vec<Identity> }`. Only proces
 written (`Open::hooked`); the registry is read again at start. A v0.2.x binary refuses the database (schema 8 >
 6; CHANGELOG 0.3.0).
 
+### Migration 9 (v0.4.1, REQUIREMENTS.md §24.1)
+`registry_states` keyed by process like `open_sessions`: the state, its start (`since`), whether that start is
+only a lower bound (`since_at_least`: it stays one at every later restart) and the registry file's modification
+time when it was last read (`file_mtime_ns`). `PutRegistryStart { start: StoredStart }` upserts
+when a registry state changes or its file is rewritten; `DeleteRegistryStarts { ids }` when a file goes while its
+process runs, and at start for rows no process took (`Store::take_unmatched_starts`, from `Presence::restore`);
+`DeleteOpenSessions` deletes a gone process's rows from both tables, and `ClearSessionIndex` empties it.
+`Presence::load_registry_starts` runs before the first registry read. A 0.4.0 binary refuses the database
+(schema 9 > 8, exit 12).
+
 ### Parser version (M4)
 `claude::parse::PARSER_VERSION` (2 = M3.1 rules; an M3 database has no entry) is compared with
 `meta.session_parser_version` by `db::writer::reindex_if_parser_changed` when the writer opens the database:
@@ -2948,3 +2958,50 @@ New commits, one per item; no backend, API or security change.
   load measured a 201 ms long task (limit 200); three reruns measured 126–136 ms. Since then `scale-100` and
   `scale-500` apply three live patches and judge the **median** of their longest tasks against the unchanged 200 ms
   limit (the maintainer, 2026-12-05; measured 114 and 129 ms).
+
+## 18. v0.4.1 design — fixes from real-home use (approved 2026-12-09; in progress)
+
+The rules are REQUIREMENTS.md §24; the plan, with its steps and tests, is `docs/plans/v0.4.1.md`. Module boundaries
+stay as they are:
+
+- **When a state began (§24.1):** `presence::store` takes a registry state's start from `registry::Entry::file`
+  (`Stamp::mtime_ns`, already read for the unchanged-file check), clamped to `[startedAt, now]`. `RegPart` gains
+  `since_at_least` and `file_mtime_ns`. Migration 9 adds `registry_states` (pid, pid start, boot id → state, since,
+  file mtime), written by `db/writer.rs` through new `Persist` operations like the hooked processes'
+  `open_sessions`, and loaded before the first registry pass. Writes happen only when a registry file's version
+  changes (state changes and the occasional rewrite), never on a timer.
+- **Submodules (§24.3):** one flag in `git::Git::status`'s argument list (`--ignore-submodules=dirty`). The
+  porcelain v2 `S…` field needs no new parsing: a gitlink at another commit is an ordinary `1 .M` record.
+- **Privacy (§24.4):** more `Privacy::keep` calls in `view.rs`, and the search clause's branch term behind the
+  privacy parameter (`?9`) in `db::queries::FILTER_SQL`.
+- **Open sessions in the listing (§24.5):** `Presence::open_session_ids(project)` feeds `queries::project_sessions`,
+  which appends the open sessions missing from the newest `limit`. `service.rs` is the only caller.
+- **Latest interactive session (§24.8, gated):** one SQL order (`LATEST_ORDER`) shared by `PROJECT_COLUMNS`'
+  latest-session subqueries and the listing's `order=latest`.
+- **Frontend (§24.2, §24.6, §24.7):** routes and the visit's filters (`parseRoute`, `routeHash`, `stateForRoute`),
+  the panel closing in `showRoute`, and one duration formatter and one "since" formatter in `app.js`.
+
+### v0.4.1 as built (2026-12-09; steps 1–7 and 9–11, step 8 waits for the maintainer's check)
+- **Starts (§24.1):** `RegItem::file_start` clamps the file's mtime to `[startedAt, now]`. On a new process the
+  stored start (`Store::stored_starts`, loaded by `Presence::load_registry_starts` before the first pass) is used
+  when the state and `file_mtime_ns` match, clamped to now (a later start, after the clock went back, becomes a lower
+  bound) and keeping its `since_at_least`; otherwise the file's time, a lower bound on pass 0
+  (`Store::registry_passes`, reset by "Clear session index"). `RegPart::stored` builds every `Persist::RegPut` (a new
+  state, or the same state in a rewritten file). A project's `since_at_least` comes only from the times it reports
+  (the one process's `since`, or the earliest process of each timed state). No boot id: no start stored or loaded.
+  The review of steps 1–7 found a lower bound promoted to exact at the second restart: the `since_at_least` column.
+- **Routes (§24.2):** `parseRoute` → `{page, live, filter}`; `routeOf(state)` names a list by its live filter, else the item filter it
+  holds (`dirty`, `activity = missing`) whatever is on top, so a search keeps Uncommitted's address;
+  `stateForRoute(state, route, arriving)` = `withSideFilter` over `withoutVisit` when arriving. `navigate` records the
+  hash it moves to (`pendingHash`): any other hashchange is external and applies the address. `syncAddress` (end of
+  `syncToolbar`) replaces the hash when a filter changes on Projects — only while the address is a Projects one and no
+  move is pending. Leaving Projects applies `withoutVisit`.
+- **Panel (§24.6):** `showRoute` calls `closePanel(true)` (`leaving`) when the page changes: the page being left is
+  not rendered again (its render rewrote the address to `#/projects` — found by the second review), focus that was in
+  the panel goes to `main`, focus elsewhere (the sidebar link clicked) stays; `escClosesPanel(target)`. The second
+  review also found a project's `since_at_least` dropping a later lower bound of the same state: every lower bound
+  in a timed state now marks its reported time.
+- **Privacy (§24.4):** `GitView.names_hidden`; `trackingText` keeps ahead/behind without the upstream;
+  `searchPlaceholder`, `PRIVACY_TIP`.
+- **Checked:** 0.4.0 (built from its tag) refuses a database 0.4.1 migrated: exit 12, "database schema version 9 is
+  newer than this ccwm supports (8)".

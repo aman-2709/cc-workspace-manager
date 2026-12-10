@@ -275,14 +275,16 @@ sensitive. **Session cwds are not redacted** (a redacted path would break the re
 them.
 
 **Privacy mode** is enforced by the server: the browser never receives the hidden fields (paths, user names,
-remote URLs, session titles, prompts, cwds, resume commands, and the paths in the status and Settings payloads,
+remote URLs, branch and upstream names, commit subjects, the names of changed files, session titles, prompts, cwds,
+resume commands, and the paths in the status and Settings payloads,
 including the responses to ignore/un-ignore and to saving the settings), for REST and WebSocket alike. The
 sandbox notes of the service status can name paths too (the broad read rules, a rule that could not be added):
 in privacy mode only their number is sent, and a settings save that fails does not name the configuration file.
 Switching it on makes the page fetch its projects and an open details panel again, and drops a prompt the panel
 had read (v0.4). The command palette (v0.4) matches every project in the page — the unfiltered list, fetched in the tab's privacy
 mode when it opens: its text is never sent or run, and in privacy mode it offers no copies and shows no paths (no
-paths or commands are loaded). It hides information from people looking at your screen; it is not access control.
+paths or commands are loaded). **Project names stay visible** (a project's name is its folder's name). It hides
+information from people looking at your screen; it is not access control.
 
 **Resume commands** are built from the session's first recorded cwd (POSIX single-quoted) and a strictly
 validated UUID, and are only shown for copying; ccwm never runs them. Running one starts Claude Code, which is
@@ -496,6 +498,6 @@ in the tests. They are also written up as a manual procedure with a real second 
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Contact the maintainer privately (the contact will be published
-with the first release; until then, use the repository's private security advisory feature once the
-repository is public).
+Please do not open a public issue. Report it privately through GitHub's private vulnerability reporting:
+<https://github.com/aman-2709/cc-workspace-manager/security/advisories/new>. Only the maintainer sees the report
+until a fix is published.
