@@ -1498,7 +1498,7 @@ fn the_step_0_timeline_shows_the_expected_states() {
     assert_eq!(checked, 67);
 }
 
-// ---- v0.4.1 review minors (REQUIREMENTS.md §24.1) ----------------------------------------------
+// ---- lower bounds in the aggregate, clamped stored starts (REQUIREMENTS.md §24.1) ----------------
 
 /// A project's `since_at_least` comes from the times it reports: a lower bound on a process
 /// whose time the aggregate leaves out (a Working one) does not mark an exact "Needs approval".
@@ -1573,7 +1573,7 @@ fn a_stored_start_after_now_is_clamped_and_a_lower_bound() {
 }
 
 /// A lower bound later than an exact time of the same state can still hide an earlier start:
-/// the reported time is then only a lower bound too (second review, finding 4).
+/// the reported time is then only a lower bound too (§24.1).
 #[test]
 fn a_later_lower_bound_of_the_same_state_marks_the_reported_time() {
     let mut s = Store::default();

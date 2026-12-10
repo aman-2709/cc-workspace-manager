@@ -80,6 +80,8 @@ config.local.toml
 ccwm-synth-*/
 /tmp/
 /scratch/
+# Local work ledgers, briefs and review packages of plan executions (never shipped)
+/.superpowers/
 
 # ---- Logs ----
 *.log

@@ -1464,7 +1464,7 @@ mod tests {
         assert_eq!(start_of(&p, A), (960, true));
     }
 
-    /// Final review, important 1: a lower bound stored by one run stays a lower bound at the
+    /// A lower bound stored by one run stays a lower bound at the
     /// next, even with the state and the file unchanged (the time was never known exactly).
     #[tokio::test]
     async fn a_lower_bound_stays_a_lower_bound_across_restarts() {
