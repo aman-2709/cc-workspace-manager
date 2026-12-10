@@ -251,7 +251,7 @@ The full list, and how to delete each: [data-retention.md](data-retention.md).
 The browser signs in with a single-use link from `ccwm open` and opens one WebSocket, authenticated with its
 token. When something changes (a file, a Git status, a session, a session's state), the daemon collects changes for
 200 ms, then sends one message per changed project to every open dashboard; in privacy mode, the server has
-already removed paths, titles and prompts. The page updates that project where it is shown at once, then fetches
+already removed paths, branch names, commit subjects, file names, titles and prompts. The page updates that project where it is shown at once, then fetches
 the listing again, so the order (including "live sessions first") always comes from the server. A new order waits
 while the pointer or keyboard focus is in the list, so nothing moves under you: "Order updated · Apply" offers it,
 and it applies once the pointer and focus leave. A dashboard that falls behind gets `resync` and reloads. While

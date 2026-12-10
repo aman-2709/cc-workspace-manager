@@ -611,7 +611,7 @@ test("git line in privacy mode shows the status only (v0.4.1, §24.4)", () => {
   assert.strictEqual(gitLine({ ...hidden, detached: true, modified: 0 }), "clean");
   assert.strictEqual(gitLine({ state: "status_disabled_old_git", names_hidden: true }), "status unavailable");
   assert.strictEqual(gitLine({ state: "partial_clone", names_hidden: true }), "Git status unavailable (partial clone)");
-  // Final review, important 2: the table cell's tooltip names no branch, and never "null".
+  // The table cell's tooltip names no branch in privacy mode, and never "null" (§24.4).
   const { gitCell: cell } = require("../../web/app.js");
   const tip = cell({ ...hidden, ahead: 1, commit: { time: 1 } }, true).tip;
   assert.doesNotMatch(tip, /null|undefined/, tip);
@@ -619,7 +619,7 @@ test("git line in privacy mode shows the status only (v0.4.1, §24.4)", () => {
   assert.doesNotMatch(cell({ state: "status_disabled_old_git", names_hidden: true }, true).tip, /null|undefined/);
 });
 
-test("privacy mode's words match what it hides (v0.4.1 review minors)", () => {
+test("privacy mode's words match what it hides (v0.4.1, §24.4)", () => {
   const { searchPlaceholder, PRIVACY_TIP, trackingText } = require("../../web/app.js");
   assert.strictEqual(searchPlaceholder(true), "Search name", "§24.4: no branch search in privacy mode");
   assert.strictEqual(searchPlaceholder(false), "Search name, path or branch");
@@ -1101,7 +1101,7 @@ test("routeHash round-trips every sidebar item (v0.4.1, §24.2)", () => {
     assert.strictEqual(currentNav("projects", back), item, `${hash} shows ${item}`);
   }
   // A list is named by its live filter, else by an item's filter it holds — also with a search or another filter on
-  // top, so a reload keeps the item (second review, finding 3) — else plain Projects.
+  // top, so a reload keeps the item (§24.2) — else plain Projects.
   assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, live: "working" })), "#/projects?live=working");
   assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, dirty: true, sessions: true })), "#/projects?filter=uncommitted");
   assert.strictEqual(routeHash(routeOf({ ...DEFAULT_QUERY, dirty: true, q: "a" })), "#/projects?filter=uncommitted");
