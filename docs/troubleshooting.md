@@ -28,10 +28,10 @@ use it (`ccwm open`), or stop it (`ccwm stop`, or Ctrl-C in the terminal that ru
 ## Database from a newer ccwm
 
 ```
-ccwm: database schema version 8 is newer than this ccwm supports (6); refusing to open it
+ccwm: database schema version 9 is newer than this ccwm supports (8); refusing to open it
 ```
 
-You started an older ccwm on a database a newer one has already opened (a downgrade). ccwm refuses to touch
+(0.4.0 started on a database 0.4.1 has opened; the numbers differ between versions.) You started an older ccwm on a database a newer one has already opened (a downgrade). ccwm refuses to touch
 it; nothing in it is changed. From 0.3.0 on it exits with code **12**, and systemd does not restart it
 (`RestartPreventExitStatus`). To go back to the older version, restore a copy of `~/.local/share/ccwm/ccwm.db`
 taken before the upgrade, or move that file away so the older version starts with a fresh database (projects
@@ -196,3 +196,9 @@ How live sessions work: [live-sessions.md](live-sessions.md). Check, in this ord
 "Needs approval · N min" after you approved a tool, with the tooltip "From Claude Code hooks", is expected for
 a session known from hooks only: hooks report no approval, so the state changes when the tool finishes. With
 the registry ("Reported by Claude Code") the state changes at once.
+
+"since at least …" on a waiting session (and a duration that is a lower bound) is expected when ccwm could not
+see the state begin: right after an install or upgrade, after "Clear session index", or when Claude Code wrote the
+session file while ccwm was not running. The time is when the file last changed; the wait is at least that long.
+The next state change gives an exact time again, and a restart of ccwm keeps it
+([live-sessions.md](live-sessions.md), "When a state began").

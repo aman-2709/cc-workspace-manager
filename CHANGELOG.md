@@ -3,9 +3,9 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.4.1] — unreleased
+## [0.4.1] — 2026-12-09
 
-Fixes from a colleague's use of 0.4.0 on a real home, and from the audit that followed (REQUIREMENTS.md §24).
+Fixes from real use of 0.4.0, and from the audit that followed (REQUIREMENTS.md §24).
 Tested on the same environment as 0.4.0 (Linux x86_64, Ubuntu 24.04, systemd 255, Git 2.43.0, and Git status with
 2.26.0, 2.34.1 and 2.40.1) with synthetic data in a real Chromium.
 

@@ -557,9 +557,9 @@ re-run and reported at every stop. Plan: `docs/plans/v0.4.0.md`; design record: 
   activity segment also folds into its menu below 1,024 px of toolbar; the 1,280 px table re-checked, both themes;
   images re-shot.
 
-## v0.4.1 — fixes from real-home use (REQUIREMENTS.md §24, ARCHITECTURE.md §18; approved 2026-12-09; in progress)
+## v0.4.1 — fixes from real-home use (REQUIREMENTS.md §24, ARCHITECTURE.md §18; approved 2026-12-09; merged 2026-12-09)
 
-Plan: `docs/plans/v0.4.1.md`. Branch `v0.4.1` from `main` `e88ac76`; one signed-off commit per step.
+Plan: `docs/plans/v0.4.1.md`. Branch `v0.4.1` from `main` `e88ac76`; one signed-off commit per step. Merged into `main` by PR #5 (`668101d`) without step 8; CI added serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659). Step 8, if step 0 allows it, comes in a later release.
 
 - [ ] 0 The maintainer: what a `claude -p` session records as `entrypoint` (structure-only; gates step 8)
 - [x] 1 Spec and plan
